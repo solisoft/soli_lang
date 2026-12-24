@@ -447,6 +447,12 @@ pub(crate) fn verify_csrf_token(
     }
 }
 
+/// Did this request arrive over https: on this server's own HTTPS port, or, as
+/// a trusted proxy says, on its?
+fn arrived_over_https(headers: &hyper::HeaderMap, over_tls: bool) -> bool {
+    over_tls || forwarded_as_https(headers)
+}
+
 /// Did a trusted proxy say this request arrived over https?
 fn forwarded_as_https(headers: &hyper::HeaderMap) -> bool {
     crate::interpreter::builtins::trust_proxy::is_trust_proxy_enabled()
@@ -496,6 +502,7 @@ pub(crate) fn check_csrf_origin(
     headers: &hyper::HeaderMap,
     method: &str,
     path: &str,
+    over_tls: bool,
 ) -> Result<(), String> {
     if matches!(method, "GET" | "HEAD" | "OPTIONS") {
         return Ok(());
@@ -535,9 +542,9 @@ pub(crate) fn check_csrf_origin(
         };
         // The same host over plain http is not the same origin as the https
         // site: whoever sits on the network can serve `http://app.example`
-        // and post from it. Known only behind a trusted proxy that says the
-        // request came in over https.
-        if origin.starts_with("http://") && forwarded_as_https(headers) {
+        // and post from it. Known on the HTTPS port, and behind a trusted
+        // proxy that says the request came in over https.
+        if origin.starts_with("http://") && arrived_over_https(headers, over_tls) {
             return Err(format!(
                 "Origin {origin} is plain http, but this request arrived over https"
             ));

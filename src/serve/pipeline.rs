@@ -1290,6 +1290,7 @@ mod enqueue_tests {
             multipart_form: None,
             multipart_files: None,
             peer_ip: "127.0.0.1".to_string(),
+            over_tls: false,
             enqueued_at: None,
             replay: false,
             file_template: None,

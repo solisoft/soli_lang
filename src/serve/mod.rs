@@ -194,6 +194,8 @@ pub(crate) mod tailwind;
 mod tenant_writer;
 #[cfg(not(target_arch = "wasm32"))]
 mod test_session;
+#[cfg(not(target_arch = "wasm32"))]
+mod tls;
 mod worker_pool;
 mod ws_mailbox;
 
@@ -496,6 +498,8 @@ pub(crate) struct RequestData {
     /// rotating `X-Forwarded-For` per request would mint a fresh
     /// rate-limit bucket each time and bypass the limiter entirely.
     pub(crate) peer_ip: String,
+    /// The connection is on this server's own HTTPS port.
+    pub(crate) over_tls: bool,
     /// Start of queue wait, captured for request logs or duration metrics.
     pub(crate) enqueued_at: Option<web_time::Instant>,
     /// True when this request is a dev-bar replay of a previously captured
@@ -1408,6 +1412,24 @@ fn run_hyper_server_worker_pool(
         _ => std::net::IpAddr::from([0, 0, 0, 0]),
     };
 
+    // Whoever embeds the server (`soli test`, a desktop app) calls its port
+    // over plain HTTP: the application's own settings are not for them.
+    let embedded = on_bound_port.is_some()
+        || crate::interpreter::builtins::test_server::is_test_runner_process();
+    let tls = if embedded {
+        None
+    } else {
+        tls::Tls::from_env(port).unwrap_or_else(|e| {
+            eprintln!("{e}");
+            std::process::exit(1);
+        })
+    };
+    let https_port = tls.as_ref().and_then(|tls| tls.port_beside);
+    let scheme = match &tls {
+        Some(tls) if tls.port_beside.is_none() => "https",
+        _ => "http",
+    };
+
     accept::spawn(accept::Server {
         bind_host,
         port,
@@ -1424,6 +1446,7 @@ fn run_hyper_server_worker_pool(
             lv_event_tx: lv_event_tx.clone(),
             dev_mode,
         },
+        tls,
         runtime_handle_tx,
         bound_port_tx,
     });
@@ -1555,7 +1578,13 @@ fn run_hyper_server_worker_pool(
     }
 
     if !quiet() {
-        println!("\nServer listening on http://{}:{}", bind_host, actual_port);
+        println!(
+            "\nServer listening on {}://{}:{}",
+            scheme, bind_host, actual_port
+        );
+        if let Some(https_port) = https_port {
+            println!("  HTTPS:            https://{}:{}", bind_host, https_port);
+        }
         // The LAN URL only exists when listening on all interfaces; when
         // SOLI_HOST pins the server to loopback (or one address), advertising a
         // LAN address that won't answer would be misleading.
@@ -1563,7 +1592,12 @@ fn run_hyper_server_worker_pool(
             if let Ok(socket) = std::net::UdpSocket::bind("0.0.0.0:0") {
                 if socket.connect("8.8.8.8:80").is_ok() {
                     if let Ok(addr) = socket.local_addr() {
-                        println!("  Local network:    http://{}:{}", addr.ip(), actual_port);
+                        println!(
+                            "  Local network:    {}://{}:{}",
+                            scheme,
+                            addr.ip(),
+                            actual_port
+                        );
                     }
                 }
             }
@@ -2656,6 +2690,7 @@ async fn handle_hyper_request(
     mut req: Request<Incoming>,
     runtime: &TenantRuntime,
     peer_addr: SocketAddr,
+    over_tls: bool,
 ) -> Result<Response<ResponseBody>, hyper::Error> {
     // Destructured rather than accessed through `runtime.` throughout: the body
     // below is long, and every one of these names already meant exactly this.
@@ -2737,7 +2772,7 @@ async fn handle_hyper_request(
     if !hyper_tungstenite::is_upgrade_request(&req) {
         if let Err(reason) =
             crate::interpreter::builtins::trust_proxy::with_peer_ip(peer_addr.ip(), || {
-                check_csrf_origin(req.headers(), &method, &path)
+                check_csrf_origin(req.headers(), &method, &path, over_tls)
             })
         {
             return Ok(forbidden_csrf_response(&reason));
@@ -2896,7 +2931,7 @@ async fn handle_hyper_request(
     // Native builds: the operator page, the streamed upload, and the
     // public-by-secret install links. It owns `req` so an upload is streamed
     // to disk here and never reaches a worker. See `dev_mobile`.
-    req = match dev_mobile::dispatch(req, &method, &path, peer_addr, dev_mode).await {
+    req = match dev_mobile::dispatch(req, &method, &path, peer_addr, dev_mode, over_tls).await {
         Ok(response) => return Ok(response),
         Err(req) => req,
     };
@@ -3027,6 +3062,7 @@ async fn handle_hyper_request(
         multipart_form,
         multipart_files,
         peer_ip: peer_addr.ip().to_string(),
+        over_tls,
         enqueued_at: prod_log::channels().any().then(web_time::Instant::now),
         replay: false,
         file_template,
@@ -7152,9 +7188,9 @@ end
     fn csrf_allows_safe_methods() {
         let _g = csrf_lock();
         let h = make_headers(&[("host", "example.com"), ("origin", "https://evil.test")]);
-        assert!(check_csrf_origin(&h, "GET", "/posts").is_ok());
-        assert!(check_csrf_origin(&h, "HEAD", "/posts").is_ok());
-        assert!(check_csrf_origin(&h, "OPTIONS", "/posts").is_ok());
+        assert!(check_csrf_origin(&h, "GET", "/posts", false).is_ok());
+        assert!(check_csrf_origin(&h, "HEAD", "/posts", false).is_ok());
+        assert!(check_csrf_origin(&h, "OPTIONS", "/posts", false).is_ok());
     }
 
     #[test]
@@ -7163,15 +7199,15 @@ end
         // targets, so we don't expect Origin/Referer on them.
         let _g = csrf_lock();
         let h = make_headers(&[("host", "example.com")]);
-        assert!(check_csrf_origin(&h, "POST", "/__coverage__").is_ok());
-        assert!(check_csrf_origin(&h, "POST", "/__solidev/replay/abc").is_ok());
-        assert!(check_csrf_origin(&h, "POST", "/_metrics").is_ok());
+        assert!(check_csrf_origin(&h, "POST", "/__coverage__", false).is_ok());
+        assert!(check_csrf_origin(&h, "POST", "/__solidev/replay/abc", false).is_ok());
+        assert!(check_csrf_origin(&h, "POST", "/_metrics", false).is_ok());
 
         // The probes answer GET/HEAD only: a cross-origin POST to one of
         // their paths can only be an application route, so it is not exempt.
         let cross = make_headers(&[("host", "example.com"), ("origin", "https://evil.test")]);
-        assert!(check_csrf_origin(&cross, "POST", "/_metrics").is_err());
-        assert!(check_csrf_origin(&cross, "POST", "/__solidev/replay/abc").is_ok());
+        assert!(check_csrf_origin(&cross, "POST", "/_metrics", false).is_err());
+        assert!(check_csrf_origin(&cross, "POST", "/__solidev/replay/abc", false).is_ok());
     }
 
     #[test]
@@ -7181,22 +7217,22 @@ end
         // is an ordinary route: it keeps the Origin gate.
         let _g = csrf_lock();
         let h = make_headers(&[("host", "example.com"), ("origin", "https://evil.test")]);
-        assert!(check_csrf_origin(&h, "POST", "/_internal/probe").is_err());
-        assert!(check_csrf_origin(&h, "POST", "/_admin/users").is_err());
+        assert!(check_csrf_origin(&h, "POST", "/_internal/probe", false).is_err());
+        assert!(check_csrf_origin(&h, "POST", "/_admin/users", false).is_err());
     }
 
     #[test]
     fn csrf_allows_when_origin_matches_host() {
         let _g = csrf_lock();
         let h = make_headers(&[("host", "example.com"), ("origin", "https://example.com")]);
-        assert!(check_csrf_origin(&h, "POST", "/users").is_ok());
+        assert!(check_csrf_origin(&h, "POST", "/users", false).is_ok());
     }
 
     #[test]
     fn csrf_rejects_cross_origin_post() {
         let _g = csrf_lock();
         let h = make_headers(&[("host", "example.com"), ("origin", "https://evil.test")]);
-        let err = check_csrf_origin(&h, "POST", "/users").unwrap_err();
+        let err = check_csrf_origin(&h, "POST", "/users", false).unwrap_err();
         assert!(err.contains("does not match"), "{}", err);
     }
 
@@ -7204,7 +7240,7 @@ end
     fn csrf_rejects_null_origin() {
         let _g = csrf_lock();
         let h = make_headers(&[("host", "example.com"), ("origin", "null")]);
-        let err = check_csrf_origin(&h, "POST", "/users").unwrap_err();
+        let err = check_csrf_origin(&h, "POST", "/users", false).unwrap_err();
         assert!(err.contains("'null'"), "{}", err);
     }
 
@@ -7215,13 +7251,13 @@ end
             ("host", "example.com"),
             ("referer", "https://example.com/page"),
         ]);
-        assert!(check_csrf_origin(&h, "POST", "/users").is_ok());
+        assert!(check_csrf_origin(&h, "POST", "/users", false).is_ok());
 
         let h = make_headers(&[
             ("host", "example.com"),
             ("referer", "https://evil.test/page"),
         ]);
-        let err = check_csrf_origin(&h, "POST", "/users").unwrap_err();
+        let err = check_csrf_origin(&h, "POST", "/users", false).unwrap_err();
         assert!(err.contains("Referer"), "{}", err);
     }
 
@@ -7232,7 +7268,7 @@ end
         // so they're not the CSRF threat. Allow.
         let _g = csrf_lock();
         let h = make_headers(&[("host", "example.com")]);
-        assert!(check_csrf_origin(&h, "POST", "/users").is_ok());
+        assert!(check_csrf_origin(&h, "POST", "/users", false).is_ok());
     }
 
     #[test]
@@ -7243,7 +7279,7 @@ end
         // left open. Reject by default.
         let _g = csrf_lock();
         let h = make_headers(&[("host", "example.com"), ("cookie", "session_id=x")]);
-        let err = check_csrf_origin(&h, "POST", "/users").unwrap_err();
+        let err = check_csrf_origin(&h, "POST", "/users", false).unwrap_err();
         assert!(err.contains("Origin"), "{}", err);
         assert!(err.contains("Referer"), "{}", err);
     }
@@ -7257,7 +7293,7 @@ end
         clear_csrf_skip_patterns();
         register_csrf_skip_pattern("/api/legacy/*".to_string());
         let h = make_headers(&[("host", "example.com"), ("cookie", "session_id=x")]);
-        assert!(check_csrf_origin(&h, "POST", "/api/legacy/upload").is_ok());
+        assert!(check_csrf_origin(&h, "POST", "/api/legacy/upload", false).is_ok());
         clear_csrf_skip_patterns();
     }
 
@@ -7266,7 +7302,7 @@ end
         let _g = csrf_lock();
         std::env::set_var("SOLI_DISABLE_CSRF", "true");
         let h = make_headers(&[("host", "example.com"), ("origin", "https://evil.test")]);
-        let result = check_csrf_origin(&h, "POST", "/users");
+        let result = check_csrf_origin(&h, "POST", "/users", false);
         std::env::remove_var("SOLI_DISABLE_CSRF");
         assert!(result.is_ok(), "kill switch should bypass: {:?}", result);
     }
@@ -7278,9 +7314,9 @@ end
         register_csrf_skip_pattern("/webhooks/stripe".to_string());
         let h = make_headers(&[("host", "example.com"), ("origin", "https://evil.test")]);
         // Exact-pattern path: skipped.
-        assert!(check_csrf_origin(&h, "POST", "/webhooks/stripe").is_ok());
+        assert!(check_csrf_origin(&h, "POST", "/webhooks/stripe", false).is_ok());
         // Different path under /webhooks/: not skipped.
-        assert!(check_csrf_origin(&h, "POST", "/webhooks/paypal").is_err());
+        assert!(check_csrf_origin(&h, "POST", "/webhooks/paypal", false).is_err());
         clear_csrf_skip_patterns();
     }
 
@@ -7291,11 +7327,11 @@ end
         register_csrf_skip_pattern("/api/*".to_string());
         let h = make_headers(&[("host", "example.com"), ("origin", "https://evil.test")]);
         // Anything under /api/ is skipped.
-        assert!(check_csrf_origin(&h, "POST", "/api/users").is_ok());
-        assert!(check_csrf_origin(&h, "POST", "/api/v2/orders").is_ok());
+        assert!(check_csrf_origin(&h, "POST", "/api/users", false).is_ok());
+        assert!(check_csrf_origin(&h, "POST", "/api/v2/orders", false).is_ok());
         // A path that merely shares the prefix without the slash boundary
         // doesn't match — `/api/*` means "/api or /api/...".
-        assert!(check_csrf_origin(&h, "POST", "/apifoo").is_err());
+        assert!(check_csrf_origin(&h, "POST", "/apifoo", false).is_err());
         clear_csrf_skip_patterns();
     }
 
@@ -7369,6 +7405,7 @@ end
             multipart_form,
             multipart_files: None,
             peer_ip: "127.0.0.1".to_string(),
+            over_tls: false,
             enqueued_at: None,
             replay: false,
             file_template: None,

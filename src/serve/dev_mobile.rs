@@ -223,6 +223,7 @@ pub(super) async fn dispatch(
     path: &str,
     peer_addr: SocketAddr,
     dev_mode: bool,
+    over_tls: bool,
 ) -> Result<Response<ResponseBody>, Request<Incoming>> {
     if !is_mobile_path(path) {
         return Err(req);
@@ -234,7 +235,13 @@ pub(super) async fn dispatch(
         if !matches!(method, "GET" | "HEAD") || !install_links_on(dev_mode) {
             return Ok(admin_auth::hidden_not_found());
         }
-        return Ok(handle_install(&root, rest, req.headers(), dev_mode));
+        return Ok(handle_install(
+            &root,
+            rest,
+            req.headers(),
+            dev_mode,
+            over_tls,
+        ));
     }
 
     let decision = admin_auth::authorize(req.headers(), dev_mode, peer_addr.ip(), "MOBILE");
@@ -246,7 +253,7 @@ pub(super) async fn dispatch(
     }
 
     match (method, path) {
-        ("GET" | "HEAD", BASE) => Ok(handle_index(&root, req.headers(), dev_mode)),
+        ("GET" | "HEAD", BASE) => Ok(handle_index(&root, req.headers(), dev_mode, over_tls)),
         ("POST", "/__soli/mobile/builds") => {
             // A token, never a browser's Basic credentials: an upload is a
             // CLI or CI call, and the Origin gate already refused a
@@ -276,7 +283,7 @@ pub(super) async fn dispatch(
                         })
                 });
             }
-            Ok(handle_upload(&root, req, dev_mode).await)
+            Ok(handle_upload(&root, req, dev_mode, over_tls).await)
         }
         ("POST", _) => {
             let id = path
@@ -370,7 +377,7 @@ fn json_error(status: StatusCode, message: &str) -> Response<ResponseBody> {
 /// `scheme://host` this request reached, for the absolute URLs iOS and QR
 /// codes need. `X-Forwarded-*` count only under `SOLI_TRUST_PROXY`, as for
 /// every other URL the server builds.
-fn base_url(headers: &HeaderMap) -> String {
+fn base_url(headers: &HeaderMap, over_tls: bool) -> String {
     let header = |name: &str| {
         headers
             .get(name)
@@ -379,11 +386,9 @@ fn base_url(headers: &HeaderMap) -> String {
             .filter(|v| !v.is_empty())
     };
     let trust = crate::interpreter::builtins::trust_proxy::is_trust_proxy_enabled();
-    let scheme = if trust && header("x-forwarded-proto").as_deref() == Some("https") {
-        "https"
-    } else {
-        "http"
-    };
+    let forwarded = trust.then(|| header("x-forwarded-proto")).flatten();
+    let https = forwarded.map_or(over_tls, |scheme| scheme == "https");
+    let scheme = if https { "https" } else { "http" };
     let host = trust
         .then(|| header("x-forwarded-host"))
         .flatten()
@@ -398,8 +403,8 @@ fn base_url(headers: &HeaderMap) -> String {
 /// `localhost` — a name the phone cannot resolve to this machine. `--dev`
 /// binds every interface, and install links skip the gate, so a loopback host
 /// is swapped for this machine's LAN address, port kept.
-fn install_base(headers: &HeaderMap, dev_mode: bool) -> String {
-    install_base_for(&base_url(headers), dev_mode, lan_ip)
+fn install_base(headers: &HeaderMap, dev_mode: bool, over_tls: bool) -> String {
+    install_base_for(&base_url(headers, over_tls), dev_mode, lan_ip)
 }
 
 /// `install_base` without the I/O: `base` as the request saw it, and the LAN
@@ -483,8 +488,9 @@ async fn handle_upload(
     root: &Path,
     req: Request<Incoming>,
     dev_mode: bool,
+    over_tls: bool,
 ) -> Response<ResponseBody> {
-    let base = install_base(req.headers(), dev_mode);
+    let base = install_base(req.headers(), dev_mode, over_tls);
     match receive(root, req).await {
         Ok(build) => {
             let pruned = prune(root, &build, keep());
@@ -727,8 +733,13 @@ async fn receive(root: &Path, req: Request<Incoming>) -> Result<Build, UploadErr
 
 // ---------------------------------------------------------------- pages
 
-fn handle_index(root: &Path, headers: &HeaderMap, dev_mode: bool) -> Response<ResponseBody> {
-    let base = install_base(headers, dev_mode);
+fn handle_index(
+    root: &Path,
+    headers: &HeaderMap,
+    dev_mode: bool,
+    over_tls: bool,
+) -> Response<ResponseBody> {
+    let base = install_base(headers, dev_mode, over_tls);
     let builds = list_builds(root);
     let links_on = install_links_on(dev_mode);
     let mut body = String::new();
@@ -882,12 +893,13 @@ fn handle_install(
     rest: &str,
     headers: &HeaderMap,
     dev_mode: bool,
+    over_tls: bool,
 ) -> Response<ResponseBody> {
     let (token, tail) = rest.split_once('/').unwrap_or((rest, ""));
     let Some(build) = find_by_token(root, token) else {
         return admin_auth::hidden_not_found();
     };
-    let base = install_base(headers, dev_mode);
+    let base = install_base(headers, dev_mode, over_tls);
     let install = format!("{base}{BASE}/i/{}", build.token);
     match tail {
         "" => noindex(html_ok(install_page(&build, &install))),
@@ -1084,7 +1096,8 @@ mod tests {
         headers.insert("host", "staging.example.com".parse().unwrap());
         headers.insert("x-forwarded-proto", "https".parse().unwrap());
         // SOLI_TRUST_PROXY is not set in the test environment.
-        assert_eq!(base_url(&headers), "http://staging.example.com");
+        assert_eq!(base_url(&headers, false), "http://staging.example.com");
+        assert_eq!(base_url(&headers, true), "https://staging.example.com");
     }
 
     #[test]

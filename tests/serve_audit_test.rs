@@ -810,3 +810,198 @@ fn an_unknown_websocket_path_is_a_404() -> Outcome {
     assert_eq!(&head, b"HTTP/1.1 404");
     Ok(())
 }
+
+// ---------- HTTPS in `soli serve` ----------
+
+/// A certificate for localhost and its key, made by the `openssl` command.
+fn certificate(root: &Path, name: &str) -> Fallible<(String, String)> {
+    let path = |ext: &str| root.join(format!("{name}.{ext}")).display().to_string();
+    let (cert, key) = (path("crt"), path("key"));
+    let made = std::process::Command::new("openssl")
+        .args(["req", "-x509", "-newkey", "ec", "-pkeyopt"])
+        .args(["ec_paramgen_curve:P-256", "-nodes", "-days", "2"])
+        .args(["-subj", &format!("/CN={name}"), "-addext"])
+        .args(["subjectAltName=DNS:localhost", "-addext"])
+        .args(["basicConstraints=critical,CA:FALSE"])
+        .args(["-keyout", &key, "-out", &cert])
+        .output()?;
+    if !made.status.success() {
+        return Err(String::from_utf8_lossy(&made.stderr).into());
+    }
+    Ok((cert, key))
+}
+
+/// `curl` with that certificate as the only one it trusts: a server that
+/// answers with another one fails the call.
+fn curl(port: u16, cert: &str, path: &str, more: &[&str]) -> Fallible<String> {
+    let answered = std::process::Command::new("curl")
+        .args(["-sS", "--max-time", "10", "--cacert", cert])
+        .args(["--resolve", &format!("localhost:{port}:127.0.0.1")])
+        .args(more)
+        .arg(format!("https://localhost:{port}{path}"))
+        .output()?;
+    if !answered.status.success() {
+        return Err(String::from_utf8_lossy(&answered.stderr).into());
+    }
+    Ok(String::from_utf8_lossy(&answered.stdout).into_owned())
+}
+
+#[test]
+fn https_has_a_port_of_its_own_beside_plain_http() -> Outcome {
+    let dir = app()?;
+    let (cert, key) = certificate(dir.path(), "first")?;
+    let https = port_not_given_before()?;
+    let port = https.to_string();
+    let server = serve(
+        dir.path(),
+        &[
+            ("SOLI_TLS_CERT", &cert),
+            ("SOLI_TLS_KEY", &key),
+            ("SOLI_TLS_PORT", &port),
+        ],
+    )?;
+    assert_eq!(body(&server, "/up")?, "ready");
+    for version in ["--http1.1", "--http2"] {
+        let seen = curl(
+            https,
+            &cert,
+            "/up",
+            &[version, "-w", " %{http_version} %{ssl_verify_result}"],
+        )?;
+        let expected = if version == "--http2" { "2" } else { "1.1" };
+        assert_eq!(seen, format!("ready {expected} 0"));
+    }
+
+    // A session cookie is Secure where the connection is.
+    let secure = curl(https, &cert, "/login", &["-o", "/dev/null", "-D", "-"])?;
+    assert!(secure.to_lowercase().contains("; secure"), "{secure}");
+    let plain = answered(ureq::get(&server.url("/login")).call())?;
+    let cookie = plain.header("set-cookie").unwrap_or_default();
+    assert!(!cookie.to_lowercase().contains("; secure"), "{cookie}");
+
+    // The http page of the same host is another origin.
+    let status = |scheme: &str| {
+        let origin = format!("Origin: {scheme}://localhost:{https}");
+        let more = ["-X", "POST", "-H", &origin, "-o", "/dev/null", "-w"];
+        curl(
+            https,
+            &cert,
+            "/post",
+            &[&more[..], &["%{http_code}"]].concat(),
+        )
+    };
+    assert_eq!(status("https")?, "200");
+    assert_eq!(status("http")?, "403");
+
+    // A connection that never starts its handshake holds nobody up.
+    let _silent = std::net::TcpStream::connect(("127.0.0.1", https))?;
+    assert_eq!(curl(https, &cert, "/up", &[])?, "ready");
+    Ok(())
+}
+
+/// A TLS connection that trusts `cert` alone and offers `protocols`.
+fn tls_stream(
+    port: u16,
+    cert: &str,
+    protocols: &[&str],
+) -> Fallible<rustls::StreamOwned<rustls::ClientConnection, std::net::TcpStream>> {
+    use rustls_pki_types::pem::PemObject;
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(rustls_pki_types::CertificateDer::from_pem_file(cert)?)?;
+    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    let mut config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    config.alpn_protocols = protocols.iter().map(|p| p.as_bytes().to_vec()).collect();
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let mut tls = rustls::ClientConnection::new(config.into(), "localhost".try_into()?)?;
+    tls.complete_io(&mut stream)?;
+    Ok(rustls::StreamOwned::new(tls, stream))
+}
+
+#[test]
+fn a_websocket_and_the_client_protocols_over_https() -> Outcome {
+    let dir = app()?;
+    let (cert, key) = certificate(dir.path(), "first")?;
+    let https = port_not_given_before()?;
+    let _server = serve(
+        dir.path(),
+        &[
+            ("SOLI_TLS_CERT", &cert),
+            ("SOLI_TLS_KEY", &key),
+            ("SOLI_TLS_PORT", &https.to_string()),
+        ],
+    )?;
+    // The protocol answered is one that was offered, or none.
+    for (offered, chosen) in [
+        (&["http/1.1"][..], Some(&b"http/1.1"[..])),
+        (&["h2", "http/1.1"], Some(b"h2")),
+        (&[], None),
+    ] {
+        let stream = tls_stream(https, &cert, offered)?;
+        assert_eq!(stream.conn.alpn_protocol(), chosen, "{offered:?}");
+        assert_eq!(
+            stream.conn.protocol_version(),
+            Some(rustls::ProtocolVersion::TLSv1_3)
+        );
+    }
+
+    let stream = tls_stream(https, &cert, &["http/1.1"])?;
+    let (mut echo, _) = tungstenite::client(format!("wss://localhost:{https}/ws/echo"), stream)
+        .map_err(|e| e.to_string())?;
+    let sent: Vec<u8> = (0..=255).cycle().take(100_000).collect();
+    echo.send(tungstenite::Message::Binary(sent.clone()))?;
+    assert_eq!(echo.read()?, tungstenite::Message::Binary(sent));
+    Ok(())
+}
+
+#[test]
+fn a_renewed_certificate_is_served_without_a_restart() -> Outcome {
+    let dir = app()?;
+    let (cert, key) = certificate(dir.path(), "first")?;
+    let port = port_not_given_before()?;
+    // With no port of its own, HTTPS has the server's.
+    let _server = spawn(
+        dir.path(),
+        &["serve", ".", "--port", &port.to_string(), "--workers", "2"],
+        &[
+            ("SOLI_JOB_WORKERS", "0"),
+            ("SOLI_TLS_CERT", &cert),
+            ("SOLI_TLS_KEY", &key),
+        ],
+        port,
+    )?;
+    until(|| Ok(curl(port, &cert, "/up", &[]).is_ok_and(|up| up == "ready")))?;
+
+    let (renewed, renewed_key) = certificate(dir.path(), "second")?;
+    // The certificate is written first: that pair does not match, and the
+    // former one goes on being served.
+    std::fs::copy(&renewed, &cert)?;
+    std::thread::sleep(Duration::from_secs(1));
+    std::fs::copy(&renewed_key, &key)?;
+    until(|| Ok(curl(port, &renewed, "/up", &[]).is_ok_and(|up| up == "ready")))?;
+    Ok(())
+}
+
+#[test]
+fn a_server_that_cannot_do_the_https_it_was_asked_for_does_not_start() -> Outcome {
+    let dir = app()?;
+    let (cert, _) = certificate(dir.path(), "first")?;
+    let (_, other_key) = certificate(dir.path(), "second")?;
+    let port = port_not_given_before()?.to_string();
+    let refused = |env: &[(&str, &str)]| -> Fallible<String> {
+        let ended = soli(dir.path(), &["serve", ".", "--port", &port], env).output()?;
+        assert!(!ended.status.success(), "it started with {env:?}");
+        Ok(String::from_utf8_lossy(&ended.stderr).into_owned())
+    };
+    let half = refused(&[("SOLI_TLS_CERT", &cert)])?;
+    assert!(
+        half.contains("both SOLI_TLS_CERT and SOLI_TLS_KEY"),
+        "{half}"
+    );
+    let mismatched = refused(&[("SOLI_TLS_CERT", &cert), ("SOLI_TLS_KEY", &other_key)])?;
+    assert!(mismatched.contains("not a usable pair"), "{mismatched}");
+    Ok(())
+}

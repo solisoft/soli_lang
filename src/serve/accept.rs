@@ -24,7 +24,9 @@ use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::conn::auto;
 use tokio::net::TcpListener;
+use tokio_rustls::TlsAcceptor;
 
+use super::tls::{Tls, HANDSHAKE_TIMEOUT};
 use super::{
     add_header_checked, cors, full, handle_hyper_request, server_constants, shutdown,
     spawn_drain_on_signal, strict_port_requested, tenant, vhost, ResponseBody, TenantRuntime,
@@ -50,6 +52,8 @@ pub(super) struct Server {
     /// build the router with one entry per mounted application; nothing in
     /// the request path would differ.
     pub runtime: TenantRuntime,
+    /// HTTPS, on `port` or on a port of its own beside it.
+    pub tls: Option<Tls>,
     /// Answered as soon as the runtime exists, because the interpreter
     /// workers cannot start without a handle to `block_on`.
     pub runtime_handle_tx: std::sync::mpsc::Sender<tokio::runtime::Handle>,
@@ -68,6 +72,7 @@ pub(super) fn spawn(server: Server) {
         port,
         tokio_worker_threads,
         runtime: tenant_runtime,
+        tls,
         runtime_handle_tx,
         bound_port_tx,
     } = server;
@@ -108,6 +113,12 @@ pub(super) fn spawn(server: Server) {
                 .local_addr()
                 .map(|addr| addr.port())
                 .unwrap_or(port);
+            // Before the port is announced: a server that cannot open its
+            // HTTPS port does not start.
+            let beside = match tls.as_ref().and_then(|tls| tls.port_beside) {
+                Some(https_port) => Some(bind_exactly(bind_host, https_port).await),
+                None => None,
+            };
             let _ = bound_port_tx.send(bound_port);
 
             // Own SIGTERM/SIGINT for the lifetime of the server so shutdown
@@ -120,7 +131,19 @@ pub(super) fn spawn(server: Server) {
             // nothing else in the request path would differ.
             let router = Arc::new(vhost::Router::single(tenant_runtime));
 
-            accept_loop(listener, router, connection_limiter).await;
+            if let Some(tls) = &tls {
+                tls.watch_for_renewal();
+            }
+            let acceptor = tls.map(|tls| tls.acceptor);
+            match beside {
+                Some(https) => {
+                    tokio::join!(
+                        accept_loop(listener, None, router.clone(), connection_limiter.clone()),
+                        accept_loop(https, acceptor, router, connection_limiter),
+                    );
+                }
+                None => accept_loop(listener, acceptor, router, connection_limiter).await,
+            }
         });
     });
 }
@@ -165,6 +188,18 @@ async fn bind(bind_host: std::net::IpAddr, port: u16) -> TcpListener {
     }
 }
 
+/// Bind the HTTPS port or exit: unlike [`bind`], it never takes the next one.
+/// Whoever names a second port has clients that will call that one.
+async fn bind_exactly(bind_host: std::net::IpAddr, port: u16) -> TcpListener {
+    match TcpListener::bind(SocketAddr::from((bind_host, port))).await {
+        Ok(listener) => listener,
+        Err(e) => {
+            eprintln!("Failed to bind the HTTPS port {port} (SOLI_TLS_PORT): {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
 /// Accept for as long as the process lives.
 ///
 /// Deliberately still accepting during a drain: breaking out of this loop
@@ -172,6 +207,8 @@ async fn bind(bind_host: std::net::IpAddr, port: u16) -> TcpListener {
 /// killing the in-flight connections the drain exists to protect.
 async fn accept_loop(
     listener: TcpListener,
+    // `None` for plain HTTP.
+    tls: Option<TlsAcceptor>,
     router: Arc<vhost::Router<TenantRuntime>>,
     connection_limiter: Arc<tokio::sync::Semaphore>,
 ) {
@@ -231,10 +268,29 @@ async fn accept_loop(
             }
         };
 
-        let io = TokioIo::new(stream);
         let router = router.clone(); // Arc clone is cheap
-
-        tokio::spawn(serve_connection(io, router, peer_addr, connection_permit));
+        let Some(tls) = tls.clone() else {
+            let io = TokioIo::new(stream);
+            tokio::spawn(serve_connection(
+                io,
+                false,
+                router,
+                peer_addr,
+                connection_permit,
+            ));
+            continue;
+        };
+        // The handshake is the connection's own task: here it would hold up
+        // every other client.
+        tokio::spawn(async move {
+            let handshake = tokio::time::timeout(HANDSHAKE_TIMEOUT, tls.accept(stream)).await;
+            // One that failed or never finished is a scanner, or a client that
+            // refuses the certificate, and it knows.
+            if let Ok(Ok(stream)) = handshake {
+                let io = TokioIo::new(stream);
+                serve_connection(io, true, router, peer_addr, connection_permit).await;
+            }
+        });
     }
 }
 
@@ -292,13 +348,16 @@ fn raise_open_files_limit() {
 fn raise_open_files_limit() {}
 
 /// One connection, for as long as it is open.
-async fn serve_connection(
-    io: TokioIo<tokio::net::TcpStream>,
+async fn serve_connection<S>(
+    io: TokioIo<S>,
+    over_tls: bool,
     router: Arc<vhost::Router<TenantRuntime>>,
     peer_addr: SocketAddr,
     // Released when this connection ends, however it ends.
     _connection_permit: tokio::sync::OwnedSemaphorePermit,
-) {
+) where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
     // Held for the whole connection so the drain knows when the
     // last client has actually finished. Dropped on every exit
     // path, including error and panic.
@@ -312,7 +371,7 @@ async fn serve_connection(
         let in_flight = InFlight::start(service_activity.clone());
         async move {
             let _in_flight = in_flight;
-            dispatch(req, &router, peer_addr).await
+            dispatch(req, &router, peer_addr, over_tls).await
         }
     });
     // `hyper_util::server::conn::auto::Builder` auto-detects
@@ -432,6 +491,7 @@ async fn dispatch(
     mut req: Request<Incoming>,
     router: &vhost::Router<TenantRuntime>,
     peer_addr: SocketAddr,
+    over_tls: bool,
 ) -> Result<Response<ResponseBody>, hyper::Error> {
     // Draining: refuse new work, but let the probes
     // through — `/_ready` answering 503 is precisely how
@@ -503,7 +563,7 @@ async fn dispatch(
             // its own beyond the ones just added.
             return (preflight_response, None);
         }
-        let result = handle_hyper_request(req, runtime, peer_addr).await;
+        let result = handle_hyper_request(req, runtime, peer_addr, over_tls).await;
         // The decision leaves the scope with the result:
         // the allow headers are stamped on the response
         // below, outside it.

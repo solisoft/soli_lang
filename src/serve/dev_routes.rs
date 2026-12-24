@@ -549,6 +549,7 @@ async fn handle_replay(id: &str, request_tx: &WorkerSender) -> Response<Response
         multipart_form: None,
         multipart_files: None,
         peer_ip: raw.peer_ip,
+        over_tls: false,
         enqueued_at: prod_log::channels().any().then(std::time::Instant::now),
         replay: true,
         file_template: None,

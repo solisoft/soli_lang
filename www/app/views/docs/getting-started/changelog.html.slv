@@ -18,9 +18,10 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-300 leading-relaxed mb-6">WebSocket handlers answer in order and receive binary messages, and raw SQL on Postgres and MySQL returns every column.</p>
+        <p class="text-gray-300 leading-relaxed mb-6"><code>soli serve</code> can answer HTTPS itself, WebSocket handlers answer in order and receive binary messages, and raw SQL on Postgres and MySQL returns every column.</p>
         <h3 id="unreleased-server" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Server</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">HTTPS without a proxy.</strong> Set <code>SOLI_TLS_CERT</code> and <code>SOLI_TLS_KEY</code> and <code>soli serve</code> speaks HTTPS, HTTP/2 included. <code>SOLI_TLS_PORT</code> puts it on a second port beside plain HTTP. A renewed certificate is served without a restart. <a class="text-cyan-400 hover:underline" href="/docs/getting-started/configuration#https-without-a-proxy">HTTPS without a proxy →</a></li>
             <li><strong class="text-white">Binary request bodies.</strong> <code>raw_body()</code> returns the body as it arrived, in a <code>Bytes</code>. <code>req["body"]</code> is text, and replaces the bytes that are not UTF-8. A <code>Bytes</code> as the <code>body</code> of a response is sent as it is. <a class="text-cyan-400 hover:underline" href="/docs/core-concepts/request-params#raw-body">raw_body() →</a></li>
         </ul>
         <h3 id="unreleased-websockets" class="text-xl font-semibold text-white mb-4 scroll-mt-24">WebSockets</h3>

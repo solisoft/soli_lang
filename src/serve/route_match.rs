@@ -184,7 +184,7 @@ fn eui_browser_fallback(method: &str, data: &RequestData) -> Option<ResponseData
     let body = eui::snapshot::browser_body(
         header_str(&data.headers, "host"),
         header_str(&data.headers, "x-forwarded-host"),
-        header_str(&data.headers, "x-forwarded-proto"),
+        header_str(&data.headers, "x-forwarded-proto").or(data.over_tls.then_some("https")),
     );
     Some(ResponseData {
         status: 200,

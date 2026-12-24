@@ -225,7 +225,7 @@ pub fn handle(request: EdgeRequest) -> EdgeResponse {
     // The same-origin gate `soli serve` runs before routing (SEC-014): a
     // cross-origin POST never reaches a controller. Cloudflare passes the
     // visitor's Host through, so the request authority is the public one.
-    if let Err(reason) = check_csrf_origin(&headers, &request.method, &request.path) {
+    if let Err(reason) = check_csrf_origin(&headers, &request.method, &request.path, false) {
         return text(403, &format!("CSRF check failed: {reason}"));
     }
     let query = url::form_urlencoded::parse(request.query.as_bytes())
@@ -277,6 +277,7 @@ pub fn handle(request: EdgeRequest) -> EdgeResponse {
         multipart_form,
         multipart_files,
         peer_ip,
+        over_tls: false,
         enqueued_at: None,
         replay: false,
         file_template: None,

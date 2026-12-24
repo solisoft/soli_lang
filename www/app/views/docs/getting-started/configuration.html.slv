@@ -69,6 +69,8 @@ one deploy . --name myapp --domain myapp.example --secret SOLIDB_PASSWORD -- sol
                 </thead>
                 <tbody class="divide-y divide-white/5 text-gray-400">
                     <tr><td class="py-3 px-4"><code>SOLI_HOST</code></td><td class="py-3 px-4">IP address the server binds to. Set <code>127.0.0.1</code> to keep a dev server off the LAN (only local processes can connect); the default listens on all interfaces. An invalid value is a startup error.</td><td class="py-3 px-4"><code>0.0.0.0</code></td></tr>
+                    <tr><td class="py-3 px-4"><code>SOLI_TLS_CERT</code> / <code>SOLI_TLS_KEY</code></td><td class="py-3 px-4">The certificate and its private key, as PEM files: <code>soli serve</code> answers HTTPS itself. See <a href="#https-without-a-proxy" class="text-cyan-400 hover:underline">HTTPS without a proxy</a>.</td><td class="py-3 px-4">unset</td></tr>
+                    <tr><td class="py-3 px-4"><code>SOLI_TLS_PORT</code></td><td class="py-3 px-4">Port for HTTPS, beside the plain HTTP of the server&rsquo;s own port. Unset, the server&rsquo;s own port is the HTTPS one.</td><td class="py-3 px-4">unset</td></tr>
                     <tr><td class="py-3 px-4"><code>SOLI_WORKERS</code></td><td class="py-3 px-4">Number of request-handling worker threads. Each worker is an interpreter of its own (its own classes, environments and builtins; the parsed code is shared), so this is the primary lever on baseline RSS. Defaults to the number of CPU cores; when <code>APP_ENV=production</code> (or <code>prod</code>) and this is unset, defaults to <strong>2</strong> so a many-core box does not open one interpreter per core. Set explicitly (or pass <code>--workers N</code>) for more throughput. A plain folder served by <code>soli serve</code> (no app) defaults to <strong>1</strong>.</td><td class="py-3 px-4">CPU cores; <strong>2</strong> in production; <strong>1</strong> for a plain folder</td></tr>
                     <tr><td class="py-3 px-4"><code>SOLI_DEFAULT_LOCALE</code></td><td class="py-3 px-4">The locale a request starts from when nothing else decides, and the one a translation lookup falls back to when the active locale has no entry. Per request the order is session <code>locale</code>, then a <code>locale</code> cookie, then <code>Accept-Language</code> matched against the locales in <code>config/locales/</code>, then this.</td><td class="py-3 px-4"><code>en</code></td></tr>
                     <tr><td class="py-3 px-4"><code>SOLI_COROUTINES</code></td><td class="py-3 px-4">On by default in production (<code>0</code> / <code>false</code> / <code>off</code> / <code>no</code> disables). Runs waiting requests on stackful coroutines so a request waiting on outbound HTTP (<code>HTTP.*</code>, <code>SOAP.call</code>), <code>S3</code>, <code>llm_generate</code> / <code>embed</code>, <code>Fcm</code> / <code>Apns</code>, <code>sleep()</code>, or a SoliDB query hands its worker over to other requests instead of holding it. Soli code does not change (no <code>async</code>/<code>await</code>). The call still blocks &mdash; the request does not suspend &mdash; inside a transaction, a <code>grouped</code> block, a render, or a <code>stream</code> block; the SQL adapters (Postgres, MySQL, SQLite) still block their worker. The worker&rsquo;s SoliDB traffic moves to the server&rsquo;s shared runtime (as with <code>SOLI_DB_SHARED_REACTOR=1</code>). A route runs on a coroutine only once it has waited: until then its requests run directly on the worker and cost nothing more (routes are grouped by method and path, ids masked). Ignored under <code>--dev</code>. Requests on one worker interleave at those waits, so two of them can see each other&rsquo;s writes to class static fields in between (request state &mdash; session, cookies, <code>params</code>, the transaction &mdash; stays each request&rsquo;s own).</td><td class="py-3 px-4">on (prod)</td></tr>
@@ -123,6 +125,29 @@ one deploy . --name myapp --domain myapp.example --secret SOLIDB_PASSWORD -- sol
                 </tbody>
             </table>
         </div>
+
+        <h3 id="https-without-a-proxy" class="text-xl font-bold text-white mt-8 mb-4 scroll-mt-24">HTTPS without a proxy</h3>
+        <p class="text-gray-400 mb-4"><code class="text-cyan-400">soli serve</code> can answer HTTPS itself. Give it a certificate and its private key, as PEM files:</p>
+        <div class="rounded-lg bg-[#171412] overflow-hidden mb-4">
+            <div class="p-4 overflow-x-auto">
+<pre><code class="language-bash text-sm">SOLI_TLS_CERT=/etc/ssl/app/fullchain.pem
+SOLI_TLS_KEY=/etc/ssl/app/privkey.pem</code></pre>
+            </div>
+        </div>
+        <p class="text-gray-400 mb-4">The server&rsquo;s port then speaks HTTPS only. Add <code class="text-cyan-400">SOLI_TLS_PORT</code> to keep plain HTTP there and answer HTTPS on a second port, with the same application behind both:</p>
+        <div class="rounded-lg bg-[#171412] overflow-hidden mb-4">
+            <div class="p-4 overflow-x-auto">
+<pre><code class="language-bash text-sm">SOLI_TLS_PORT=8443   # soli serve . --port 8080</code></pre>
+            </div>
+        </div>
+        <ul class="list-disc list-inside text-gray-400 space-y-2 mb-4">
+            <li><strong class="text-white">Certificate:</strong> the whole chain, the server&rsquo;s certificate first (<code>fullchain.pem</code> from Let&rsquo;s Encrypt). The key has no passphrase.</li>
+            <li><strong class="text-white">Renewal:</strong> the files are looked at every 10 seconds, and a new pair is served without a restart. A pair that does not match, or cannot be read, is reported in the log and the former one stays.</li>
+            <li><strong class="text-white">Protocols:</strong> TLS 1.2 and 1.3, HTTP/1.1 and HTTP/2. WebSockets and server-sent events work the same.</li>
+            <li><strong class="text-white">In the application:</strong> a request on the HTTPS port gets <code>Secure</code> session cookies and <code>https://</code> from the <code>*_url</code> helpers. A form posted from the <code>http://</code> page of the same host is refused, as from any other origin. <code>SOLI_TRUST_PROXY</code> is not needed.</li>
+            <li><strong class="text-white">Errors:</strong> a missing file, a key that belongs to another certificate, or an HTTPS port already in use stops the server at startup.</li>
+        </ul>
+        <p class="text-gray-400 mb-4">Plain HTTP is not redirected to HTTPS. <code>soli test</code> and desktop apps ignore these variables.</p>
 
         <h3 id="health-checks" class="text-xl font-bold text-white mt-8 mb-4">Health checks and graceful shutdown</h3>
         <p class="text-gray-400 mb-4">

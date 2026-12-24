@@ -50,6 +50,8 @@ The value is the file's content without its one trailing newline. A credential w
 | Variable | Purpose | Default |
 |----------|---------|---------|
 | `SOLI_HOST` | IP address the server binds to. Set `127.0.0.1` to keep a dev server off the LAN (only local processes can connect); the default listens on all interfaces. An invalid value is a startup error. [File mode](static-server.md) defaults to `127.0.0.1` instead. | `0.0.0.0` |
+| `SOLI_TLS_CERT` / `SOLI_TLS_KEY` | The certificate and its private key, as PEM files: `soli serve` answers HTTPS itself. See [HTTPS without a proxy](#https-without-a-proxy). | unset |
+| `SOLI_TLS_PORT` | Port for HTTPS, beside the plain HTTP of the server's own port. Unset, the server's own port is the HTTPS one. | unset |
 | `SOLI_WORKERS` | Number of request-handling worker threads. Each worker is an interpreter of its own (its own classes, environments and builtins; the parsed code is shared), so this is the primary lever on baseline RSS. Defaults to the number of CPU cores; when `APP_ENV=production` (or `prod`) and this is unset, defaults to **2** so a many-core box does not open one interpreter per core. Set explicitly (or pass `--workers N`) to opt into more throughput. A plain folder served by `soli serve` (no app) defaults to **1**. | CPU cores; **2** in production; **1** for a plain folder |
 | `SOLI_COROUTINES` | On by default in production (`0` / `false` / `off` / `no` disables). Runs waiting requests on stackful coroutines so a request waiting on outbound HTTP (`HTTP.*`, `SOAP.call`), `S3`, `llm_generate` / `embed`, `Fcm` / `Apns`, `sleep()`, or a SoliDB query hands its worker over to other requests instead of holding it. Soli code does not change (no `async`/`await`). The call still blocks — the request does not suspend — inside a transaction, a `grouped` block, a render, or a `stream` block; the SQL adapters (Postgres, MySQL, SQLite) still block their worker. The worker's SoliDB traffic moves to the server's shared runtime (as with `SOLI_DB_SHARED_REACTOR=1`). A route runs on a coroutine only once it has waited: until then its requests run directly on the worker and cost nothing more (routes are grouped by method and path, ids masked). Ignored under `--dev`. Requests on one worker interleave at those waits, so two of them can see each other's writes to class static fields in between (request state — session, cookies, `params`, the transaction — stays each request's own). | on (prod) |
 | `SOLI_WORKER_CONCURRENCY` | How many requests one production worker runs concurrently on coroutines, waiting ones included. A worker at the cap takes no new request until one finishes. | `32` |
@@ -123,6 +125,29 @@ soli serve
 ```
 
 The env rows above (`SOLI_LOG_FORMAT`, `SOLI_OTEL`, `OTEL_*`) are the full knobs; the guide covers fields, span kinds, and limits.
+
+### HTTPS without a proxy
+
+`soli serve` can answer HTTPS itself. Give it a certificate and its private key, as PEM files:
+
+```bash
+SOLI_TLS_CERT=/etc/ssl/app/fullchain.pem
+SOLI_TLS_KEY=/etc/ssl/app/privkey.pem
+```
+
+The server's port then speaks HTTPS only. Add `SOLI_TLS_PORT` to keep plain HTTP there and answer HTTPS on a second port, with the same application behind both:
+
+```bash
+SOLI_TLS_PORT=8443   # soli serve . --port 8080
+```
+
+- **Certificate:** the whole chain, the server's certificate first (`fullchain.pem` from Let's Encrypt). The key has no passphrase.
+- **Renewal:** the files are looked at every 10 seconds, and a new pair is served without a restart. A pair that does not match, or cannot be read, is reported in the log and the former one stays.
+- **Protocols:** TLS 1.2 and 1.3, HTTP/1.1 and HTTP/2. WebSockets and server-sent events work the same.
+- **In the application:** a request on the HTTPS port gets `Secure` session cookies and `https://` from the `*_url` helpers. A form posted from the `http://` page of the same host is refused, as from any other origin. `SOLI_TRUST_PROXY` is not needed.
+- **Errors:** a missing file, a key that belongs to another certificate, or an HTTPS port already in use stops the server at startup.
+
+Plain HTTP is not redirected to HTTPS. `soli test` and desktop apps ignore these variables.
 
 ### Health checks and graceful shutdown
 

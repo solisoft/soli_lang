@@ -187,13 +187,11 @@ pub(super) fn scheme(data: &RequestData) -> Scheme {
     // a directly-exposed deploy could spoof the scheme/host used to set the
     // session-cookie `Secure` flag and to build absolute URL helpers.
     let trust_proxy = crate::interpreter::builtins::trust_proxy::is_trust_proxy_enabled();
-    let is_https = if trust_proxy {
-        header_str(&data.headers, "x-forwarded-proto")
-            .map(|v| first_forwarded_token(v) == "https")
-            .unwrap_or(false)
-    } else {
-        false
-    };
+    // Without a proxy's word, what counts is the port the request came in on.
+    let is_https = trust_proxy
+        .then(|| header_str(&data.headers, "x-forwarded-proto"))
+        .flatten()
+        .map_or(data.over_tls, |v| first_forwarded_token(v) == "https");
     // SEC-028: cookie Secure flag uses `is_https || force_secure_cookies()`
     // so a TLS deployment without `enable_trust_proxy()` (or without an
     // X-Forwarded-Proto: https header) still emits Secure cookies once the

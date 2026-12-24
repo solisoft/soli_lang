@@ -40,7 +40,12 @@ fn said(result: Result<(), String>) -> String {
 }
 
 fn posted(headers: &[(&str, &str)], path: &str) -> String {
-    said(check_csrf_origin(&make_headers(headers), "POST", path))
+    said(check_csrf_origin(
+        &make_headers(headers),
+        "POST",
+        path,
+        false,
+    ))
 }
 
 #[test]

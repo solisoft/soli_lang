@@ -2,10 +2,11 @@
 
 ## [Unreleased]
 
-WebSocket handlers answer in order and receive binary messages, and raw SQL on Postgres and MySQL returns every column.
+`soli serve` can answer HTTPS itself, WebSocket handlers answer in order and receive binary messages, and raw SQL on Postgres and MySQL returns every column.
 
 ### Server
 
+- **HTTPS without a proxy.** Set `SOLI_TLS_CERT` and `SOLI_TLS_KEY` and `soli serve` speaks HTTPS, HTTP/2 included. `SOLI_TLS_PORT` puts it on a second port beside plain HTTP. A renewed certificate is served without a restart. [HTTPS without a proxy](https://soli.solisoft.net/docs/getting-started/configuration#https-without-a-proxy)
 - **Binary request bodies.** `raw_body()` returns the body as it arrived, in a `Bytes`. `req["body"]` is text, and replaces the bytes that are not UTF-8. A `Bytes` as the `body` of a response is sent as it is. [raw_body()](https://soli.solisoft.net/docs/core-concepts/request-params#raw-body)
 
 ### WebSockets

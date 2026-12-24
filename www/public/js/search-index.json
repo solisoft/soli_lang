@@ -19380,6 +19380,22 @@
       ]
     },
     {
+      "title": "SOLI_TLS_CERT",
+      "type": "option",
+      "category": "Configuration",
+      "path": "/docs/getting-started/configuration#https-without-a-proxy",
+      "signature": "SOLI_TLS_CERT \u00b7 SOLI_TLS_KEY \u00b7 SOLI_TLS_PORT",
+      "description": "HTTPS in soli serve, without a proxy: PEM certificate and key, on the server's port or on a second one. A renewed certificate is served without a restart.",
+      "keywords": [
+        "https",
+        "tls",
+        "ssl",
+        "certificate",
+        "SOLI_TLS_KEY",
+        "SOLI_TLS_PORT"
+      ]
+    },
+    {
       "title": "SOLI_OPENAPI",
       "type": "option",
       "category": "Configuration",
