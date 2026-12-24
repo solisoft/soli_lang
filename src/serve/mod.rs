@@ -641,6 +641,26 @@ pub(crate) fn box_full(resp: Response<Full<Bytes>>) -> Response<ResponseBody> {
     resp.map(|b| b.map_err(|never| match never {}).boxed())
 }
 
+/// Non-standard response header names absent from `http`'s built-in table;
+/// `HeaderName::try_from` would otherwise allocate on every response.
+#[inline]
+fn static_header_name(key: &str) -> Option<hyper::header::HeaderName> {
+    use hyper::header::HeaderName;
+    const X_REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
+    const X_ROBOTS_TAG: HeaderName = HeaderName::from_static("x-robots-tag");
+    const PERMISSIONS_POLICY: HeaderName = HeaderName::from_static("permissions-policy");
+    const COOP: HeaderName = HeaderName::from_static("cross-origin-opener-policy");
+    const CORP: HeaderName = HeaderName::from_static("cross-origin-resource-policy");
+    match key.len() {
+        12 if key.eq_ignore_ascii_case("x-request-id") => Some(X_REQUEST_ID),
+        12 if key.eq_ignore_ascii_case("x-robots-tag") => Some(X_ROBOTS_TAG),
+        18 if key.eq_ignore_ascii_case("permissions-policy") => Some(PERMISSIONS_POLICY),
+        26 if key.eq_ignore_ascii_case("cross-origin-opener-policy") => Some(COOP),
+        28 if key.eq_ignore_ascii_case("cross-origin-resource-policy") => Some(CORP),
+        _ => None,
+    }
+}
+
 /// Add a response header only if its name and value are valid per HTTP rules.
 ///
 /// Controller- and cookie-supplied header strings can carry CR/LF/NUL (header-
@@ -650,15 +670,17 @@ pub(crate) fn box_full(resp: Response<Full<Bytes>>) -> Response<ResponseBody> {
 /// up-front lets us drop the malformed header and keep serving instead of
 /// aborting, and hyper's own byte rejection means CRLF can never reach the wire
 /// (so this is a DoS fix, not response-splitting mitigation).
+#[inline]
 fn add_header_checked(
     builder: hyper::http::response::Builder,
     key: &str,
     value: &str,
 ) -> hyper::http::response::Builder {
-    match (
-        hyper::header::HeaderName::try_from(key),
-        hyper::header::HeaderValue::try_from(value),
-    ) {
+    let name = match static_header_name(key) {
+        Some(n) => Ok(n),
+        None => hyper::header::HeaderName::try_from(key),
+    };
+    match (name, hyper::header::HeaderValue::try_from(value)) {
         (Ok(name), Ok(val)) => builder.header(name, val),
         _ => builder,
     }
