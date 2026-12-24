@@ -13,6 +13,7 @@ pub mod attachments;
 pub mod barcode;
 pub mod chart;
 pub mod color;
+mod content;
 pub mod data;
 pub mod draw;
 pub mod encrypt;

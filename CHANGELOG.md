@@ -27,6 +27,7 @@ Corrections to 3.8.1 and 3.8.2 found by reviewing them, counters that stay right
 
 - **Names in `SOAP.to_xml`.** Names in any script are accepted again, as XML allows: `{"prénom": "Léa"}` raised since 3.8.1. A name XML refuses, such as `"first name"`, still raises. [SOAP.to_xml](https://soli.solisoft.net/docs/builtins/soap#soap-to-xml)
 - **The size limit of a PDF.** `SOLI_PDF_MAX_INFLATED_BYTES` counts streams compressed with any filter PDF knows, short names included (`/Fl` for `/FlateDecode`). A small file naming its filter that way could still take gigabytes. [PDFs you did not make](https://soli.solisoft.net/docs/builtins/pdf#def-pdf-untrusted)
+- **Small PDFs that fill memory.** Every `PDF` function that opens a file refuses one built to be read many times over: a PDF of 2 KB could take 4 GB, and a larger one ended the process. `PDF.text` also reads a page piece by piece, and bounds the operands of an operation, the text of a page and the character maps of its fonts. Each refusal is an error you can catch. [PDFs you did not make](https://soli.solisoft.net/docs/builtins/pdf#def-pdf-untrusted)
 
 ### Developer tools
 

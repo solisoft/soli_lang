@@ -11,10 +11,15 @@
 //! [`page_resources`] to go up, [`decoded`] and [`page_content`] to read
 //! streams.
 
+use std::cell::RefCell;
 use std::collections::HashSet;
+use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use lopdf::{Dictionary, Document, LoadOptions, Object, ObjectId, Stream};
 
+use crate::content::object_cost;
 use crate::error::{PdfError, Result};
 
 /// Levels followed in a tree. Real page, field and name trees stay in single
@@ -23,6 +28,12 @@ const MAX_DEPTH: usize = 256;
 
 /// Default for [`max_inflated_bytes`]: 256 MiB.
 const DEFAULT_MAX_INFLATED_BYTES: usize = 256 * 1024 * 1024;
+
+/// Bytes of [`max_inflated_bytes`] for each object the object streams may hold.
+/// Real ones take 3 or 4 bytes to begin an object, and hold a few hundred
+/// thousand for a manual of 800 pages; 4 million fit in the default, for about
+/// a gigabyte at the worst.
+const BYTES_PER_OBJECT: usize = 64;
 
 const MAX_INFLATED_ENV: &str = "SOLI_PDF_MAX_INFLATED_BYTES";
 
@@ -44,16 +55,176 @@ pub(crate) fn too_big(pass: &str, what: &str) -> PdfError {
     ))
 }
 
-/// Parse `pdf`, refusing one whose object streams inflate past the limit.
-/// `pass` names the caller in the error.
+/// Room for the objects read from one file.
+///
+/// Written one after the other, they are no larger together than the file. A
+/// few kilobytes make gigabytes when they overlap: a thousand headers in one
+/// comment, all followed by the same array, or streams each inside the last.
+struct Room {
+    left: AtomicUsize,
+    exceeded: AtomicBool,
+}
+
+thread_local! {
+    /// The room of the file this thread reads. lopdf's filter is a plain
+    /// function, and runs on several threads.
+    static ROOM: RefCell<Option<Arc<Room>>> = const { RefCell::new(None) };
+}
+
+impl Room {
+    fn new(file: usize) -> Arc<Self> {
+        Arc::new(Room {
+            // An object may be read twice, and an update repeats some.
+            left: AtomicUsize::new(file.saturating_mul(4).saturating_add(64 * 1024)),
+            exceeded: AtomicBool::new(false),
+        })
+    }
+
+    /// Whether `object` still fits.
+    fn take(&self, object: &Object) -> bool {
+        let len = written_len(object);
+        let fits = self
+            .left
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+                left.checked_sub(len)
+            })
+            .is_ok();
+        if !fits {
+            self.exceeded.store(true, Ordering::Relaxed);
+        }
+        fits
+    }
+
+    /// Run `read` where lopdf's filter finds this room.
+    fn during<T: Send>(
+        self: &Arc<Self>,
+        threads: usize,
+        read: impl FnOnce() -> Result<T> + Send,
+    ) -> Result<T> {
+        let room = self.clone();
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .start_handler(move |_| ROOM.set(Some(room.clone())))
+            .build();
+        match pool {
+            Ok(pool) => pool.install(read),
+            // No threads there: lopdf reads on this one.
+            Err(_) if cfg!(target_arch = "wasm32") => {
+                ROOM.set(Some(self.clone()));
+                let result = read();
+                ROOM.set(None);
+                result
+            }
+            Err(e) => Err(PdfError::Backend(format!("could not start a thread: {e}"))),
+        }
+    }
+}
+
+/// The fewest bytes `object` takes in a file.
+fn written_len(object: &Object) -> usize {
+    let dictionary = |dict: &Dictionary| -> usize {
+        4 + dict
+            .iter()
+            .map(|(key, value)| 1 + key.len() + written_len(value))
+            .sum::<usize>()
+    };
+    match object {
+        Object::Array(items) => 2 + items.iter().map(written_len).sum::<usize>(),
+        Object::Dictionary(dict) => dictionary(dict),
+        Object::Stream(stream) => dictionary(&stream.dict) + stream.content.len(),
+        Object::String(bytes, _) => 2 + bytes.len(),
+        Object::Name(name) => 1 + name.len(),
+        _ => 1,
+    }
+}
+
+/// What lopdf copies out of an encrypted file before it decrypts anything: each
+/// object from its header to the next `endobj`, wherever that is.
+fn copied_len(pdf: &[u8]) -> u64 {
+    let (mut copied, mut headers, mut starts) = (0u64, 0u64, 0u64);
+    for at in 0..pdf.len().saturating_sub(2) {
+        if &pdf[at..at + 3] != b"obj" {
+            continue;
+        }
+        if pdf[..at].ends_with(b"end") {
+            copied = copied.saturating_add((headers * at as u64).saturating_sub(starts));
+            (headers, starts) = (0, 0);
+        } else if is_header(&pdf[..at]) {
+            headers += 1;
+            starts += at as u64;
+        }
+    }
+    copied
+}
+
+/// Whether `before` ends with the two numbers of an object's header.
+fn is_header(before: &[u8]) -> bool {
+    let before = before.trim_ascii_end();
+    let digits = before.iter().rev().take_while(|b| b.is_ascii_digit());
+    let rest = &before[..before.len() - digits.count()];
+    rest.len() < before.len()
+        && rest.last().is_some_and(u8::is_ascii_whitespace)
+        && rest.trim_ascii_end().last().is_some_and(u8::is_ascii_digit)
+}
+
+/// Take what lopdf reads in an object stream, whose decoded bytes are
+/// `content`, from what is left. Its index may name one object many times, and
+/// lopdf reads it as many. `None` when too little is left.
+fn take_members(
+    stream: &Stream,
+    content: &[u8],
+    bytes_left: &mut usize,
+    objects_left: &mut usize,
+) -> Option<()> {
+    let first = stream.dict.get(b"First").and_then(Object::as_i64).ok();
+    let Some(first) = first.and_then(|first| usize::try_from(first).ok()) else {
+        return Some(());
+    };
+    // Read as lopdf does; it reads nothing from an index that is not text.
+    let index = content
+        .get(..first)
+        .and_then(|i| std::str::from_utf8(i).ok());
+    let mut numbers = index
+        .unwrap_or_default()
+        .split(['\r', '\n'])
+        .flat_map(|line| {
+            line.split('%')
+                .next()
+                .unwrap_or_default()
+                .split_whitespace()
+        })
+        .map(|number| u32::from_str(number).ok());
+    while let (Some(id), Some(offset)) = (numbers.next(), numbers.next()) {
+        *objects_left = objects_left.checked_sub(1)?;
+        let (Some(_), Some(offset)) = (id, offset) else {
+            continue;
+        };
+        let member = first
+            .checked_add(offset as usize)
+            .and_then(|start| content.get(start..))
+            .unwrap_or_default();
+        let (bytes, objects) = object_cost(member, *bytes_left, *objects_left)?;
+        *bytes_left -= bytes;
+        *objects_left -= objects;
+    }
+    Some(())
+}
+
+/// Parse `pdf`, refusing one whose object streams inflate past the limit or
+/// whose objects overlap. `pass` names the caller in the error.
 ///
 /// lopdf bounds each stream it inflates while it loads (the cross-reference
-/// and the object streams), not all of them together. So a file that has object
-/// streams is first opened with them left alone, measured, and only then
-/// loaded for real. An encrypted one is decrypted before it is measured.
+/// and the object streams), not all of them together, nor the objects it makes
+/// of them. So a file that has object streams is first opened with them left
+/// alone, measured, and only then loaded for real. An encrypted one is
+/// decrypted before it is measured.
 pub(crate) fn load(pdf: &[u8], pass: &str) -> Result<Document> {
-    /// Hide an object stream from lopdf, which expands them by their `/Type`.
+    /// Drop an object there is no [`Room`] for, and hide an object stream from
+    /// lopdf, which expands them by their `/Type`.
     fn set_aside(id: ObjectId, object: &mut Object) -> Option<(ObjectId, Object)> {
+        if !ROOM.with_borrow(|room| room.as_ref().is_some_and(|room| room.take(object))) {
+            return None;
+        }
         if let Object::Stream(stream) = object {
             if stream.dict.has_type(b"ObjStm") {
                 stream.dict.set("Type", Object::Name(SET_ASIDE.to_vec()));
@@ -78,9 +249,30 @@ pub(crate) fn load(pdf: &[u8], pass: &str) -> Result<Document> {
             e => PdfError::Backend(format!("{pass}: could not parse the PDF: {e}")),
         })
     };
-    let doc = parse(Some(set_aside))?;
+    let overlap = || {
+        PdfError::Backend(format!(
+            "{pass}: the objects of the file overlap, and are larger together than it is"
+        ))
+    };
+    let limit = max_inflated_bytes();
+    if copied_len(pdf) > pdf.len().saturating_mul(4).max(limit) as u64 {
+        return Err(overlap());
+    }
+    let room = Room::new(pdf.len());
+    // A small file is read faster than threads start.
+    let threads = match pdf.len() {
+        0..=0x4_0000 => 1,
+        _ => std::thread::available_parallelism().map_or(1, |n| n.get().min(4)),
+    };
+    let doc = room.during(threads, || parse(Some(set_aside)));
+    if room.exceeded.load(Ordering::Relaxed) {
+        return Err(overlap());
+    }
+    let doc = doc?;
 
-    let mut budget = max_inflated_bytes();
+    let mut budget = limit;
+    let mut bytes_left = limit;
+    let mut objects_left = limit / BYTES_PER_OBJECT;
     let mut any = false;
     for object in doc.objects.values() {
         let Object::Stream(stream) = object else {
@@ -91,7 +283,18 @@ pub(crate) fn load(pdf: &[u8], pass: &str) -> Result<Document> {
         }
         any = true;
         match decoded(stream, budget) {
-            Ok(bytes) => budget -= bytes.len(),
+            Ok(content) => {
+                budget -= content.len();
+                take_members(stream, &content, &mut bytes_left, &mut objects_left).ok_or_else(
+                    || {
+                        PdfError::Backend(format!(
+                            "{pass}: its object streams hold more than {limit} bytes of objects, \
+                             or {} objects ({MAX_INFLATED_ENV})",
+                            limit / BYTES_PER_OBJECT
+                        ))
+                    },
+                )?;
+            }
             Err(Unreadable::TooBig) => return Err(too_big(pass, "its object streams")),
             // lopdf reads what it can of a damaged one; so be it.
             Err(Unreadable::Damaged) => {}
@@ -347,6 +550,14 @@ mod tests {
             assert_eq!(decoded(&bad, 100), Err(why), "{columns}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_copy_goes_from_a_header_to_the_next_endobj() {
+        assert_eq!(copied_len(b"1 0 obj 2 endobj 3 0 obj 4 endobj"), 18);
+        // Two headers share the second one; words and an unfinished object do not count.
+        assert_eq!(copied_len(b"1 0 obj 2 0 obj endobj"), 15 + 7);
+        assert_eq!(copied_len(b"an object, 3 objects, endobj 1 0 obj"), 0);
     }
 
     #[test]

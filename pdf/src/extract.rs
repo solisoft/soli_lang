@@ -13,25 +13,35 @@
 
 use std::collections::{HashMap, HashSet};
 
-use lopdf::content::Content;
-use lopdf::{Dictionary, Document, Encoding, Object, ObjectId};
+use lopdf::{Dictionary, Document, Encoding, Object, ObjectId, Stream};
 
+use crate::content::Operations;
 use crate::error::{PdfError, Result};
 use crate::graph::{self, Unreadable};
 
 /// Nesting of Form XObjects followed before giving up on a branch.
 const MAX_FORM_DEPTH: usize = 8;
-/// Content-stream operations interpreted for one page, forms included. A
-/// hostile file cannot make a page cost more than this.
+/// Content-stream operations interpreted for one page, forms included, and
+/// strings of a `TJ`: each may leave a [`Segment`]. A hostile file cannot make
+/// a page cost more than this.
 const MAX_OPERATIONS: usize = 2_000_000;
 /// Content-stream bytes read for one page, once inflated, forms included: what
-/// [`MAX_OPERATIONS`] cannot stop, since a stream is inflated and parsed before
-/// its operations are counted.
+/// [`MAX_OPERATIONS`] cannot stop, since a stream is inflated before its
+/// operations are counted.
 const MAX_CONTENT_BYTES: usize = 64 * 1024 * 1024;
-/// Text returned for the whole document.
+/// Text returned for the whole document, and read from one page.
 const MAX_OUTPUT_BYTES: usize = 64 * 1024 * 1024;
+/// Character maps (`/ToUnicode`, `/Encoding`) read for the document, once
+/// inflated. Two hundred fonts can share one stream, and each reads it.
+const MAX_CHARACTER_MAP_BYTES: usize = 32 * 1024 * 1024;
+/// Bytes of a string decoded at once: a character map can make 256 UTF-16
+/// units of one byte. Codes take 1 to 4 bytes, which all divide this.
+const DECODED_AT_ONCE: usize = 65_520;
 /// Entries read from a CID font's `/W` array.
 const MAX_CID_WIDTHS: usize = 65_536;
+/// Entries read from all of them, 20 bytes each: thousands of fonts can share
+/// one array. The fonts past it use their default width.
+const MAX_CID_WIDTHS_OF_ALL: usize = 4_000_000;
 
 /// The text of `pdf`, one string per page: every page, or those `pages`
 /// names (1-based, in the order given). A page with no text — a scan — is an
@@ -65,14 +75,19 @@ pub fn extract_text(pdf: &[u8], pages: Option<&[u32]>) -> Result<Vec<String>> {
         let text = extractor.page_text(page_id, number)?;
         total += text.len();
         if total > MAX_OUTPUT_BYTES {
-            return Err(PdfError::Backend(format!(
-                "text: more than {} MB of text",
-                MAX_OUTPUT_BYTES / (1024 * 1024)
-            )));
+            return Err(too_much("text", MAX_OUTPUT_BYTES));
         }
         out.push(text);
     }
     Ok(out)
+}
+
+/// The error for a document past `limit` bytes of `what`.
+fn too_much(what: &str, limit: usize) -> PdfError {
+    PdfError::Backend(format!(
+        "text: more than {} MB of {what}",
+        limit / (1024 * 1024)
+    ))
 }
 
 // --- geometry ---------------------------------------------------------------
@@ -144,14 +159,28 @@ struct FontInfo<'a> {
 }
 
 impl<'a> FontInfo<'a> {
-    fn new(doc: &'a Document, font: &'a Dictionary) -> FontInfo<'a> {
+    /// `map_budget` is what is left of [`MAX_CHARACTER_MAP_BYTES`], and
+    /// `width_budget` of [`MAX_CID_WIDTHS_OF_ALL`].
+    fn new(
+        doc: &'a Document,
+        font: &'a Dictionary,
+        map_budget: &mut usize,
+        width_budget: &mut usize,
+    ) -> Result<FontInfo<'a>> {
         let subtype = font
             .get(b"Subtype")
             .and_then(Object::as_name)
             .unwrap_or(b"");
-        // Its `/ToUnicode` map is a stream too.
+        let maps = [b"ToUnicode".as_slice(), b"Encoding"]
+            .into_iter()
+            .filter_map(|key| font.get_deref(key, doc).and_then(Object::as_stream).ok());
+        for map in maps {
+            *map_budget = map_budget
+                .checked_sub(decoded_len(map, *map_budget))
+                .ok_or_else(|| too_much("character maps", MAX_CHARACTER_MAP_BYTES))?;
+        }
         let encoding = font
-            .get_font_encoding_with_limit(doc, MAX_CONTENT_BYTES)
+            .get_font_encoding_with_limit(doc, MAX_CHARACTER_MAP_BYTES)
             .ok();
         if subtype == b"Type0" {
             let descendant = font
@@ -165,14 +194,14 @@ impl<'a> FontInfo<'a> {
                 .unwrap_or(1000.0);
             let widths = descendant
                 .and_then(|d| d.get_deref(b"W", doc).and_then(Object::as_array).ok())
-                .map(|w| cid_widths(doc, w))
+                .map(|w| cid_widths(doc, w, width_budget))
                 .unwrap_or_default();
-            return FontInfo {
+            return Ok(FontInfo {
                 encoding,
                 two_byte: true,
                 widths: Widths::Cid { widths, default },
                 scale: 0.001,
-            };
+            });
         }
 
         let scale = if subtype == b"Type3" {
@@ -212,7 +241,7 @@ impl<'a> FontInfo<'a> {
             .filter(|w| *w > 0.0)
             // No width at all: half an em is the usual average.
             .unwrap_or(if scale == 0.001 { 500.0 } else { 0.5 / scale });
-        FontInfo {
+        Ok(FontInfo {
             encoding,
             two_byte: false,
             widths: Widths::Simple {
@@ -221,10 +250,22 @@ impl<'a> FontInfo<'a> {
                 missing,
             },
             scale,
-        }
+        })
     }
 
-    fn decode(&self, bytes: &[u8]) -> String {
+    /// The text of `bytes`, or `None` past `limit`.
+    fn decode(&self, bytes: &[u8], limit: usize) -> Option<String> {
+        let mut text = String::new();
+        for part in bytes.chunks(DECODED_AT_ONCE) {
+            text.push_str(&self.decode_part(part));
+            if text.len() > limit {
+                return None;
+            }
+        }
+        Some(text)
+    }
+
+    fn decode_part(&self, bytes: &[u8]) -> String {
         if let Some(encoding) = &self.encoding {
             if let Ok(text) = encoding.bytes_to_string(bytes) {
                 return text;
@@ -238,21 +279,32 @@ impl<'a> FontInfo<'a> {
     }
 }
 
+/// What `stream` inflates to, `usize::MAX` past `limit`. A damaged one is not
+/// read either.
+fn decoded_len(stream: &Stream, limit: usize) -> usize {
+    match graph::decoded(stream, limit) {
+        Ok(bytes) => bytes.len(),
+        Err(Unreadable::Damaged) => 0,
+        Err(Unreadable::TooBig) => usize::MAX,
+    }
+}
+
 /// A CID font's `/W`: `c [w1 w2 …]` (consecutive codes from `c`) and
-/// `c_first c_last w` (one width for a range).
-fn cid_widths(doc: &Document, w: &[Object]) -> HashMap<u32, f32> {
+/// `c_first c_last w` (one width for a range). `budget` is the entries it may
+/// read, [`MAX_CID_WIDTHS`] at most.
+fn cid_widths(doc: &Document, w: &[Object], budget: &mut usize) -> HashMap<u32, f32> {
     let mut out = HashMap::new();
+    let mut left = MAX_CID_WIDTHS.min(*budget);
+    let allowed = left;
     let mut i = 0;
-    while i < w.len() && out.len() < MAX_CID_WIDTHS {
+    while i < w.len() && left > 0 {
         let Some(start) = w[i].as_i64().ok().and_then(|c| u32::try_from(c).ok()) else {
             break;
         };
         match w.get(i + 1).and_then(|o| deref(doc, o)) {
             Some(Object::Array(list)) => {
-                for (offset, width) in list.iter().enumerate() {
-                    if out.len() >= MAX_CID_WIDTHS {
-                        break;
-                    }
+                for (offset, width) in list.iter().enumerate().take(left) {
+                    left -= 1;
                     if let Ok(width) = width.as_float() {
                         out.insert(start.saturating_add(offset as u32), width);
                     }
@@ -265,11 +317,8 @@ fn cid_widths(doc: &Document, w: &[Object]) -> HashMap<u32, f32> {
                 let (Some(end), Some(width)) = (end, width) else {
                     break;
                 };
-                let last = end.min(start.saturating_add(MAX_CID_WIDTHS as u32));
-                for code in start..=last {
-                    if out.len() >= MAX_CID_WIDTHS {
-                        break;
-                    }
+                for code in (start..=end).take(left) {
+                    left -= 1;
                     out.insert(code, width);
                 }
                 i += 3;
@@ -277,6 +326,7 @@ fn cid_widths(doc: &Document, w: &[Object]) -> HashMap<u32, f32> {
             None => break,
         }
     }
+    *budget -= allowed - left;
     out
 }
 
@@ -333,10 +383,18 @@ impl Default for GraphicsState {
 struct Extractor<'a> {
     doc: &'a Document,
     fonts: Vec<FontInfo<'a>>,
-    font_ids: HashMap<ObjectId, usize>,
+    /// By the address of the dictionary, which `doc` keeps: a font written in
+    /// the resources themselves has no id.
+    font_indexes: HashMap<*const Dictionary, usize>,
     operations: usize,
     /// What is left of [`MAX_CONTENT_BYTES`] for this page.
     content_budget: usize,
+    /// What is left of [`MAX_OUTPUT_BYTES`] for this page.
+    text_budget: usize,
+    /// What is left of [`MAX_CHARACTER_MAP_BYTES`].
+    map_budget: usize,
+    /// What is left of [`MAX_CID_WIDTHS_OF_ALL`].
+    width_budget: usize,
     page: u32,
 }
 
@@ -354,9 +412,12 @@ impl<'a> Extractor<'a> {
         Extractor {
             doc,
             fonts: Vec::new(),
-            font_ids: HashMap::new(),
+            font_indexes: HashMap::new(),
             operations: 0,
             content_budget: MAX_CONTENT_BYTES,
+            text_budget: MAX_OUTPUT_BYTES,
+            map_budget: MAX_CHARACTER_MAP_BYTES,
+            width_budget: MAX_CID_WIDTHS_OF_ALL,
             page: 0,
         }
     }
@@ -364,15 +425,11 @@ impl<'a> Extractor<'a> {
     fn page_text(&mut self, page_id: ObjectId, number: u32) -> Result<String> {
         self.operations = 0;
         self.content_budget = MAX_CONTENT_BYTES;
+        self.text_budget = MAX_OUTPUT_BYTES;
         self.page = number;
         let resources = graph::page_resources(self.doc, page_id);
-        let bytes = graph::page_content(self.doc, page_id, &mut self.content_budget)
+        let content = graph::page_content(self.doc, page_id, &mut self.content_budget)
             .map_err(|_| self.too_much_content())?;
-        let Ok(content) = Content::decode(&bytes) else {
-            // A page whose content does not parse has no text to offer; the
-            // others still do.
-            return Ok(String::new());
-        };
         let mut run = Run {
             state: GraphicsState::default(),
             stack: Vec::new(),
@@ -412,36 +469,56 @@ impl<'a> Extractor<'a> {
         })
     }
 
-    fn font(&mut self, resources: &Resources<'a>, name: &[u8]) -> Option<usize> {
-        let (id, object) = self.resource(resources, b"Font", name)?;
-        if let Some(index) = id.and_then(|id| self.font_ids.get(&id)) {
-            return Some(*index);
+    fn font(&mut self, resources: &Resources<'a>, name: &[u8]) -> Result<Option<usize>> {
+        let Some(font) = self
+            .resource(resources, b"Font", name)
+            .and_then(|(_, object)| object.as_dict().ok())
+        else {
+            return Ok(None);
+        };
+        if let Some(index) = self.font_indexes.get(&std::ptr::from_ref(font)) {
+            return Ok(Some(*index));
         }
-        let dict = object.as_dict().ok()?;
-        self.fonts.push(FontInfo::new(self.doc, dict));
-        let index = self.fonts.len() - 1;
-        if let Some(id) = id {
-            self.font_ids.insert(id, index);
+        let index = self.fonts.len();
+        self.fonts.push(FontInfo::new(
+            self.doc,
+            font,
+            &mut self.map_budget,
+            &mut self.width_budget,
+        )?);
+        self.font_indexes.insert(font, index);
+        Ok(Some(index))
+    }
+
+    /// Count one operation against [`MAX_OPERATIONS`].
+    fn step(&mut self) -> Result<()> {
+        self.operations += 1;
+        if self.operations > MAX_OPERATIONS {
+            return Err(PdfError::Backend(format!(
+                "text: page {} has more than {MAX_OPERATIONS} drawing operations",
+                self.page
+            )));
         }
-        Some(index)
+        Ok(())
     }
 
     fn interpret(
         &mut self,
-        content: &Content,
+        content: &[u8],
         resources: &Resources<'a>,
         run: &mut Run,
         depth: usize,
         visited: &mut HashSet<ObjectId>,
     ) -> Result<()> {
-        for op in &content.operations {
-            self.operations += 1;
-            if self.operations > MAX_OPERATIONS {
-                return Err(PdfError::Backend(format!(
-                    "text: page {} has more than {MAX_OPERATIONS} drawing operations",
+        // Content that cannot be read ends there: what came before counts.
+        for op in Operations::new(content) {
+            let op = op.map_err(|_| {
+                PdfError::Backend(format!(
+                    "text: an operation of page {} has too many operands",
                     self.page
-                )));
-            }
+                ))
+            })?;
+            self.step()?;
             let nums: Vec<f32> = op
                 .operands
                 .iter()
@@ -464,11 +541,10 @@ impl<'a> Extractor<'a> {
                     run.line_matrix = IDENTITY;
                 }
                 "Tf" => {
-                    run.state.font = op
-                        .operands
-                        .first()
-                        .and_then(|o| o.as_name().ok())
-                        .and_then(|name| self.font(resources, name));
+                    run.state.font = match op.operands.first().map(Object::as_name) {
+                        Some(Ok(name)) => self.font(resources, name)?,
+                        _ => None,
+                    };
                     run.state.size = op
                         .operands
                         .get(1)
@@ -493,13 +569,13 @@ impl<'a> Extractor<'a> {
                 "T*" => next_line(run),
                 "Tj" => {
                     if let Some(Object::String(bytes, _)) = op.operands.first() {
-                        self.show(run, bytes);
+                        self.show(run, bytes)?;
                     }
                 }
                 "'" => {
                     next_line(run);
                     if let Some(Object::String(bytes, _)) = op.operands.first() {
-                        self.show(run, bytes);
+                        self.show(run, bytes)?;
                     }
                 }
                 "\"" => {
@@ -507,14 +583,17 @@ impl<'a> Extractor<'a> {
                     run.state.char_spacing = num(1);
                     next_line(run);
                     if let Some(Object::String(bytes, _)) = op.operands.get(2) {
-                        self.show(run, bytes);
+                        self.show(run, bytes)?;
                     }
                 }
                 "TJ" => {
                     if let Some(Object::Array(items)) = op.operands.first() {
                         for item in items {
                             match item {
-                                Object::String(bytes, _) => self.show(run, bytes),
+                                Object::String(bytes, _) => {
+                                    self.step()?;
+                                    self.show(run, bytes)?;
+                                }
                                 other => {
                                     if let Ok(adjust) = other.as_float() {
                                         let tx = -adjust / 1000.0
@@ -568,15 +647,12 @@ impl<'a> Extractor<'a> {
                 return Ok(());
             }
         }
-        let bytes = match graph::decoded(stream, self.content_budget) {
-            Ok(bytes) => bytes,
+        let content = match graph::decoded(stream, self.content_budget) {
+            Ok(content) => content,
             Err(Unreadable::Damaged) => return Ok(()),
             Err(Unreadable::TooBig) => return Err(self.too_much_content()),
         };
-        self.content_budget -= bytes.len();
-        let Ok(content) = Content::decode(&bytes) else {
-            return Ok(());
-        };
+        self.content_budget -= content.len();
         let matrix: Matrix = stream
             .dict
             .get(b"Matrix")
@@ -613,27 +689,19 @@ impl<'a> Extractor<'a> {
 
     /// Show `bytes` with the current font: record where the string lands and
     /// move the text matrix past it.
-    fn show(&mut self, run: &mut Run, bytes: &[u8]) {
+    fn show(&mut self, run: &mut Run, bytes: &[u8]) -> Result<()> {
         let state = &run.state;
         let Some(font) = state.font.and_then(|i| self.fonts.get(i)) else {
-            return;
+            return Ok(());
         };
-        let text = font.decode(bytes);
+        let text = font
+            .decode(bytes, self.text_budget)
+            .ok_or_else(|| too_much("text", MAX_OUTPUT_BYTES))?;
+        self.text_budget -= text.len();
 
-        let codes: Vec<u32> = if font.two_byte {
-            bytes
-                .chunks(2)
-                .map(|pair| match pair {
-                    [hi, lo] => u32::from(*hi) << 8 | u32::from(*lo),
-                    [one] => u32::from(*one),
-                    _ => 0,
-                })
-                .collect()
-        } else {
-            bytes.iter().map(|b| u32::from(*b)).collect()
-        };
         let mut advance = 0.0;
-        for code in codes {
+        for code in bytes.chunks(if font.two_byte { 2 } else { 1 }) {
+            let code = code.iter().fold(0, |code, b| code << 8 | u32::from(*b));
             let width = font.widths.get(code) * font.scale;
             let word = if !font.two_byte && code == 32 {
                 state.word_spacing
@@ -650,7 +718,7 @@ impl<'a> Extractor<'a> {
         run.text_matrix = mul(&translate(advance, 0.0), &run.text_matrix);
 
         if text.trim().is_empty() || !x0.is_finite() || !y.is_finite() {
-            return;
+            return Ok(());
         }
         run.segments.push(Segment {
             x0: x0.min(x1),
@@ -663,6 +731,7 @@ impl<'a> Extractor<'a> {
             },
             text,
         });
+        Ok(())
     }
 }
 

@@ -295,6 +295,18 @@ end
 - **Limits.** A scanned page is an image: it has no text and comes back empty (no OCR). Two text columns side by side are read line by line across both columns. A font with neither a usable encoding nor a `/ToUnicode` map gives what its codes mean in the standard encoding. A PDF that needs a password to open raises; one encrypted with an empty user password reads normally.
 - Not on the Cloudflare Workers build (no `pdf_*` function is).
 
+### PDFs you did not make
+
+An uploaded PDF is untrusted input: a few kilobytes can be written to loop forever or to fill memory. The functions that read one refuse it with an error you can catch:
+
+- A page, form or attachment tree that loops back on itself is read once through.
+- What the file inflates to is bounded: its cross-reference and object streams while it is opened, encrypted files included, then all the attachments read out of it, each up to `SOLI_PDF_MAX_INFLATED_BYTES` (default 256 MiB). The object streams may hold one object for each 64 bytes of it, 4 million by default. Past it the call raises and names the variable.
+- Objects written on top of one another, so that a small file reads as a large one, are refused.
+- `PDF.text` reads up to 2,000,000 drawing operations and 64 MB of content and of text for a page, 1,000,000 operands for one operation, 64 MB of text for the document, and 32 MB of the character maps of its fonts.
+- `PDF.pages` reads a range such as `"1-9999999"` up to page 1,000,000 and refuses a selection of more than 2,000,000 pages.
+
+The limits bound memory, not time: read large uploads in a background job rather than in the request.
+
 ### PDF.sign(pdf, options) · PDF.verify(pdf)
 
 Sign an **existing** PDF, and verify signatures on one you received.

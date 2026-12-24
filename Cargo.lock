@@ -7763,6 +7763,7 @@ dependencies = [
  "md-5 0.10.6",
  "printpdf",
  "qrcode",
+ "rayon",
  "reqwest",
  "resvg",
  "serde",

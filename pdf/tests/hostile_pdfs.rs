@@ -352,3 +352,197 @@ fn the_object_streams_of_an_encrypted_file_count_together_too() -> Result<()> {
     assert!(error.contains("SOLI_PDF_MAX_INFLATED_BYTES"), "{error}");
     Ok(())
 }
+
+/// A stream object of `plain`, deflated, with `dict` entries.
+fn packed(dict: &str, plain: &[u8]) -> Result<Vec<u8>> {
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(plain)?;
+    let packed = encoder.finish()?;
+    let mut body = format!(
+        "<<{dict}/Filter/FlateDecode/Length {}>>stream\n",
+        packed.len()
+    )
+    .into_bytes();
+    body.extend(packed);
+    body.extend(b"\nendstream");
+    Ok(body)
+}
+
+/// A page drawn by `content`, packed, with a font `/F1` whose character map is
+/// `map`.
+fn drawn(content: &[u8], fonts: &str, map: &[u8]) -> Result<Vec<u8>> {
+    let page = format!(
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/Contents 4 0 R\
+         /Resources<</Font<<{fonts}>>>>>>"
+    );
+    Ok(pdf(&[
+        b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
+        PAGES.as_bytes().to_vec(),
+        page.into_bytes(),
+        packed("", content)?,
+        packed("", map)?,
+    ]))
+}
+
+/// `lines` lines mapping `A` to `text`, in UTF-16 written in hexadecimal.
+fn character_map(text: &str, lines: usize) -> Vec<u8> {
+    let mut map = b"/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n\
+        /CMapName /Map def\n/CMapType 2 def\n1 begincodespacerange\n<00> <FF>\n\
+        endcodespacerange\n1 beginbfchar\n"
+        .to_vec();
+    map.extend(format!("<41> <{text}>\n").repeat(lines).into_bytes());
+    map.extend(b"endbfchar\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");
+    map
+}
+
+const FONT: &str = "/F1<</Type/Font/Subtype/Type1/BaseFont/Helvetica/ToUnicode 5 0 R>>";
+
+/// Each is a file of a few KB. Read whole, their pages took gigabytes: an
+/// object of two bytes takes 130 once read, a string or a font more.
+#[test]
+fn a_page_costs_a_bounded_amount_of_memory() -> Result<()> {
+    let plain_map = character_map("0042", 1);
+    let show = |strings: &[u8], times: usize| {
+        let mut content = b"BT /F1 9 Tf [".to_vec();
+        content.extend(strings.repeat(times));
+        content.extend(b"] TJ ET");
+        content
+    };
+    let mut operands = b"1 ".repeat(1_100_000);
+    operands.extend(b"n");
+    // Two million strings of one character, a few hundred thousand at a time.
+    let strings = show(b"(A)", 300_000).repeat(7);
+    let two_fonts = "/F1<</Type/Font/Subtype/Type1/BaseFont/A/ToUnicode 5 0 R>>\
+         /F2<</Type/Font/Subtype/Type1/BaseFont/B/ToUnicode 5 0 R>>";
+
+    for (content, fonts, map, reason) in [
+        (operands, FONT, plain_map.clone(), "too many operands"),
+        (
+            show(b"()", 1_100_000),
+            FONT,
+            plain_map.clone(),
+            "too many operands",
+        ),
+        (strings, FONT, plain_map, "drawing operations"),
+        (
+            show(&b"(AAAAAAAAAA)".repeat(10), 3_000),
+            FONT,
+            character_map(&"0042".repeat(250), 1),
+            "64 MB of text",
+        ),
+        (
+            b"BT /F1 9 Tf (A) Tj /F2 9 Tf (A) Tj ET".to_vec(),
+            two_fonts,
+            character_map("0042", 1_500_000),
+            "32 MB of character maps",
+        ),
+    ] {
+        let error = message(soli_pdf::extract_text(&drawn(&content, fonts, &map)?, None));
+        assert!(error.contains(reason), "{reason}: {error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_heavy_page_is_still_read_to_its_end() -> Result<()> {
+    let mut content = b"BT /F1 9 Tf 10 100 Td (A) Tj ET\n".to_vec();
+    content.extend(b"0 0 m 1 (]) 1 l S\n".repeat(400_000));
+    content.extend(b"BT /F1 9 Tf 10 50 Td (AA) Tj ET");
+    let page = drawn(&content, FONT, &character_map("0042", 1))?;
+    assert_eq!(soli_pdf::extract_text(&page, None)?, ["B\n\nBB"]);
+    Ok(())
+}
+
+/// A PDF with an object stream of `body`, whose index gives `offsets`.
+fn with_members(offsets: &[usize], body: &[u8]) -> Result<Vec<u8>> {
+    let mut members: Vec<u8> = offsets
+        .iter()
+        .enumerate()
+        .flat_map(|(i, offset)| format!("{} {offset} ", 100 + i).into_bytes())
+        .collect();
+    let dict = format!("/Type/ObjStm/N {}/First {}", offsets.len(), members.len());
+    members.extend(body);
+    Ok(pdf(&[
+        b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
+        PAGES.as_bytes().to_vec(),
+        PAGE.as_bytes().to_vec(),
+        packed(&dict, &members)?,
+    ]))
+}
+
+/// An object stream is inflated, then read: numbers of two bytes take 130 each,
+/// and an index of a few KB can name the same array hundreds of times.
+#[test]
+fn an_object_stream_makes_a_bounded_number_of_objects() -> Result<()> {
+    let array = |numbers: usize| [b"[".to_vec(), b"1 ".repeat(numbers), b"]".to_vec()].concat();
+    let text = [b"(".to_vec(), vec![b'a'; 1 << 20], b")".to_vec()].concat();
+    for file in [
+        with_members(&[0], &array(4_300_000))?,
+        with_members(&[0; 300], &array(100_000))?,
+        with_members(&[0; 300], &text)?,
+    ] {
+        let error = message(soli_pdf::extract_text(&file, None));
+        assert!(error.contains("SOLI_PDF_MAX_INFLATED_BYTES"), "{error}");
+        // Whatever the file is opened for.
+        let error = message(soli_pdf::extract_attachments(&file));
+        assert!(error.contains("SOLI_PDF_MAX_INFLATED_BYTES"), "{error}");
+    }
+
+    let ordinary = with_members(&[0, 10, 20], &b"<</A 1>>  ".repeat(3))?;
+    assert_eq!(soli_pdf::extract_text(&ordinary, None)?.len(), 1);
+    Ok(())
+}
+
+/// A PDF where the objects from 4 on are `count` headers written by `header`,
+/// from the object's number and the headers that follow, then one `body`.
+fn overlapping(count: usize, header: impl Fn(usize, usize) -> String, body: &[u8]) -> Vec<u8> {
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, body) in ["<</Type/Catalog/Pages 2 0 R>>", PAGES, PAGE]
+        .iter()
+        .enumerate()
+    {
+        offsets.push(out.len());
+        out.extend(format!("{} 0 obj\n{body}\nendobj\n", i + 1).bytes());
+    }
+    for i in 0..count {
+        offsets.push(out.len());
+        out.extend(header(4 + i, count - 1 - i).bytes());
+    }
+    out.extend(body);
+    out.extend(b"\nendobj\n");
+    let (xref, size) = (out.len(), offsets.len() + 1);
+    out.extend(format!("xref\n0 {size}\n0000000000 65535 f \n").bytes());
+    for offset in offsets {
+        out.extend(format!("{offset:010} 00000 n \n").bytes());
+    }
+    out.extend(format!("trailer\n<</Size {size}/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n").bytes());
+    out
+}
+
+#[test]
+fn objects_that_overlap_are_refused() -> Result<()> {
+    let array = [b"\n[".to_vec(), b"1 ".repeat(20_000), b"]".to_vec()].concat();
+    let text = [vec![b'a'; 300_000], b"\nendstream".to_vec()].concat();
+    // Headers in one comment, all followed by the array; streams, each inside
+    // the last. A search for `endobj` finds one at once.
+    let comment = |number: usize, _: usize| format!("{number} 0 obj%endobj ");
+    let nested = |number: usize, after: usize| {
+        let header =
+            |length: usize| format!("{number:04} 0 obj<</A(endobj)/Length {length:08}>>stream\n");
+        header(300_000 + after * header(0).len())
+    };
+    for file in [
+        overlapping(1_500, comment, &array),
+        overlapping(1_000, nested, &text),
+        // Without that `endobj`, the copies of an encrypted file are at stake.
+        overlapping(10_000, |number, _| format!("{number} 0 obj%"), &array),
+    ] {
+        let error = message(soli_pdf::extract_text(&file, None));
+        assert!(error.contains("overlap"), "{} bytes: {error}", file.len());
+    }
+
+    let twice = overlapping(2, comment, &array);
+    assert_eq!(soli_pdf::extract_text(&twice, None)?.len(), 1);
+    Ok(())
+}

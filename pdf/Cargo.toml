@@ -23,6 +23,8 @@ thiserror = "2"
 # upstream printpdf ships a release on lopdf >= 0.42. See vendor/printpdf/Cargo.toml.
 printpdf = { path = "vendor/printpdf", default-features = false, features = ["text_layout", "images"] }
 lopdf = "0.48"
+# lopdf reads objects on rayon's threads; graph.rs gives it threads that count them.
+rayon = "1"
 ttf-parser = "0.25"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 flate2 = "1"
