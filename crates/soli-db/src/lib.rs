@@ -55,6 +55,8 @@ pub mod mysql;
 pub mod pool;
 #[cfg(feature = "postgres")]
 pub mod postgres;
+#[cfg(feature = "postgres")]
+mod postgres_cell;
 pub mod registry;
 pub mod roles;
 pub mod schema_dump;
@@ -101,7 +103,8 @@ pub fn raw_cell(text: Option<String>) -> serde_json::Value {
     if let Ok(n) = trimmed.parse::<i64>() {
         return serde_json::json!(n);
     }
-    if let Ok(f) = trimmed.parse::<f64>() {
+    // "nan" and "infinity" parse too, and JSON has neither: they would be null.
+    if let Some(f) = trimmed.parse::<f64>().ok().filter(|f| f.is_finite()) {
         return serde_json::json!(f);
     }
     serde_json::Value::String(text)

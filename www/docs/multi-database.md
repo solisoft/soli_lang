@@ -356,6 +356,12 @@ Values are **bound**, never interpolated, so a value that looks like SQL stays a
 value. `find_by_sql` is SQL-only; on SoliDB it raises and points at `Model.query`
 with SDBQL.
 
+<a id="raw-sql-types"></a>
+Columns come back with their own type: numbers, booleans, `nil`, and on Postgres
+hashes for `json` / `jsonb` and arrays for array columns. Dates and times are
+text. On Postgres, a type with no Soli equivalent (`interval`, `tsvector`…)
+raises and names the column: add `::text` to it in the query.
+
 ### Also supported
 
 - **Batched eager loading** — `belongs_to`, `has_many`, `has_one`,

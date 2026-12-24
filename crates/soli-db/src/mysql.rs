@@ -1622,16 +1622,56 @@ pub fn query_raw(sql: &str, params: &[SqlBind]) -> Result<Vec<serde_json::Value>
             }
             let mut map = serde_json::Map::new();
             for (index, name) in names.iter().enumerate() {
-                let text: Option<String> = row
-                    .get_opt::<Option<String>, usize>(index)
-                    .and_then(Result::ok)
-                    .flatten();
-                map.insert(name.clone(), super::raw_cell(text));
+                let cell = row.as_ref(index).unwrap_or(&mysql::Value::NULL);
+                let is_date = row.columns_ref()[index].column_type()
+                    == mysql::consts::ColumnType::MYSQL_TYPE_DATE;
+                map.insert(name.clone(), raw_value(cell, is_date));
             }
             out.push(serde_json::Value::Object(map));
         }
         Ok(out)
     })
+}
+
+/// One cell of a raw query. A prepared statement answers numbers, dates and
+/// times typed, and the driver refuses to read those as text.
+fn raw_value(cell: &mysql::Value, is_date: bool) -> serde_json::Value {
+    use mysql::Value;
+    use serde_json::json;
+    let fraction = |micros: u32| match micros {
+        0 => String::new(),
+        _ => format!(".{micros:06}"),
+    };
+    match cell {
+        Value::NULL => serde_json::Value::Null,
+        Value::Int(n) => json!(n),
+        Value::UInt(n) => json!(n),
+        // Through its shortest text: 0.1 widened to eight bytes is
+        // 0.10000000149011612.
+        Value::Float(f) => json!(f.to_string().parse::<f64>().unwrap_or(f64::from(*f))),
+        Value::Double(f) => json!(f),
+        Value::Date(year, month, day, ..) if is_date => {
+            json!(format!("{year:04}-{month:02}-{day:02}"))
+        }
+        Value::Date(year, month, day, hour, minute, second, micros) => json!(normalize_text(
+            ColType::DateTime,
+            &format!(
+                "{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}{}",
+                fraction(*micros)
+            )
+        )),
+        Value::Time(negative, days, hours, minutes, seconds, micros) => json!(format!(
+            "{}{:02}:{minutes:02}:{seconds:02}{}",
+            if *negative { "-" } else { "" },
+            days * 24 + u32::from(*hours),
+            fraction(*micros)
+        )),
+        Value::Bytes(bytes) => match std::str::from_utf8(bytes) {
+            Ok(text) => super::raw_cell(Some(text.to_string())),
+            // ignored: a blob has no JSON form. Its size, as on SQLite.
+            Err(_) => json!(format!("<blob {} bytes>", bytes.len())),
+        },
+    }
 }
 
 pub fn col_select(q: &cols::ColumnQuery) -> Result<Vec<serde_json::Value>, String> {
@@ -1985,6 +2025,26 @@ mod integration_tests {
 
     /// A numeric document field sorts as a number, strings keep their text
     /// order — `ORDER BY JSON_UNQUOTE(…)` used to put "10" before "9".
+    #[test]
+    fn raw_queries_read_every_type_when_mysql_available() {
+        with_mysql(|| {
+            let rows = query_raw(
+                "SELECT 7 AS n, 2.5e0 AS f, CAST(19.90 AS DECIMAL(8, 2)) AS d, \
+                 'abc' AS s, NULL AS nothing, DATE '2026-08-11' AS day, \
+                 TIMESTAMP '2026-08-11 10:00:00' AS at",
+                &[],
+            )
+            .expect("raw query");
+            assert_eq!(
+                rows,
+                [serde_json::json!({
+                    "n": 7, "f": 2.5, "d": 19.9, "s": "abc", "nothing": null,
+                    "day": "2026-08-11", "at": "2026-08-11T10:00:00Z",
+                })]
+            );
+        });
+    }
+
     #[test]
     fn order_sorts_numbers_as_numbers_when_mysql_available() {
         use super::super::sql_compile::SoftDeleteMode;
@@ -2369,5 +2429,44 @@ mod rows_matched_tests {
         // No such line (an INSERT, an empty answer): not a count of zero.
         assert_eq!(rows_matched(""), None);
         assert_eq!(rows_matched("Records: 3  Duplicates: 0  Warnings: 0"), None);
+    }
+}
+
+#[cfg(test)]
+mod raw_value_tests {
+    use super::raw_value;
+    use mysql::Value;
+    use serde_json::json;
+
+    /// What a prepared statement answers, typed: every one but `Bytes` was
+    /// read as null.
+    #[test]
+    fn every_kind_of_cell_has_a_value() {
+        for (cell, expected) in [
+            (Value::NULL, serde_json::Value::Null),
+            (Value::Int(-7), json!(-7)),
+            (Value::UInt(7), json!(7)),
+            (Value::Float(0.1), json!(0.1)),
+            (Value::Double(2.5), json!(2.5)),
+            (Value::Bytes(b"abc".to_vec()), json!("abc")),
+            // DECIMAL travels as text.
+            (Value::Bytes(b"19.90".to_vec()), json!(19.9)),
+            (Value::Bytes(vec![0, 255]), json!("<blob 2 bytes>")),
+            (
+                Value::Date(2026, 8, 11, 10, 0, 0, 0),
+                json!("2026-08-11T10:00:00Z"),
+            ),
+            (
+                Value::Date(2026, 8, 11, 10, 0, 0, 250_000),
+                json!("2026-08-11T10:00:00.250000Z"),
+            ),
+            (Value::Time(true, 1, 2, 3, 4, 0), json!("-26:03:04")),
+        ] {
+            assert_eq!(raw_value(&cell, false), expected, "{cell:?}");
+        }
+        assert_eq!(
+            raw_value(&Value::Date(2026, 8, 11, 0, 0, 0, 0), true),
+            json!("2026-08-11")
+        );
     }
 }

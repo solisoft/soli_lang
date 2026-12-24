@@ -1015,7 +1015,8 @@ pub fn group_by(
                 let cols = row.columns();
                 for (i, col) in cols.iter().enumerate() {
                     let name = col.name();
-                    let v = pg_cell_to_json(&row, i);
+                    let v = crate::postgres_cell::read(&row, i)
+                        .map_err(|e| format!("postgres group_by: {e}"))?;
                     map.insert(name.to_string(), v);
                 }
                 out.push(serde_json::Value::Object(map));
@@ -1024,31 +1025,6 @@ pub fn group_by(
             Ok(out)
         })
     })
-}
-
-fn pg_cell_to_json(row: &postgres::Row, i: usize) -> serde_json::Value {
-    if let Ok(v) = row.try_get::<_, i64>(i) {
-        return serde_json::json!(v);
-    }
-    if let Ok(v) = row.try_get::<_, f64>(i) {
-        return serde_json::json!(v);
-    }
-    if let Ok(v) = row.try_get::<_, Option<String>>(i) {
-        return match v {
-            Some(s) => serde_json::Value::String(s),
-            None => serde_json::Value::Null,
-        };
-    }
-    if let Ok(v) = row.try_get::<_, Option<serde_json::Value>>(i) {
-        return v.unwrap_or_default();
-    }
-    if let Ok(v) = row.try_get::<_, Option<bool>>(i) {
-        return match v {
-            Some(b) => serde_json::json!(b),
-            None => serde_json::Value::Null,
-        };
-    }
-    serde_json::Value::Null
 }
 
 pub fn count(q: &ListQuery) -> Result<i64, String> {
@@ -1822,10 +1798,19 @@ pub fn query_raw(sql: &str, params: &[SqlBind]) -> Result<Vec<serde_json::Value>
             }
             let mut map = serde_json::Map::new();
             for (index, column) in columns.iter().enumerate() {
-                // Read every column as text and re-parse: a raw query can select
-                // any type, and the driver refuses a mismatched target.
-                let text: Option<String> = row.try_get(index).ok().flatten();
-                map.insert(column.name().to_string(), super::raw_cell(text));
+                let cell = match crate::postgres_cell::read(row, index)
+                    .map_err(|e| format!("postgres raw query: {e}"))?
+                {
+                    // As on the other adapters: text that reads as a number
+                    // becomes one.
+                    serde_json::Value::String(text)
+                        if crate::postgres_cell::is_text(column.type_()) =>
+                    {
+                        super::raw_cell(Some(text))
+                    }
+                    cell => cell,
+                };
+                map.insert(column.name().to_string(), cell);
             }
             out.push(serde_json::Value::Object(map));
         }
@@ -2798,6 +2783,86 @@ mod integration_tests {
             });
             assert_eq!(result, Err("roll back probe".into()));
             assert!(!has_active_tx());
+        });
+    }
+
+    /// Every cell of a raw query was null unless its column was text.
+    #[test]
+    fn raw_queries_read_every_type_when_pg_available() {
+        with_pg(|| {
+            if let Err(e) = ensure_connected() {
+                crate::skip_unless_required(&format!("postgres pool: {e}"));
+                return;
+            }
+            let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).expect("json");
+            for (expression, expected) in [
+                ("7::int2", "7"),
+                ("-7::int4", "-7"),
+                ("9007199254740993::int8", "9007199254740993"),
+                ("count(*)", "1"),
+                ("0.1::float4", "0.1"),
+                ("2.5::float8", "2.5"),
+                ("'NaN'::float8", "\"NaN\""),
+                ("'-infinity'::float4", "\"-Infinity\""),
+                ("19.90::numeric(8, 2)", "19.9"),
+                ("12345678.9::numeric", "12345678.9"),
+                ("sum(3::int8)", "3"),
+                ("true", "true"),
+                ("NULL::int4", "null"),
+                ("NULL::text", "null"),
+                ("'[\"a\", 1]'::jsonb", "[\"a\", 1]"),
+                ("'{\"a\": null}'::json", "{\"a\": null}"),
+                ("'abc'::text", "\"abc\""),
+                ("'abc'::varchar(5)", "\"abc\""),
+                // As on the other adapters, for text only.
+                ("'12'::text", "12"),
+                // Read as a float, these had no JSON form.
+                ("'Nan'::text", "\"Nan\""),
+                ("'infinity'::text", "\"infinity\""),
+                ("ARRAY['x', NULL, 'y']", "[\"x\", null, \"y\"]"),
+                ("ARRAY[1, 2]", "[1, 2]"),
+                ("'\\x00ff'::bytea", "\"\\\\x00ff\""),
+                (
+                    "'2026-08-11 10:00:00.25+02'::timestamptz",
+                    "\"2026-08-11T08:00:00.25+00:00\"",
+                ),
+                (
+                    "'1969-07-20 20:17:40'::timestamp",
+                    "\"1969-07-20T20:17:40\"",
+                ),
+                ("pg_sleep(0)", "null"),
+                // As psql prints it; its `::text` says `/32`.
+                ("'192.0.2.7'::inet", "\"192.0.2.7\""),
+            ] {
+                let rows = query_raw(&format!("SELECT {expression} AS cell"), &[])
+                    .unwrap_or_else(|e| panic!("{expression}: {e}"));
+                assert_eq!(rows[0]["cell"], json(expected), "{expression}");
+            }
+
+            // The types with a text form are read as Postgres writes them.
+            for expression in [
+                "'3f2504e0-4f89-11d3-9a0c-0305e82c3301'::uuid",
+                "'2026-02-28'::date",
+                "'0044-03-15'::date",
+                "'infinity'::date",
+                "'23:59:59.5'::time",
+                "'24:00'::time",
+                "'192.0.2.7/24'::inet",
+                "'2001:db8::/32'::cidr",
+            ] {
+                let sql = format!("SELECT {expression} AS cell, ({expression})::text AS text");
+                let rows = query_raw(&sql, &[]).unwrap_or_else(|e| panic!("{expression}: {e}"));
+                assert_eq!(rows[0]["cell"], rows[0]["text"], "{expression}");
+            }
+
+            // Not a null: that would read as an empty column.
+            let refused = query_raw("SELECT 1 AS ok, to_tsvector('a b') AS words", &[]);
+            assert!(
+                refused
+                    .as_ref()
+                    .is_err_and(|e| e.contains("`words`") && e.contains("tsvector")),
+                "{refused:?}"
+            );
         });
     }
 

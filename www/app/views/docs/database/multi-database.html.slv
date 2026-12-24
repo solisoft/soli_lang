@@ -581,6 +581,13 @@ Post.find_by_sql("SELECT doc FROM posts WHERE doc-&gt;&gt;'slug' = $1", ["hello"
         looks like SQL stays a value. <code class="text-cyan-400">find_by_sql</code> is SQL-only; on
         SoliDB it raises and points at <code class="text-cyan-400">Model.query</code> with SDBQL.
     </p>
+    <p id="raw-sql-types" class="text-gray-400 mb-8 scroll-mt-24">
+        Columns come back with their own type: numbers, booleans, <code class="text-cyan-400">nil</code>, and on Postgres
+        hashes for <code class="text-cyan-400">json</code> / <code class="text-cyan-400">jsonb</code> and arrays for array
+        columns. Dates and times are text. On Postgres, a type with no Soli equivalent
+        (<code class="text-cyan-400">interval</code>, <code class="text-cyan-400">tsvector</code>&hellip;) raises and names
+        the column: add <code class="text-cyan-400">::text</code> to it in the query.
+    </p>
 
     <h3 class="text-lg font-semibold text-white mb-4">Also supported</h3>
 
