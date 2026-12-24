@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.9.0] - 2026-12-24
+
 `soli serve` can answer HTTPS itself, WebSocket handlers answer in order and receive binary messages, and raw SQL on Postgres and MySQL returns every column.
 
 ### Server
