@@ -2,7 +2,9 @@
 
 ## [Unreleased]
 
-Corrections to 3.8.1 and 3.8.2 found by reviewing them, counters that stay right when transactions run at the same time, and an affected-test selection that no longer leaves out specs. Desktop apps open in a window of their own on macOS and Linux, and a Mac app can be handed out as a `.dmg`.
+## [3.8.3] - 2026-12-24
+
+Corrections to 3.8.1 and 3.8.2 found by reviewing them, counters that stay right when transactions run at the same time, and an affected-test selection that no longer leaves out specs. Desktop apps open in a window of their own on macOS and Linux, and a Mac app can be handed out as a `.dmg`. 3.8.1 and 3.8.2 were tagged but never published: their changes, below, reach you with this version.
 
 ### Desktop and native shells
 

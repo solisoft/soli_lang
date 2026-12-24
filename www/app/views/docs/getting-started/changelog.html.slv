@@ -18,8 +18,13 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-300 leading-relaxed mb-6">Corrections to 3.8.1 and 3.8.2 found by reviewing them, counters that stay right when transactions run at the same time, and an affected-test selection that no longer leaves out specs. Desktop apps open in a window of their own on macOS and Linux, and a Mac app can be handed out as a <code>.dmg</code>.</p>
-        <h3 id="unreleased-desktop" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Desktop and native shells</h3>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">No unreleased changes.</p>
+    </section>
+
+    <section id="v3-8-3" class="mb-16 scroll-mt-24">
+        <h2 class="text-3xl font-bold text-white mb-4">v3.8.3 <span class="text-gray-500 text-xl font-normal">&mdash; 2026-12-24</span></h2>
+        <p class="text-gray-300 leading-relaxed mb-6">Corrections to 3.8.1 and 3.8.2 found by reviewing them, counters that stay right when transactions run at the same time, and an affected-test selection that no longer leaves out specs. Desktop apps open in a window of their own on macOS and Linux, and a Mac app can be handed out as a <code>.dmg</code>. 3.8.1 and 3.8.2 were tagged but never published: their changes, below, reach you with this version.</p>
+        <h3 id="v3-8-3-desktop" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Desktop and native shells</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Native window by default.</strong> On a Mac or on Linux, <code>soli desktop build</code> also writes the app around the artifact (<code>myapp.app</code>, <code>myapp-app/</code>), with a native window in place of the browser. The artifact stays where it was. Without the tools to compile the window, the build says so and writes the artifact alone. <code>--window browser</code> keeps the former result. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/desktop#window">The window →</a></li>
             <li><strong class="text-white">Window without a title bar.</strong> <code>soli desktop build --frameless</code> lets the page fill the window. An element marked <code>data-soli-drag</code> moves it. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/desktop#frameless">Without a title bar →</a></li>
@@ -28,23 +33,23 @@
             <li><strong class="text-white"><code>soli generate client macos</code>.</strong> An AppKit shell for a deployed app, with the native bridge, notifications, downloads, file pickers and <code>myapp://</code> links. <a class="text-cyan-400 hover:underline" href="/docs/native/clients#macos-linux">macOS and Linux →</a></li>
             <li><strong class="text-white"><code>soli generate client linux</code>.</strong> The generated shell did not compile. It is rewritten: the bridge answers, sessions survive a restart, and links open in the running window. Move an older <code>clients/linux</code> away and generate it again. <a class="text-cyan-400 hover:underline" href="/docs/native/clients#macos-linux">macOS and Linux →</a></li>
         </ul>
-        <h3 id="unreleased-data" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Models and databases</h3>
+        <h3 id="v3-8-3-data" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Models and databases</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Counters in concurrent transactions.</strong> On SoliDB, <code>increment</code>, <code>decrement</code> and counter caches inside a <code>transaction</code> are one statement that waits for the row. Since 3.8.0 the row was read first, so transactions refused each other's bumps: 80 comments created by four processes could leave <code>comments_count</code> at 27. <a class="text-cyan-400 hover:underline" href="/docs/database/models#transactions">Transactions →</a></li>
             <li><strong class="text-white">A counter cache that loses a conflict.</strong> When another transaction already holds the parent row, the block raises (<code>nothing was stored</code>) and rolls back. It committed without the bump. Run the block again. <a class="text-cyan-400 hover:underline" href="/docs/database/relationships#counter-cache">Counter caches →</a></li>
         </ul>
-        <h3 id="unreleased-language" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Language</h3>
+        <h3 id="v3-8-3-language" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Language</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Speed of calls that take a collection.</strong> While a closure of the function is alive, passing an array or a hash to a builtin no longer searches everything inside it for other closures. Since 3.8.1, 200 calls of <code>len(rows)</code> on 100,000 rows could take more than a second. <a class="text-cyan-400 hover:underline" href="/docs/language/functions#section-closures">Closures →</a></li>
             <li><strong class="text-white">Closures in a list.</strong> A closure passed to a builtin inside an array writes the variable it captured, as before 3.8.1. It wrote to a copy. <a class="text-cyan-400 hover:underline" href="/docs/language/functions#section-closures">Closures →</a></li>
         </ul>
-        <h3 id="unreleased-builtins" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Builtins</h3>
+        <h3 id="v3-8-3-builtins" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Builtins</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Names in <code>SOAP.to_xml</code>.</strong> Names in any script are accepted again, as XML allows: <code>{"prénom": "Léa"}</code> raised since 3.8.1. A name XML refuses, such as <code>"first name"</code>, still raises. <a class="text-cyan-400 hover:underline" href="/docs/builtins/soap#soap-to-xml">SOAP.to_xml →</a></li>
             <li><strong class="text-white">The size limit of a PDF.</strong> <code>SOLI_PDF_MAX_INFLATED_BYTES</code> counts streams compressed with any filter PDF knows, short names included (<code>/Fl</code> for <code>/FlateDecode</code>). A small file naming its filter that way could still take gigabytes. <a class="text-cyan-400 hover:underline" href="/docs/builtins/pdf#def-pdf-untrusted">PDFs you did not make →</a></li>
             <li><strong class="text-white">Small PDFs that fill memory.</strong> Every <code>PDF</code> function that opens a file refuses one built to be read many times over: a PDF of 2&nbsp;KB could take 4&nbsp;GB, and a larger one ended the process. <code>PDF.text</code> also reads a page piece by piece, and bounds the operands of an operation, the text of a page and the character maps of its fonts. Each refusal is an error you can catch. <a class="text-cyan-400 hover:underline" href="/docs/builtins/pdf#def-pdf-untrusted">PDFs you did not make →</a></li>
         </ul>
-        <h3 id="unreleased-tools" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Developer tools</h3>
+        <h3 id="v3-8-3-tools" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Developer tools</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Specs selected by <code>soli ci</code> and <code>soli test --affected</code>.</strong> They now include the specs that call the changed code directly (a service, a helper, a job) and those whose request path is only known at run time, such as <code>get(post_path(post))</code>. Both were left out, and a failing one could pass CI. Routes declared with <code>resources</code> or <code>namespace</code> run the full suite. <a class="text-cyan-400 hover:underline" href="/docs/testing#affected-tests">Affected tests →</a></li>
             <li><strong class="text-white">Comments and <code>soli fmt</code>.</strong> After a call written without parentheses, a comment stays where it is. It moved into the arguments of the call: <code>belongs_to :user</code>, a comment, then a method. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/formatting#coverage-and-fallback">Coverage and fallback →</a></li>
