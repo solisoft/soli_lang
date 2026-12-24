@@ -1188,4 +1188,4 @@ end
 oha -n 3000 -c 50 http://127.0.0.1:8080/pdf-bench
 ```
 
-A Latin-only invoice renders in a couple of milliseconds (~135 KB). Framework overhead is negligible (`/health` sustains tens of thousands of req/s) — the cost is the PDF. Embedding a CJK fallback font is larger/slower because printpdf embeds whole fonts.
+A Latin-only invoice renders in a couple of milliseconds (~135 KB). Framework overhead is negligible (`/health` sustains tens of thousands of req/s) — the cost is the PDF. Each font is reduced to the glyphs the document uses. Its glyph tables keep their full size, though, so a document that uses a CJK fallback font stays large and slower: about 6 MB and 145 ms for the sample invoice.
