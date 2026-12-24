@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## [3.8.2] - 2026-12-24
+
+Hot-path HTTP server performance improvements removing contention from Tokio's global timer wheel, plus a deep-dive blog post and updated home-page benchmark figures.
+
+### Performance
+
+- **Sharded worker watchdog.** Replace per-request `tokio::time::timeout(RESPONSE_WAIT_TIMEOUT_SECS, response_rx)` in `await_worker` with a 64-shard 1-second `tokio::sync::watch` watchdog checking `Instant::now() >= deadline` via `send_replace`. Eliminates global timer-wheel mutex contention (`+42%` on `/json`, `+36%` on `/template`, `+61%` on `/db`, `+51%` on `/db-template` in plain release builds, `p99` down 36–38%).
+- **Static non-standard header names.** Add `static_header_name()` constants for `x-request-id`, `x-robots-tag`, `permissions-policy`, `cross-origin-opener-policy`, and `cross-origin-resource-policy` in `add_header_checked` to avoid allocating on every response.
+- **Pluck & template response cache.** Pre-convert `pluck` field names to `Vec<SoliStr>` once per query with `HashPairs::with_capacity`, and switch the per-thread template `response_cache` to a 64-entry MRU `Vec` with borrowed lookup (zero `Arc<str>` allocation for `layout`).
+
+### Documentation
+
+- **Blog post.** Add *Replacing Tokio's global timer wheel from every HTTP request* (`www/docs/blog/replacing-tokio-timeout-with-a-sharded-watchdog.md`) with SVG diagram.
+- **Home page benchmarks.** Lead with the uncached DB+HTML figure (`228,622 req/s`, `p99 1.24 ms`, `9.1× Rails`) and note the query-cached figure (`278,887 req/s`) in the caption.
+- **GitHub syntax highlighting.** Map `*.sl` to `Ruby` and `*.slv` to `HTML+ERB` in `.gitattributes`.
+
 ## [3.8.1] - 2026-12-24
 
 Security and performance hardening across the runtime, bytecode VM, compiler frontend, JIT, crypto, package installer, regex cache, and built-in XML/SOAP/Zip helpers.
