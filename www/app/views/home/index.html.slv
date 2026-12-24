@@ -514,49 +514,49 @@ post(<span class="str">"/privacy/erase"</span>,   <span class="str">"privacy#era
           <div id="load-ramp">
             <div class="ramp-head">
               <div class="ramp-title">
-                <span data-ramp-label>DB read + HTML render (50 rows, ~3 KB page)</span>
-                <strong><span data-ramp-load>278,887</span> req/s</strong>
+                <span data-ramp-label>DB read + HTML render (50 rows, ~3 KB page, uncached DB)</span>
+                <strong><span data-ramp-load>228,622</span> req/s</strong>
               </div>
               <button type="button" class="btn btn-secondary btn-sm" id="replay-ramp-btn">Replay load ramp</button>
             </div>
 
             <div class="bar-chart">
-              <div class="bar-item is-soli" data-max="278887">
-                <div class="bar-meta"><span class="stack-name">Soli</span><strong><span data-served>278,887</span> req/s<span class="p99">p99 1.18 ms</span></strong></div>
+              <div class="bar-item is-soli" data-max="228622">
+                <div class="bar-meta"><span class="stack-name">Soli</span><strong><span data-served>228,622</span> req/s<span class="p99">p99 1.24 ms</span></strong></div>
                 <div class="bar-track"><div class="bar-fill soli" style="width: 100%;"></div></div>
               </div>
               <div class="bar-item" data-max="192564">
                 <div class="bar-meta"><span class="stack-name">Kemal (Crystal)</span><strong><span data-served>192,564</span> req/s<span class="p99">p99 1.28 ms</span></strong></div>
-                <div class="bar-track"><div class="bar-fill" style="width: 69.05%;"></div></div>
+                <div class="bar-track"><div class="bar-fill" style="width: 84.23%;"></div></div>
               </div>
               <div class="bar-item" data-max="72263">
                 <div class="bar-meta"><span class="stack-name">Elixir / Phoenix</span><strong><span data-served>72,263</span> req/s<span class="p99">p99 4.40 ms</span></strong></div>
-                <div class="bar-track"><div class="bar-fill" style="width: 25.91%;"></div></div>
+                <div class="bar-track"><div class="bar-fill" style="width: 31.61%;"></div></div>
               </div>
               <div class="bar-item" data-max="70143">
                 <div class="bar-meta"><span class="stack-name">Express (Node 26)</span><strong><span data-served>70,143</span> req/s<span class="p99">p99 4.04 ms</span></strong></div>
-                <div class="bar-track"><div class="bar-fill" style="width: 25.15%;"></div></div>
+                <div class="bar-track"><div class="bar-fill" style="width: 30.68%;"></div></div>
               </div>
               <div class="bar-item" data-max="48161">
                 <div class="bar-meta"><span class="stack-name">Laravel Rust (beta)</span><strong><span data-served>48,161</span> req/s<span class="p99">p99 6.28 ms</span></strong></div>
-                <div class="bar-track"><div class="bar-fill" style="width: 17.27%;"></div></div>
+                <div class="bar-track"><div class="bar-fill" style="width: 21.07%;"></div></div>
               </div>
               <div class="bar-item" data-max="25024">
                 <div class="bar-meta"><span class="stack-name">Rails 8 + Puma</span><strong><span data-served>25,024</span> req/s<span class="p99">p99 15.92 ms</span></strong></div>
-                <div class="bar-track"><div class="bar-fill" style="width: 8.97%;"></div></div>
+                <div class="bar-track"><div class="bar-fill" style="width: 10.95%;"></div></div>
               </div>
               <div class="bar-item" data-max="11759">
                 <div class="bar-meta"><span class="stack-name">Laravel Octane</span><strong><span data-served>11,759</span> req/s<span class="p99">p99 19.04 ms</span></strong></div>
-                <div class="bar-track"><div class="bar-fill" style="width: 4.22%;"></div></div>
+                <div class="bar-track"><div class="bar-fill" style="width: 5.14%;"></div></div>
               </div>
               <div class="bar-item" data-max="10896">
                 <div class="bar-meta"><span class="stack-name">Django 6</span><strong><span data-served>10,896</span> req/s<span class="p99">p99 19.72 ms</span></strong></div>
-                <div class="bar-track"><div class="bar-fill" style="width: 3.91%;"></div></div>
+                <div class="bar-track"><div class="bar-fill" style="width: 4.77%;"></div></div>
               </div>
             </div>
 
             <p class="ramp-caption">
-              One 32-thread machine, 16 threads per stack, pinned cores, uncached Soli DB+HTML reads 228,622 req/s (9.1&times; Rails). DB Create throughput: Soli 265,965 req/s vs Phoenix 124,305 req/s.
+              One 32-thread machine, 16 threads per stack, pinned cores, SoliDB query cache off (9.1&times; Rails; 278,887 req/s with query cache on). DB Create throughput: Soli 265,965 req/s vs Phoenix 124,305 req/s.
             </p>
           </div>
         </div>
@@ -810,7 +810,7 @@ post(<span class="str">"/privacy/erase"</span>,   <span class="str">"privacy#era
       var label = ramp.querySelector('[data-ramp-label]');
       var replayBtn = document.getElementById('replay-ramp-btn');
       var doneLabel = label ? label.textContent : '';
-      var top = lanes.length ? lanes[0].max : 278887;
+      var top = lanes.length ? lanes[0].max : 228622;
       var frame = 0;
 
       function fmt(n) { return Math.round(n).toLocaleString('en-US'); }

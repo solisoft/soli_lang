@@ -43,7 +43,7 @@ rel = Release.new("Soli Bytecode VM", peak)
 println(rel.summary)
 
 stacks = [
-  { "name": "Soli", "rps": 278887 },
+  { "name": "Soli", "rps": 228622 },
   { "name": "Phoenix", "rps": 72263 },
   { "name": "Rails 8", "rps": 25024 }
 ]
