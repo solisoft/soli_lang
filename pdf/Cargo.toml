@@ -26,8 +26,6 @@ lopdf = "0.48"
 ttf-parser = "0.25"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 flate2 = "1"
-# LZW, only to measure a stream before lopdf inflates it; the version lopdf uses.
-weezl = "0.2"
 base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
 # Floor 0.3.51: lopdf uses time's FormatItem::StringLiteral (added in 0.3.5x),
@@ -68,6 +66,8 @@ path = "src/bin/render_pdf.rs"
 
 [dev-dependencies]
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+# LZW, to pack a stream; the version lopdf uses.
+weezl = "0.2"
 
 [[bench]]
 name = "render"

@@ -12,7 +12,6 @@
 //! streams.
 
 use std::collections::HashSet;
-use std::io::{Read, Write};
 
 use lopdf::{Dictionary, Document, LoadOptions, Object, ObjectId, Stream};
 
@@ -113,144 +112,21 @@ pub(crate) enum Unreadable {
     Damaged,
 }
 
-/// A stream's content with its filters undone, `limit` bytes at most.
+/// A stream's content with its filters undone, `limit` bytes at most, and no
+/// more than that in memory for any one filter.
 ///
-/// Each filter runs twice: once into a counter, then, when what comes out
-/// fits, through lopdf for the bytes. Memory stays bounded by `limit` however
-/// far the stream would have inflated.
+/// lopdf counts, so what is measured here is what it inflates when it loads:
+/// a list of the filters kept on this side missed their short names (`/Fl`)
+/// and three of the others, and a stream packed with one went unmeasured.
 pub(crate) fn decoded(stream: &Stream, limit: usize) -> std::result::Result<Vec<u8>, Unreadable> {
-    let filters: Vec<Vec<u8>> = match stream.filters() {
-        Ok(filters) => filters.into_iter().map(<[u8]>::to_vec).collect(),
-        // No `/Filter`: the content is stored as it is.
-        Err(_) => Vec::new(),
-    };
-    if filters.is_empty() {
-        return match stream.content.len() > limit {
-            true => Err(Unreadable::TooBig),
-            false => Ok(stream.content.clone()),
-        };
-    }
-
-    let params = stream.dict.get(b"DecodeParms").and_then(Object::as_dict);
-    let mut content = stream.content.clone();
-    for filter in filters {
-        let mut dict = Dictionary::new();
-        dict.set("Filter", Object::Name(filter.clone()));
-        if let Ok(params) = params {
-            dict.set("DecodeParms", Object::Dictionary(params.clone()));
-        }
-        let step = Stream::new(dict, content);
-        let size = decoded_size(&filter, &step, limit)?;
-        // The PNG predictor allocates one row of `/Columns` pixels up front.
-        // A row longer than the data cannot be read anyway.
-        if let Ok(params) = params {
-            if predictor_row(params).is_none_or(|row| row > size as u128) {
-                return Err(Unreadable::Damaged);
+    stream
+        .decompressed_content_with_limit(limit)
+        .map_err(|e| match e {
+            lopdf::Error::Decompress(lopdf::DecompressError::MemoryLimitExceeded { .. }) => {
+                Unreadable::TooBig
             }
-        }
-        content = step
-            .decompressed_content()
-            .map_err(|_| Unreadable::Damaged)?;
-    }
-    Ok(content)
-}
-
-/// The size `step`, a stream with this one filter, inflates to.
-fn decoded_size(
-    filter: &[u8],
-    step: &Stream,
-    limit: usize,
-) -> std::result::Result<usize, Unreadable> {
-    let input = step.content.as_slice();
-    let size = match filter {
-        b"FlateDecode" => {
-            let mut size = count(flate2::read::ZlibDecoder::new(input), limit);
-            // lopdf's second try on a broken zlib header.
-            if size == 0 && input.len() > 2 {
-                size = count(flate2::read::DeflateDecoder::new(&input[2..]), limit);
-            }
-            size
-        }
-        b"LZWDecode" => {
-            use weezl::{decode::Decoder, BitOrder};
-            let early_change = step
-                .dict
-                .get(b"DecodeParms")
-                .and_then(Object::as_dict)
-                .and_then(|p| p.get(b"EarlyChange"))
-                .and_then(Object::as_i64)
-                .map_or(true, |v| v != 0);
-            let mut decoder = if early_change {
-                Decoder::with_tiff_size_switch(BitOrder::Msb, 8)
-            } else {
-                Decoder::new(BitOrder::Msb, 8)
-            };
-            let mut counter = Counter { size: 0, limit };
-            // A decoding error stops the count where it stops lopdf's reader.
-            let _ = decoder.into_stream(&mut counter).decode_all(input).status;
-            counter.size
-        }
-        // Four bytes for a `z`, fewer than one per character otherwise.
-        b"ASCII85Decode" => input
-            .iter()
-            .map(|&b| if b == b'z' { 4 } else { 1 })
-            .fold(0usize, usize::saturating_add),
-        _ => return Err(Unreadable::Damaged),
-    };
-    match size > limit {
-        true => Err(Unreadable::TooBig),
-        false => Ok(size),
-    }
-}
-
-/// How many bytes `reader` gives, up to one past `limit`. What came out before
-/// an error counts: lopdf keeps it too.
-fn count(reader: impl Read, limit: usize) -> usize {
-    let mut counter = Counter {
-        size: 0,
-        limit: usize::MAX,
-    };
-    let mut reader = reader.take((limit as u64).saturating_add(1));
-    // ignored: a truncated or corrupt stream ends the count, as said above
-    let _ = std::io::copy(&mut reader, &mut counter);
-    counter.size
-}
-
-/// Counts what is written to it, and refuses more once past `limit`.
-struct Counter {
-    size: usize,
-    limit: usize,
-}
-
-impl Write for Counter {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.size = self.size.saturating_add(buf.len());
-        if self.size > self.limit {
-            return Err(std::io::Error::other("over the limit"));
-        }
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-/// The bytes in one row of a PNG-predicted stream, computed as lopdf does.
-/// Zero without such a predictor; `None` for sizes that make no sense.
-fn predictor_row(params: &Dictionary) -> Option<u128> {
-    let int =
-        |key: &[u8], default: i64| params.get(key).and_then(Object::as_i64).unwrap_or(default);
-    if !(10..=15).contains(&int(b"Predictor", 1)) {
-        return Some(0);
-    }
-    let columns = int(b"Columns", 1).max(1) as u128;
-    let colors = int(b"Colors", 1).max(1) as u128;
-    let bits = int(b"BitsPerComponent", 8).max(8) as u128;
-    let bits_per_pixel = colors.checked_mul(bits)?;
-    // lopdf multiplies these as `usize`.
-    usize::try_from(bits_per_pixel).ok()?;
-    (bits_per_pixel / 8).checked_mul(columns)
+            _ => Unreadable::Damaged,
+        })
 }
 
 fn as_dict<'a>(doc: &'a Document, object: &'a Object) -> Option<&'a Dictionary> {
@@ -385,6 +261,7 @@ pub(crate) fn cut_parent_loops(doc: &mut Document, pages: &[ObjectId]) {
 mod tests {
     use super::*;
     use lopdf::dictionary;
+    use std::io::Write;
 
     fn deflated(plain: &[u8]) -> std::io::Result<Vec<u8>> {
         let mut encoder =
@@ -422,6 +299,25 @@ mod tests {
         assert_eq!(decoded(&a85, 100), Ok(vec![0; 16]));
         assert_eq!(decoded(&a85, 15), Err(Unreadable::TooBig));
 
+        // The short names, and the filters an object stream rarely uses.
+        for (filter, packed, plain) in [
+            ("Fl", deflated(&plain)?, plain.clone()),
+            ("A85", b"zzzz~>".to_vec(), vec![0; 16]),
+            ("AHx", b"414243>".to_vec(), b"ABC".to_vec()),
+            ("ASCIIHexDecode", b"414243>".to_vec(), b"ABC".to_vec()),
+            ("RL", vec![129, 9, 128], vec![9; 128]),
+            ("RunLengthDecode", vec![129, 9, 128], vec![9; 128]),
+        ] {
+            let stream = Stream::new(dictionary! { "Filter" => filter }, packed);
+            let size = plain.len();
+            assert_eq!(decoded(&stream, size), Ok(plain), "{filter}");
+            assert_eq!(
+                decoded(&stream, size - 1),
+                Err(Unreadable::TooBig),
+                "{filter}"
+            );
+        }
+
         let stored = Stream::new(Dictionary::new(), plain.clone());
         assert_eq!(decoded(&stored, 10_000), Ok(plain));
         assert_eq!(decoded(&stored, 9_999), Err(Unreadable::TooBig));
@@ -442,9 +338,13 @@ mod tests {
         // One row of three, filter type 0.
         let good = with_columns(3, &[0, 1, 2, 3])?;
         assert_eq!(decoded(&good, 100), Ok(vec![1, 2, 3]));
-        for columns in [100_000_000_000, i64::MAX] {
+        for (columns, why) in [
+            (4, Unreadable::Damaged),
+            (100_000_000_000, Unreadable::TooBig),
+            (i64::MAX, Unreadable::Damaged),
+        ] {
             let bad = with_columns(columns, &[0, 1, 2, 3])?;
-            assert_eq!(decoded(&bad, 100), Err(Unreadable::Damaged));
+            assert_eq!(decoded(&bad, 100), Err(why), "{columns}");
         }
         Ok(())
     }

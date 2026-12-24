@@ -259,6 +259,17 @@ fn object_streams_that_inflate_past_the_limit_together_are_refused() -> Result<(
     assert_eq!(soli_pdf::extract_text(&with_streams(1)?, None)?.len(), 1);
     let error = message(soli_pdf::extract_text(&with_streams(2)?, None));
     assert!(error.contains("SOLI_PDF_MAX_INFLATED_BYTES"), "{error}");
+
+    // Under the filter's short name, which lopdf reads as well, the streams
+    // were not counted.
+    let mut short = with_streams(2)?;
+    let long_name = b"/FlateDecode";
+    while let Some(at) = short.windows(long_name.len()).position(|w| w == long_name) {
+        // Same length: the offsets of the cross-reference table hold.
+        short[at..at + long_name.len()].copy_from_slice(b"/Fl         ");
+    }
+    let error = message(soli_pdf::extract_text(&short, None));
+    assert!(error.contains("SOLI_PDF_MAX_INFLATED_BYTES"), "{error}");
     Ok(())
 }
 

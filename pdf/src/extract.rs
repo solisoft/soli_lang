@@ -149,7 +149,10 @@ impl<'a> FontInfo<'a> {
             .get(b"Subtype")
             .and_then(Object::as_name)
             .unwrap_or(b"");
-        let encoding = font.get_font_encoding(doc).ok();
+        // Its `/ToUnicode` map is a stream too.
+        let encoding = font
+            .get_font_encoding_with_limit(doc, MAX_CONTENT_BYTES)
+            .ok();
         if subtype == b"Type0" {
             let descendant = font
                 .get_deref(b"DescendantFonts", doc)
