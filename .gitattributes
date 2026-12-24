@@ -1,2 +1,6 @@
 # The tree-walker's frozen answers are compared byte for byte.
 tests/fixtures/tree_oracle/** -text
+
+# GitHub syntax highlighting for Soli source and view templates.
+*.sl linguist-language=Ruby
+*.slv linguist-language=HTML+ERB
