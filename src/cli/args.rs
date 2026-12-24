@@ -1246,6 +1246,56 @@ pub fn print_usage() {
     eprintln!("  soli -e 'print(1 + 1)'        Evaluate code directly");
 }
 
+/// For a command that acts as soon as it is typed, and takes no option of its
+/// own: `--help` prints `help` and does nothing else, and any other option is
+/// refused. They used to be skipped, so `soli update --help` updated soli and
+/// `soli db:seed --help` ran the seeds.
+fn help_or_refuse_options(command: &str, rest: &[String], help: &str) {
+    if rest.iter().any(|a| matches!(a.as_str(), "--help" | "-h")) {
+        println!("{help}");
+        process::exit(0);
+    }
+    if let Some(option) = rest.iter().find(|a| a.starts_with('-')) {
+        eprintln!("Unknown option for {command}: {option}\n\n{help}");
+        process::exit(64);
+    }
+}
+
+const UPDATE_HELP: &str = "\
+Usage: soli update [X.Y.Z]
+       soli update <package>
+       soli update docs [folder]
+
+  soli update            replace this soli with the latest release
+  soli update 3.2.0      install that release, older or newer
+  soli update math       update the dependency `math` of this project
+  soli update docs       rewrite the project's agent guides and docs/ from this
+                         soli (in the current directory when no folder is given)";
+
+const DB_SEED_HELP: &str = "\
+Usage: soli db:seed [folder] [file.sl]
+       soli db:seed generate <name> [folder]
+
+Run db/seeds.sl and db/seeds/*.sl, or the one file given.
+`generate` writes a new seed file instead.";
+
+const DB_IMPORT_HELP: &str = "\
+Usage: soli db:import [collection...]
+
+Copy SoliDB collections into the SQL database of this app: the ones named, or
+all of them.";
+
+const DB_INDEXES_HELP: &str = "\
+Usage: soli db:indexes [folder]
+
+Create the missing indexes that the models declare.";
+
+const UPDATE_KEYGEN_HELP: &str = "\
+Usage: soli update-keygen
+
+Print a new P-256 key pair for signing update manifests: the private key, then
+the public key to pass to `soli build --update-key`.";
+
 pub fn parse_args() -> Options {
     let args: Vec<String> = env::args().skip(1).collect();
     let mut options = Options {
@@ -1981,6 +2031,7 @@ pub fn parse_args() -> Options {
             }
             "db:indexes" => {
                 i += 1;
+                help_or_refuse_options("db:indexes", &args[i..], DB_INDEXES_HELP);
                 let folder = if i < args.len() && !args[i].starts_with('-') {
                     args[i].clone()
                 } else {
@@ -2394,6 +2445,7 @@ pub fn parse_args() -> Options {
             }
             "db:import" => {
                 i += 1;
+                help_or_refuse_options("db:import", &args[i..], DB_IMPORT_HELP);
                 let mut collections = Vec::new();
                 while i < args.len() && !args[i].starts_with('-') {
                     collections.push(args[i].clone());
@@ -2443,6 +2495,7 @@ pub fn parse_args() -> Options {
                 // Unlike `db:migrate`, a bare `soli db:seed` is valid and
                 // means "run the seeds". Only `generate` is a sub-action.
                 i += 1;
+                help_or_refuse_options("db:seed", &args[i..], DB_SEED_HELP);
                 let gen_name = if i < args.len() && args[i] == "generate" {
                     i += 1;
                     if i >= args.len() {
@@ -2886,6 +2939,7 @@ pub fn parse_args() -> Options {
                 return options;
             }
             "update-keygen" => {
+                help_or_refuse_options("update-keygen", &args[i + 1..], UPDATE_KEYGEN_HELP);
                 options.command = Command::UpdateKeygen;
                 return options;
             }
@@ -2922,6 +2976,7 @@ pub fn parse_args() -> Options {
             }
             "update" => {
                 i += 1;
+                help_or_refuse_options("update", &args[i..], UPDATE_HELP);
                 // `soli update docs [folder]` — project agent/language docs,
                 // not a package named "docs".
                 if i < args.len() && args[i] == "docs" {

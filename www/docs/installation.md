@@ -52,6 +52,7 @@ Running `soli update` without the needed permissions prints a hint telling you t
 `sudo`.
 
 `soli update 3.2.0` installs that release, older or newer, without looking up the latest.
+`soli update --help` lists the forms of the command and updates nothing.
 The latest release is read from where `github.com/solisoft/soli_lang/releases/latest`
 redirects, which has no quota. The GitHub API is only the fallback: it allows 60 calls an
 hour per address without a token, and sends `GITHUB_TOKEN` (or `GH_TOKEN`) when one is set.

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+`--help` prints help on five commands that ran instead.
+
+### Command line
+
+- **`soli update --help` updated soli.** It now prints the command's help and does nothing else, and so do `soli update docs`, `soli db:seed`, `soli db:import`, `soli db:indexes` and `soli update-keygen` with `--help` or `-h`. An option these commands do not know is refused; it was skipped, so `soli db:seed --connection reports` seeded the default database. [Updating](https://soli.solisoft.net/docs/getting-started/installation#updating)
+
 ## [3.9.0] - 2026-12-24
 
 Fixes to raw SQL results on Postgres and MySQL, to the order of WebSocket messages, to binary bodies and to `JSON.parse`. `soli serve` can also answer HTTPS itself, without a proxy.
