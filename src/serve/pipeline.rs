@@ -752,6 +752,66 @@ async fn send_to_queue(
     }
 }
 
+/// Number of independent 1-second deadline watch shards. Sharding keeps the
+/// per-request waiter registration off a single shared mutex (and completely
+/// off Tokio's global timer-wheel mutex, which showed ~5% CPU in `perf` on
+/// `/json` at 400k+ req/s).
+#[cfg(not(test))]
+const DEADLINE_SHARDS: usize = 64;
+
+#[cfg(not(test))]
+fn deadline_shard_rx() -> tokio::sync::watch::Receiver<u64> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::OnceLock;
+    use tokio::sync::watch;
+
+    static SHARDS: OnceLock<Vec<watch::Receiver<u64>>> = OnceLock::new();
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+    let shards = SHARDS.get_or_init(|| {
+        let mut txs = Vec::with_capacity(DEADLINE_SHARDS);
+        let mut rxs = Vec::with_capacity(DEADLINE_SHARDS);
+        for _ in 0..DEADLINE_SHARDS {
+            let (tx, rx) = watch::channel(0u64);
+            txs.push(tx);
+            rxs.push(rx);
+        }
+        tokio::spawn(async move {
+            let mut tick = 0u64;
+            let mut interval = tokio::time::interval(Duration::from_secs(1));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            interval.tick().await;
+            loop {
+                interval.tick().await;
+                tick = tick.wrapping_add(1);
+                for tx in &txs {
+                    let _ = tx.send(tick);
+                }
+            }
+        });
+        rxs
+    });
+    let idx = NEXT.fetch_add(1, Ordering::Relaxed) % DEADLINE_SHARDS;
+    shards[idx].clone()
+}
+
+#[cfg(not(test))]
+async fn wait_worker_deadline(timeout_secs: u64) {
+    let mut rx = deadline_shard_rx();
+    let start = *rx.borrow_and_update();
+    // Wait up to `timeout_secs + 1` coarse ticks so we never time out early.
+    let target = start.wrapping_add(timeout_secs.saturating_add(1));
+    loop {
+        if rx.changed().await.is_err() {
+            tokio::time::sleep(Duration::from_secs(timeout_secs)).await;
+            return;
+        }
+        if (*rx.borrow_and_update()).wrapping_sub(start) >= target.wrapping_sub(start) {
+            return;
+        }
+    }
+}
+
 /// Wait for the worker's reply, or the response to send instead.
 ///
 /// Bounded by `RESPONSE_WAIT_TIMEOUT_SECS`. The worker
@@ -767,12 +827,25 @@ pub(super) async fn await_worker(
     path: &str,
     request_start: Instant,
 ) -> Result<WorkerResponse, EarlyResponse> {
-    match tokio::time::timeout(
-        Duration::from_secs(server_constants::RESPONSE_WAIT_TIMEOUT_SECS),
-        response_rx,
-    )
-    .await
-    {
+    let waited = {
+        #[cfg(not(test))]
+        {
+            tokio::select! {
+                biased;
+                res = response_rx => Ok(res),
+                () = wait_worker_deadline(server_constants::RESPONSE_WAIT_TIMEOUT_SECS) => Err(()),
+            }
+        }
+        #[cfg(test)]
+        {
+            tokio::time::timeout(
+                Duration::from_secs(server_constants::RESPONSE_WAIT_TIMEOUT_SECS),
+                response_rx,
+            )
+            .await
+        }
+    };
+    match waited {
         Ok(Ok(worker_response)) => Ok(worker_response),
         Err(_) => {
             crate::metrics::Metrics::global()
