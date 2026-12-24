@@ -1,9 +1,8 @@
 [Desktop Entry]
-Name={{APP_NAME}}
-Comment={{APP_NAME}} native shell
-Exec={{SCHEME}}-shell %u
-Icon={{SCHEME}}
 Type=Application
+Name={{APP_NAME}}
+Exec="@DIR@/{{SCHEME}}" %u
+Icon={{PACKAGE_ID}}
 Categories=Network;
 MimeType=x-scheme-handler/{{SCHEME}};
 StartupNotify=true

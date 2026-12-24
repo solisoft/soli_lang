@@ -318,7 +318,7 @@ post(<span class="str">"/privacy/erase"</span>,   <span class="str">"privacy#era
           <span class="card-badge">Zero JS Build Pipeline</span>
           <h3>LiveView, Tailwind v4 &amp; Native Shells.</h3>
           <p>
-            ERB-style <code>.html.slv</code> views, WebSockets, LiveView, vendored htmx + Alpine.js, auto-compiled Tailwind CSS, plus <code>soli generate client</code> for iOS, Android, Linux &amp; Windows shells. Zero <code>node_modules</code>.
+            ERB-style <code>.html.slv</code> views, WebSockets, LiveView, vendored htmx + Alpine.js, auto-compiled Tailwind CSS, plus <code>soli generate client</code> for iOS, Android, macOS, Linux &amp; Windows shells. Zero <code>node_modules</code>.
           </p>
         </div>
       </div>

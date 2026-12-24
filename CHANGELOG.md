@@ -2,7 +2,16 @@
 
 ## [Unreleased]
 
-Corrections to 3.8.1 and 3.8.2 found by reviewing them, counters that stay right when transactions run at the same time, and an affected-test selection that no longer leaves out specs.
+Corrections to 3.8.1 and 3.8.2 found by reviewing them, counters that stay right when transactions run at the same time, and an affected-test selection that no longer leaves out specs. Desktop apps open in a window of their own on macOS and Linux, and a Mac app can be handed out as a `.dmg`.
+
+### Desktop and native shells
+
+- **Native window by default.** On a Mac or on Linux, `soli desktop build` also writes the app around the artifact (`myapp.app`, `myapp-app/`), with a native window in place of the browser. The artifact stays where it was. Without the tools to compile the window, the build says so and writes the artifact alone. `--window browser` keeps the former result. [The window](https://soli.solisoft.net/docs/development-tools/desktop#window)
+- **Window without a title bar.** `soli desktop build --frameless` lets the page fill the window. An element marked `data-soli-drag` moves it. [Without a title bar](https://soli.solisoft.net/docs/development-tools/desktop#frameless)
+- **CSS for the app only.** The iOS, macOS and Linux shells set `data-soli-native` on `<html>`, so a style can apply in the app and not on the site. [Styling the app apart from the site](https://soli.solisoft.net/docs/native/clients#styling)
+- **`.dmg` for macOS.** `soli desktop build --dmg` writes a disk image with the app, an arrow and the Applications folder. Set its text, its colour or its picture in `clients/macos`. [A .dmg for macOS](https://soli.solisoft.net/docs/development-tools/desktop#dmg)
+- **`soli generate client macos`.** An AppKit shell for a deployed app, with the native bridge, notifications, downloads, file pickers and `myapp://` links. [macOS and Linux](https://soli.solisoft.net/docs/native/clients#macos-linux)
+- **`soli generate client linux`.** The generated shell did not compile. It is rewritten: the bridge answers, sessions survive a restart, and links open in the running window. Move an older `clients/linux` away and generate it again. [macOS and Linux](https://soli.solisoft.net/docs/native/clients#macos-linux)
 
 ### Models and databases
 

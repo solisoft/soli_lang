@@ -29,7 +29,7 @@ src/jobs 1
 src/live 3
 src/lsp 1
 src/mobile 2
-src/scaffold 4
+src/scaffold 3
 src/serve 115
 src/template 1
 src/types 1

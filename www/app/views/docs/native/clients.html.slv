@@ -122,11 +122,32 @@ soli mobile publish --latest android            # the newest .apk in dist/mobile
                 <tr><td class="py-2 pr-4"><code class="text-cyan-400">android</code></td><td class="py-2 pr-4">No-Gradle WebView</td><td class="py-2"><code class="text-cyan-400">soli mobile build android</code> (or <code class="text-cyan-400">./build.sh</code>)</td></tr>
                 <tr><td class="py-2 pr-4"><code class="text-cyan-400">android --fcm</code></td><td class="py-2 pr-4">Gradle + Firebase</td><td class="py-2">closed-app FCM tokens → <code class="text-cyan-400">/devices</code></td></tr>
                 <tr><td class="py-2 pr-4"><code class="text-cyan-400">ios</code></td><td class="py-2 pr-4">XcodeGen + UIKit</td><td class="py-2">APNs token POST to <code class="text-cyan-400">/devices</code></td></tr>
-                <tr><td class="py-2 pr-4"><code class="text-cyan-400">linux</code></td><td class="py-2 pr-4">GTK + WebKitGTK</td><td class="py-2"><code class="text-cyan-400">cargo build --release</code></td></tr>
+                <tr><td class="py-2 pr-4"><code class="text-cyan-400">macos</code></td><td class="py-2 pr-4">AppKit + WKWebView</td><td class="py-2"><code class="text-cyan-400">./build.sh</code> on a Mac (<code class="text-cyan-400">--dmg</code> for a disk image)</td></tr>
+                <tr><td class="py-2 pr-4"><code class="text-cyan-400">linux</code></td><td class="py-2 pr-4">GTK + WebKitGTK</td><td class="py-2"><code class="text-cyan-400">./build.sh</code>, then <code class="text-cyan-400">install.sh</code> in the folder it makes</td></tr>
                 <tr><td class="py-2 pr-4"><code class="text-cyan-400">windows</code></td><td class="py-2 pr-4">WebView2 (.NET 8)</td><td class="py-2">build on Windows</td></tr>
             </tbody>
         </table>
     </div>
+
+    <h3 id="styling" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Styling the app apart from the site</h3>
+    <p class="text-gray-400 mb-4">The iOS, macOS and Linux shells set <code class="text-cyan-400">data-soli-native</code> on <code class="text-cyan-400">&lt;html&gt;</code> before the page draws. A browser never has it.</p>
+    <pre class="mb-6"><code class="language-css text-sm">[data-soli-native] .install-banner { display: none; }        /* any of them */
+[data-soli-native="ios"] .sidebar  { display: none; }        /* one of them */
+[data-soli-frameless="macos"] header { padding-left: 80px; } /* the three buttons */</code></pre>
+    <p class="text-gray-400 mb-8"><code class="text-cyan-400">data-soli-frameless</code> is there only in a window <a href="/docs/development-tools/desktop#frameless" class="text-amber-400 hover:text-amber-300">without a title bar</a>.</p>
+
+    <h3 id="macos-linux" class="text-xl font-semibold text-white mb-4 scroll-mt-24">macOS and Linux</h3>
+    <pre class="mb-6"><code class="language-bash text-sm">soli generate client macos --url https://app.example.com \
+  --bundle-id net.example.myapp --scheme myapp
+clients/macos/build.sh                     # clients/macos/build/&lt;name&gt;.app
+clients/macos/build.sh --dmg               # and a .dmg
+
+soli generate client linux --url https://app.example.com \
+  --package net.example.myapp --scheme myapp
+clients/linux/build.sh                     # clients/linux/build/myapp-app/</code></pre>
+    <p class="text-gray-400 mb-4"><code class="text-cyan-400">--server &lt;artifact&gt;</code> puts a <code class="text-cyan-400">soli desktop build</code> artifact inside instead of loading the URL; <code class="text-cyan-400">soli desktop build</code> passes it for you. See <a href="/docs/development-tools/desktop#window" class="text-amber-400 hover:text-amber-300">The window</a> for the tools each one needs, the icon, and the look of the <code class="text-cyan-400">.dmg</code>.</p>
+    <p class="text-gray-400 mb-4"><code class="text-cyan-400">--url</code> must be the address the app ends up on: the bridge answers that origin only, so a redirect to another host leaves the page without it. Links that open a new tab go to the browser when they lead to another site.</p>
+    <p class="text-gray-400 mb-12">A <code class="text-cyan-400">clients/linux</code> written by soli 3.8.2 or older did not compile. Move it away and generate it again.</p>
 
     <h2 id="apple" class="text-3xl font-bold text-white mb-4 scroll-mt-24">Free vs paid (Apple)</h2>
     <div class="overflow-x-auto mb-12">

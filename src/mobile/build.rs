@@ -361,7 +361,7 @@ fn read_attr(path: &Path, pattern: &str) -> Option<String> {
         .map(|m| m.as_str().to_string())
 }
 
-fn on_path(tool: &str) -> bool {
+pub(crate) fn on_path(tool: &str) -> bool {
     let Some(paths) = std::env::var_os("PATH") else {
         return false;
     };

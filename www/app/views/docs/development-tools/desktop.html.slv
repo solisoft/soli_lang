@@ -4,13 +4,61 @@
             <span class="bg-gradient-to-r from-amber-400 via-orange-400 to-orange-400 bg-clip-text text-transparent">Desktop Applications</span>
         </h1>
         <p class="text-xl text-gray-300 leading-8">
-            Package an app as a single executable that carries its own database. The user double-clicks it; it starts a private database, opens their browser, and serves the app locally. No installer, no separate database, no configuration.
+            Package an app as a single executable that carries its own database. The user opens it; it starts a private database, serves the app locally and shows it in a window. No separate database, no configuration.
         </p>
     </div>
 
     <pre class="mb-12"><code class="language-bash text-sm">soli desktop build ./myapp --app-id com.example.myapp</code></pre>
 
-    <p class="text-gray-400 mb-12">That produces one file. Run it and the app opens.</p>
+    <p class="text-gray-400 mb-12">That writes the artifact, one executable file, and on a Mac or on Linux the <a href="#window" class="text-amber-400 hover:text-amber-300">native app</a> around it.</p>
+
+    <h2 id="window" class="text-3xl font-bold text-white mb-4 scroll-mt-24">The window</h2>
+    <div class="overflow-x-auto mb-6">
+        <table class="w-full text-sm text-left">
+            <thead class="text-gray-300 border-b border-white/10">
+                <tr><th class="py-3 px-4">Built on</th><th class="py-3 px-4">Result</th><th class="py-3 px-4">Window</th></tr>
+            </thead>
+            <tbody class="text-gray-400">
+                <tr class="border-b border-white/5"><td class="py-3 px-4">macOS</td><td class="py-3 px-4"><code class="text-cyan-400">myapp</code>, and <code class="text-cyan-400">myapp.app</code></td><td class="py-3 px-4">native: AppKit + <code class="text-cyan-400">WKWebView</code></td></tr>
+                <tr class="border-b border-white/5"><td class="py-3 px-4">Linux</td><td class="py-3 px-4"><code class="text-cyan-400">myapp</code>, and <code class="text-cyan-400">myapp-app/</code></td><td class="py-3 px-4">native: GTK + WebKitGTK</td></tr>
+                <tr><td class="py-3 px-4">Windows, or for another system</td><td class="py-3 px-4"><code class="text-cyan-400">myapp</code> alone</td><td class="py-3 px-4">a browser, without tabs when Chrome, Chromium, Edge or Brave is there</td></tr>
+            </tbody>
+        </table>
+    </div>
+    <p class="text-gray-400 mb-4">
+        <code class="text-cyan-400">--window native|browser</code> chooses. Native is the default where it can be compiled; when it cannot, the build says why and writes the artifact alone. Asked for by name, a native window that cannot be compiled is an error.
+    </p>
+    <p class="text-gray-400 mb-4">
+        The native app is the shell of <a href="/docs/native/clients" class="text-amber-400 hover:text-amber-300"><code class="text-cyan-400">soli generate client</code></a> with the artifact inside. The first build writes it to <code class="text-cyan-400">clients/macos</code> or <code class="text-cyan-400">clients/linux</code>; it is yours to change and to commit. It speaks the <a href="/docs/development-tools/native-bridge" class="text-amber-400 hover:text-amber-300">native bridge</a>, stays signed in between launches, opens <code class="text-cyan-400">myapp://</code> links, and stops the server and its database when the window closes.
+    </p>
+    <p class="text-gray-400 mb-4">It is compiled on the system it is for:</p>
+    <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-4 list-disc pl-6">
+        <li><strong class="text-white">macOS</strong>: the Xcode command line tools (<code class="text-cyan-400">xcode-select --install</code>).</li>
+        <li><strong class="text-white">Linux</strong>: cargo and WebKitGTK 4.1 (<code class="text-cyan-400">libwebkit2gtk-4.1-dev</code> on Debian and Ubuntu). The first build takes a minute or two. People who run the app need the library, <code class="text-cyan-400">libwebkit2gtk-4.1-0</code>. <code class="text-cyan-400">myapp-app/install.sh</code> adds the menu entry, the icon and the links.</li>
+    </ul>
+    <p class="text-gray-400 mb-4">An artifact cross-built with <code class="text-cyan-400">--target</code> gets its window on the target system:</p>
+    <pre class="mb-6"><code class="language-bash text-sm">clients/macos/build.sh --server myapp-darwin-arm64</code></pre>
+    <p class="text-gray-400 mb-8">
+        <strong class="text-white">The key.</strong> An app opened from the Finder or a menu has no shell environment. Put <code class="text-cyan-400">SOLI_BUNDLE_AUTH_URL</code> or <code class="text-cyan-400">SOLI_BUNDLE_KEY</code> in <code class="text-cyan-400">clients/&lt;platform&gt;/server.env</code>; the build copies it into the app. A key shipped in the app can be read by whoever has the app, so prefer the key server.
+    </p>
+
+    <h3 id="frameless" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Without a title bar</h3>
+    <pre class="mb-6"><code class="language-bash text-sm">soli desktop build ./myapp --app-id com.example.myapp --frameless</code></pre>
+    <p class="text-gray-400 mb-4">The page fills the window and moves it. Mark your header with <code class="text-cyan-400">data-soli-drag</code>; links, buttons and fields in it keep working, and <code class="text-cyan-400">data-soli-no-drag</code> protects anything else. Without a mark, the top 28 pixels drag. A double click zooms.</p>
+    <p class="text-gray-400 mb-4">On a Mac the three window buttons float over the top left corner. Leave them room with the attribute the shell sets on <code class="text-cyan-400">&lt;html&gt;</code> (<code class="text-cyan-400">macos</code> or <code class="text-cyan-400">linux</code>):</p>
+    <pre class="mb-6"><code class="language-css text-sm">[data-soli-frameless="macos"] header { padding-left: 80px; }</code></pre>
+    <p class="text-gray-400 mb-8">On Linux the window has no buttons: Ctrl+Q or the window manager closes it.</p>
+
+    <h3 id="dmg" class="text-xl font-semibold text-white mb-4 scroll-mt-24">A .dmg for macOS</h3>
+    <pre class="mb-6"><code class="language-bash text-sm">soli desktop build ./myapp --app-id com.example.myapp --dmg</code></pre>
+    <p class="text-gray-400 mb-4"><code class="text-cyan-400">myapp.dmg</code> opens on a window with the app, an arrow and the Applications folder. Three things make it yours, all in <code class="text-cyan-400">clients/macos</code>:</p>
+    <ul class="space-y-3 text-gray-400 text-sm leading-relaxed mb-4 list-disc pl-6">
+        <li><code class="text-cyan-400">icon.png</code> (1024x1024) or <code class="text-cyan-400">AppIcon.icns</code>: the icon of the app.</li>
+        <li><code class="text-cyan-400">SoliInstallText</code> and <code class="text-cyan-400">SoliInstallColor</code> in <code class="text-cyan-400">Info.plist</code>: the sentence and the colour of the drawn background.</li>
+        <li><code class="text-cyan-400">dmg-background.png</code> (660x400, or 1320x800 at 144 dpi): your own picture instead.</li>
+    </ul>
+    <p class="text-gray-400 mb-4">The Finder lays the window out: the first build asks for the permission to control it, and a build over ssh writes a plain <code class="text-cyan-400">.dmg</code>.</p>
+    <p class="text-gray-400 mb-12">The signature is ad hoc unless <code class="text-cyan-400">CODESIGN_IDENTITY</code> names a certificate. Other Macs block an app that is not signed with a Developer ID and notarized; notarization is not automated.</p>
 
     <h2 id="deep-links" class="text-3xl font-bold text-white mb-4 scroll-mt-24">Deep links into a desktop artifact</h2>
     <p class="text-gray-400 mb-4">
@@ -74,6 +122,9 @@ soli desktop register-protocol --exe ./myapp --scheme myapp --name "My App"</cod
                 <tr class="border-b border-white/5"><td class="py-3 px-4"><code class="text-cyan-400">--target &lt;t&gt;</code></td><td class="py-3 px-4">Cross-build: <code class="text-cyan-400">linux-amd64</code>, <code class="text-cyan-400">linux-arm64</code>, <code class="text-cyan-400">darwin-amd64</code>, <code class="text-cyan-400">darwin-arm64</code>, <code class="text-cyan-400">windows-amd64</code>.</td></tr>
                 <tr class="border-b border-white/5"><td class="py-3 px-4"><code class="text-cyan-400">--solidb &lt;path&gt;</code></td><td class="py-3 px-4">Embed a locally built database binary instead of downloading the published release.</td></tr>
                 <tr class="border-b border-white/5"><td class="py-3 px-4"><code class="text-cyan-400">--solidb-version &lt;v&gt;</code></td><td class="py-3 px-4">Database release to download. Pinned by default.</td></tr>
+                <tr class="border-b border-white/5"><td class="py-3 px-4"><code class="text-cyan-400">--window native|browser</code></td><td class="py-3 px-4">The <a href="#window" class="text-amber-400 hover:text-amber-300">window</a> the app opens in. Native by default where it can be compiled.</td></tr>
+                <tr class="border-b border-white/5"><td class="py-3 px-4"><code class="text-cyan-400">--frameless</code></td><td class="py-3 px-4">The native window has <a href="#frameless" class="text-amber-400 hover:text-amber-300">no title bar</a>.</td></tr>
+                <tr class="border-b border-white/5"><td class="py-3 px-4"><code class="text-cyan-400">--dmg</code></td><td class="py-3 px-4">macOS: also write a <a href="#dmg" class="text-amber-400 hover:text-amber-300">.dmg</a>.</td></tr>
                 <tr class="border-b border-white/5"><td class="py-3 px-4"><code class="text-cyan-400">--no-db</code></td><td class="py-3 px-4">Embed and start no database: for an app whose state lives in memory or behind an API. The artifact loses the 18 MB database binary and the launch loses its database process.</td></tr>
                 <tr class="border-b border-white/5"><td class="py-3 px-4"><code class="text-cyan-400">--db-url &lt;url&gt;</code></td><td class="py-3 px-4">Embed no database; at launch the app's model layer and session store point at this <code class="text-cyan-400">solidb</code> address. Credentials come from the app's <code class="text-cyan-400">.env</code> or the environment, as under <code class="text-cyan-400">soli serve</code>.</td></tr>
                 <tr class="border-b border-white/5"><td class="py-3 px-4"><code class="text-cyan-400">--seed &lt;dir&gt;</code></td><td class="py-3 px-4">Directory of <code class="text-cyan-400">&lt;collection&gt;.ndjson</code> reference data.</td></tr>
@@ -156,7 +207,7 @@ end</code></pre>
 
     <h2 id="embedding" class="text-3xl font-bold text-white mb-4 scroll-mt-24">Embedding in a native shell</h2>
     <p class="text-gray-400 mb-4">
-        The artifact opens the app in a chrome-less browser window. If you wrap it in a native shell of your own &mdash; a Cocoa/WebView app, an Electron-style container &mdash; you want your window, not that one. Set <code class="text-cyan-400">SOLI_DESKTOP_NO_WINDOW=1</code> and the server opens nothing:
+        On macOS and Linux <a href="#window" class="text-amber-400 hover:text-amber-300">the native app</a> does this for you. The artifact on its own opens the app in a browser window. If you wrap it in a shell of your own &mdash; a Cocoa/WebView app, an Electron-style container &mdash; you want your window, not that one. Set <code class="text-cyan-400">SOLI_DESKTOP_NO_WINDOW=1</code> and the server opens nothing:
     </p>
     <pre class="mb-6"><code class="language-bash text-sm">SOLI_DESKTOP_NO_WINDOW=1 ./myapp</code></pre>
     <p class="text-gray-400 mb-4">

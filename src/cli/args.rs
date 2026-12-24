@@ -587,6 +587,12 @@ pub enum Command {
         no_db: bool,
         /// `--db-url <url>`: no embedded database; the app uses this one.
         db_url: Option<String>,
+        /// `--window native|browser`; native where it can be built by default.
+        window: Option<solilang::desktop::window::Window>,
+        /// `--dmg`: also package the macOS app as a disk image.
+        dmg: bool,
+        /// `--frameless`: a native window without a title bar.
+        frameless: bool,
     },
     /// `soli desktop register-protocol --exe <path> --scheme <s> [--name <n>]`
     DesktopRegisterProtocol {
@@ -895,7 +901,7 @@ pub fn print_usage() {
     eprintln!("       soli generate feature <context/use_case> [folder]");
     eprintln!("       soli generate component <name> [folder]");
     eprintln!("       soli generate devices [folder]");
-    eprintln!("       soli generate client <android|ios|linux|windows> [--url URL] [--package ID] [--scheme S] [--fcm] [folder]");
+    eprintln!("       soli generate client <android|ios|linux|macos|windows> [--url URL] [--package ID] [--scheme S] [--fcm] [folder]");
     eprintln!("       soli generate app_links [--android-package P] [--sha256 H] [--apple-app-id ID] [folder]");
     eprintln!("       soli generate offline [folder]");
     eprintln!(
@@ -1035,7 +1041,7 @@ pub fn print_usage() {
     );
     eprintln!("  generate devices     Device model + POST /devices for push token registration");
     eprintln!(
-        "  generate client      Native shell (android|ios|linux|windows); --fcm for Android FCM"
+        "  generate client      Native shell (android|ios|linux|macos|windows); --fcm for Android FCM"
     );
     eprintln!("  generate app_links   Well-known assetlinks + apple-app-site-association routes");
     eprintln!("  mobile build <android|ios> [folder]  Installable APK/IPA in dist/mobile");
@@ -1606,7 +1612,7 @@ pub fn parse_args() -> Options {
                         i += 1;
                         if i >= args.len() {
                             eprintln!(
-                                "generate client requires a platform (android, ios, linux, windows)"
+                                "generate client requires a platform (android, ios, linux, macos, windows)"
                             );
                             print_usage();
                             process::exit(64);
@@ -4024,7 +4030,7 @@ pub fn parse_args() -> Options {
                     }
                     None => {
                         eprintln!(
-                            "Usage: soli desktop build <folder> --app-id <id>\n       soli desktop register-protocol --exe <path> --scheme <scheme>"
+                            "Usage: soli desktop build <folder> --app-id <id> [--window native|browser] [--frameless] [--dmg]\n       soli desktop register-protocol --exe <path> --scheme <scheme>"
                         );
                         process::exit(64);
                     }
@@ -4044,6 +4050,9 @@ pub fn parse_args() -> Options {
                 let mut eui: Option<String> = None;
                 let mut no_db = false;
                 let mut db_url: Option<String> = None;
+                let mut window = None;
+                let mut dmg = false;
+                let mut frameless = false;
 
                 // Same positional-anywhere convention as `soli build`.
                 while i < args.len() {
@@ -4069,6 +4078,16 @@ pub fn parse_args() -> Options {
                         "--eui" => eui = Some(take_value(&mut i, "--eui")),
                         "--no-db" => no_db = true,
                         "--db-url" => db_url = Some(take_value(&mut i, "--db-url")),
+                        "--window" => {
+                            let kind = take_value(&mut i, "--window");
+                            window = solilang::desktop::window::Window::parse(&kind);
+                            if window.is_none() {
+                                eprintln!("--window is native or browser, not '{}'", kind);
+                                process::exit(64);
+                            }
+                        }
+                        "--dmg" => dmg = true,
+                        "--frameless" => frameless = true,
                         "--protect" => protect = true,
                         other if other.starts_with('-') => {
                             eprintln!("Unknown option '{}' for desktop build", other);
@@ -4105,6 +4124,9 @@ pub fn parse_args() -> Options {
                     eui,
                     no_db,
                     db_url,
+                    window,
+                    dmg,
+                    frameless,
                 };
                 return options;
             }

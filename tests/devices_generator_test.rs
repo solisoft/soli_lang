@@ -209,6 +209,97 @@ fn create_client_ios_writes_swift() {
     assert!(app_delegate.contains("/devices"));
 }
 
+fn generate_shell(dir: &std::path::Path, platform: &str) {
+    make_app_skeleton(dir);
+    create_client(&ClientOptions {
+        platform: platform.into(),
+        url: "https://app.example.com/?a=1&b=2".into(),
+        package_id: "net.example.demo".into(),
+        scheme: "demo".into(),
+        app_name: "Tom & \"Co\"".into(),
+        team_id: "ABCDE12345".into(),
+        fcm: false,
+        folder: dir.to_str().unwrap().into(),
+    })
+    .expect("generate the shell");
+}
+
+/// The host half of the contract with `/__soli/native.js`.
+fn assert_speaks_the_bridge(source: &str) {
+    for part in [
+        "soliNative",
+        "data-soli-native",
+        "data-soli-frameless",
+        "\"args\"",
+        "\"ok\"",
+        "__soliNativeReply",
+    ] {
+        assert!(source.contains(part), "{part} is missing");
+    }
+    assert!(source.contains("SOLI_DESKTOP_NO_WINDOW"));
+}
+
+#[test]
+fn create_client_macos_writes_an_appkit_shell() {
+    let dir = tempfile::tempdir().unwrap();
+    generate_shell(dir.path(), "macos");
+    let root = dir.path().join("clients/macos");
+
+    let plist = fs::read_to_string(root.join("Info.plist")).unwrap();
+    assert!(
+        plist.contains("<string>Tom &amp; \"Co\"</string>"),
+        "{plist}"
+    );
+    assert!(plist.contains("?a=1&amp;b=2/</string>"), "{plist}");
+    assert!(plist.contains("<string>net.example.demo</string>"));
+
+    assert_speaks_the_bridge(&fs::read_to_string(root.join("main.swift")).unwrap());
+    assert!(root.join("dmg-background.swift").exists());
+    let ignored = fs::read_to_string(root.join(".gitignore")).unwrap();
+    assert!(ignored.contains("/server.env"));
+    for file in ["main.swift", "build.sh", "README.txt", "Info.plist"] {
+        let text = fs::read_to_string(root.join(file)).unwrap();
+        assert!(!text.contains("{{"), "{file} has a placeholder left");
+    }
+}
+
+#[test]
+fn create_client_linux_writes_a_webkitgtk_shell() {
+    let dir = tempfile::tempdir().unwrap();
+    generate_shell(dir.path(), "linux");
+    let root = dir.path().join("clients/linux");
+
+    let main = fs::read_to_string(root.join("src/main.rs")).unwrap();
+    assert!(
+        main.contains(r#"APP_NAME: &str = "Tom & \"Co\"";"#),
+        "{main}"
+    );
+    assert_speaks_the_bridge(&main);
+    assert!(root.join("net.example.demo.desktop").exists());
+    for script in ["build.sh", "install.sh"] {
+        let text = fs::read_to_string(root.join(script)).unwrap();
+        assert!(!text.contains("{{"), "{script} has a placeholder left");
+    }
+}
+
+/// Compiles the generated app where the compiler is: a Mac with the Xcode
+/// command line tools.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_macos_shell_compiles() {
+    let dir = tempfile::tempdir().unwrap();
+    generate_shell(dir.path(), "macos");
+    let output = std::process::Command::new(dir.path().join("clients/macos/build.sh"))
+        .output()
+        .expect("run build.sh");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(dir.path().join("clients/macos/build").read_dir().is_ok());
+}
+
 #[test]
 fn create_offline_writes_sync_and_outbox() {
     let dir = tempfile::tempdir().unwrap();

@@ -8,7 +8,8 @@ LiveView, jobs). The shell is distribution chrome: icon, permissions, OS
 notifications when closed, deep links, store packaging.
 
 For a local offline product with an embedded database, use
-[`soli desktop build`](/docs/development-tools/desktop) instead.
+[`soli desktop build`](/docs/development-tools/desktop) instead. On macOS and
+Linux it puts the server inside these same shells.
 
 ## End-to-end recipe
 
@@ -229,12 +230,48 @@ iOS installs only over HTTPS. Behind a TLS-terminating proxy, set
 | `android` | No-Gradle WebView APK | `soli mobile build android` (or `./build.sh`; `ANDROID_HOME`, build-tools 35, platform 34) | Bridge only until you add FCM |
 | `android --fcm` | Gradle app + FCM service | `google-services.json` + `soli mobile build android --fcm` | Token → `POST /devices` |
 | `ios` | XcodeGen project | `soli mobile build ios` (or `xcodegen generate` then Xcode) | APNs token → `POST /devices` |
-| `linux` | GTK + WebKitGTK crate | `cargo build --release` | Prefer bridge; use web push if needed |
+| `macos` | AppKit + `WKWebView` app | `./build.sh` on a Mac (`--dmg` for a disk image) | Bridge, while the app runs |
+| `linux` | GTK + WebKitGTK crate | `./build.sh`, then `install.sh` in the folder it makes | Prefer bridge; use web push if needed |
 | `windows` | WebView2 (.NET 8) | `dotnet build` on Windows | Same |
 
-**macOS local products** use [`soli desktop build`](/docs/development-tools/desktop)
-or embed with `SOLI_DESKTOP_NO_WINDOW`. There is no `generate client macos` for a
-remote WebView shell yet — start from the iOS template if you need one.
+### Styling the app apart from the site
+
+The iOS, macOS and Linux shells set `data-soli-native` on `<html>` before the
+page draws. A browser never has it.
+
+```css
+[data-soli-native] .install-banner { display: none; }        /* any of them */
+[data-soli-native="ios"] .sidebar  { display: none; }        /* one of them */
+[data-soli-frameless="macos"] header { padding-left: 80px; } /* the three buttons */
+```
+
+`data-soli-frameless` is there only in a window
+[without a title bar](/docs/development-tools/desktop#without-a-title-bar).
+
+### macOS and Linux
+
+```bash
+soli generate client macos --url https://app.example.com \
+  --bundle-id net.example.myapp --scheme myapp
+clients/macos/build.sh                     # clients/macos/build/<name>.app
+clients/macos/build.sh --dmg               # and a .dmg
+
+soli generate client linux --url https://app.example.com \
+  --package net.example.myapp --scheme myapp
+clients/linux/build.sh                     # clients/linux/build/myapp-app/
+```
+
+`--server <artifact>` puts a `soli desktop build` artifact inside instead of
+loading the URL; `soli desktop build` passes it for you. See
+[The window](/docs/development-tools/desktop#the-window) for the tools each one
+needs, the icon, and the look of the `.dmg`.
+
+`--url` must be the address the app ends up on: the bridge answers that origin
+only, so a redirect to another host leaves the page without it. Links that open a
+new tab go to the browser when they lead to another site.
+
+A `clients/linux` written by soli 3.8.2 or older did not compile. Move it away and
+generate it again.
 
 ## What each shell does
 

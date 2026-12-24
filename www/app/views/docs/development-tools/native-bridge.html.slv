@@ -26,7 +26,7 @@
     <div class="grid gap-4 sm:grid-cols-2 mb-12">
         <a href="/docs/native/clients" class="block rounded-xl bg-white/5 border border-white/10 p-5 hover:border-amber-500/40 transition">
             <h3 class="text-white font-semibold mb-1">Native clients</h3>
-            <p class="text-gray-400 text-sm"><code class="text-cyan-400">soli generate client</code> &mdash; iOS / Android / Linux / Windows shells.</p>
+            <p class="text-gray-400 text-sm"><code class="text-cyan-400">soli generate client</code> &mdash; iOS / Android / macOS / Linux / Windows shells.</p>
         </a>
         <a href="/docs/native/devices" class="block rounded-xl bg-white/5 border border-white/10 p-5 hover:border-amber-500/40 transition">
             <h3 class="text-white font-semibold mb-1">Device registration</h3>
@@ -145,7 +145,7 @@ end</code></pre>
     <p class="text-gray-400 mb-3">Two rules explain the shape of the rest of this table:</p>
     <ol class="space-y-2 text-gray-400 text-sm leading-relaxed mb-6 list-decimal pl-6">
         <li><strong class="text-white">Prefer the web API when the host already has one.</strong> <code class="text-cyan-400">getUserMedia</code> needs no bridge call &mdash; it needs the shell to stop denying it, which is permission wiring rather than an API.</li>
-        <li><strong class="text-white">Only embedded web views need a bridge at all.</strong> On Windows and Linux a <code class="text-cyan-400">soli desktop build</code> artifact opens the user's <em>real browser</em> (chrome-less, but Chrome), so every web API is already there. There is nothing to bridge until you replace that browser with a native window.</li>
+        <li><strong class="text-white">Only embedded web views need a bridge at all.</strong> On its own, a <code class="text-cyan-400">soli desktop build</code> artifact opens the user's <em>real browser</em> (chrome-less, but Chrome), so every web API is already there. There is nothing to bridge until you replace that browser with a native window.</li>
     </ol>
     <div class="overflow-x-auto mb-4">
         <table class="w-full text-sm text-left text-gray-400">
@@ -187,19 +187,19 @@ end</code></pre>
             </thead>
             <tbody class="divide-y divide-white/5">
                 <tr><td class="py-2 pr-4 text-white">Windows</td><td class="py-2 pr-4">the user's browser, chrome-less</td><td class="py-2">none &mdash; would be <strong class="text-white">WebView2</strong></td></tr>
-                <tr><td class="py-2 pr-4 text-white">Linux</td><td class="py-2 pr-4">the user's browser, chrome-less</td><td class="py-2">none &mdash; would be <strong class="text-white">WebKitGTK</strong></td></tr>
-                <tr><td class="py-2 pr-4 text-white">macOS</td><td class="py-2 pr-4">native, frameless</td><td class="py-2">✅ AppKit + <code class="text-cyan-400">WKWebView</code></td></tr>
+                <tr><td class="py-2 pr-4 text-white">Linux</td><td class="py-2 pr-4">native</td><td class="py-2">✅ GTK + <strong class="text-white">WebKitGTK</strong>: notifications, camera, geolocation, keep awake, print, clipboard</td></tr>
+                <tr><td class="py-2 pr-4 text-white">macOS</td><td class="py-2 pr-4">native</td><td class="py-2">✅ AppKit + <code class="text-cyan-400">WKWebView</code></td></tr>
                 <tr><td class="py-2 pr-4 text-white">Android</td><td class="py-2 pr-4">native</td><td class="py-2">✅ <code class="text-cyan-400">WebView</code></td></tr>
                 <tr><td class="py-2 pr-4 text-white">iOS</td><td class="py-2 pr-4">&mdash;</td><td class="py-2">✅ UIKit + <code class="text-cyan-400">WKWebView</code></td></tr>
             </tbody>
         </table>
     </div>
     <p class="text-gray-400 mb-6">
-        A Windows or Linux shell is a real option, not a missing feature: it buys a native frameless window and an icon, and costs you the web APIs the browser was providing for free. Both embed a web view that suppresses notifications by default &mdash; WebView2 raises <code class="text-cyan-400">NotificationReceived</code> for the host to handle, WebKitGTK emits <code class="text-cyan-400">show-notification</code> &mdash; so both would implement the same bridge contract the macOS and Android shells do, and both would need their own permission wiring for camera.
+        On Windows a desktop app opens in the browser, which provides the web APIs for free. On macOS and Linux <a href="/docs/development-tools/desktop#window" class="text-amber-400 hover:text-amber-300"><code class="text-cyan-400">soli desktop build</code></a> opens a native window by default; <code class="text-cyan-400">--window browser</code> goes back to the browser. The Linux and Windows columns of the table above describe the browser. The Linux shell has no share sheet, badge, vibration, NFC or biometrics.
     </p>
     <div class="rounded-xl bg-white/5 border border-white/10 p-5 mb-6">
         <p class="text-gray-300 text-sm leading-relaxed">
-            <strong class="text-white">macOS and iOS are separate shells.</strong> <code class="text-cyan-400">WKWebView</code>, <code class="text-cyan-400">WKScriptMessageHandler</code>, <code class="text-cyan-400">UNUserNotificationCenter</code> and <code class="text-cyan-400">LocalAuthentication</code> are shared, so the bridge ports almost verbatim &mdash; but the window layer differs (AppKit <code class="text-cyan-400">NSWindow</code> vs UIKit), so they are two targets: <code class="text-cyan-400">clients/macos</code> (AppKit, hosts an embedded server) and <code class="text-cyan-400">clients/ios</code> (UIKit, a WebView onto the remote deployment, since iOS forbids a bundled server). iOS additionally has an arbitrary icon badge and Core NFC that macOS lacks. APNs is platform-neutral: the same <code class="text-cyan-400">Apns.send</code> reaches both.
+            <strong class="text-white">macOS and iOS are separate shells.</strong> <code class="text-cyan-400">WKWebView</code>, <code class="text-cyan-400">WKScriptMessageHandler</code>, <code class="text-cyan-400">UNUserNotificationCenter</code> and <code class="text-cyan-400">LocalAuthentication</code> are shared, so the bridge ports almost verbatim &mdash; but the window layer differs (AppKit <code class="text-cyan-400">NSWindow</code> vs UIKit), so they are two targets: <code class="text-cyan-400">clients/macos</code> (AppKit, hosts an embedded server or loads the remote deployment) and <code class="text-cyan-400">clients/ios</code> (UIKit, a WebView onto the remote deployment, since iOS forbids a bundled server). iOS additionally has an arbitrary icon badge and Core NFC that macOS lacks. APNs is platform-neutral: the same <code class="text-cyan-400">Apns.send</code> reaches both.
         </p>
     </div>
     <p class="text-gray-400 mb-4">

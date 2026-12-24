@@ -448,6 +448,9 @@ pub fn run() {
             eui,
             no_db,
             db_url,
+            window,
+            dmg,
+            frameless,
         } => commands::desktop::run(commands::desktop::DesktopBuildArgs {
             folder,
             app_id,
@@ -463,6 +466,9 @@ pub fn run() {
             eui: eui.as_deref(),
             no_db: *no_db,
             db_url: db_url.as_deref(),
+            window: *window,
+            dmg: *dmg,
+            frameless: *frameless,
         }),
         Command::DesktopRegisterProtocol {
             exe,

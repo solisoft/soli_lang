@@ -4,6 +4,7 @@ pub mod android;
 pub mod android_fcm;
 pub mod ios;
 pub mod linux;
+pub mod macos;
 pub mod windows;
 
 /// Shared substitution context.
@@ -17,6 +18,20 @@ pub struct ClientCtx {
 }
 
 impl ClientCtx {
+    /// `apply`, with each value passed through `escape` first: for a template
+    /// that is XML or source code, where a quote in the app name matters.
+    pub fn apply_escaped(&self, template: &str, escape: fn(&str) -> String) -> String {
+        ClientCtx {
+            app_name: escape(&self.app_name),
+            start_url: escape(&self.start_url),
+            host: escape(&self.host),
+            package_id: escape(&self.package_id),
+            scheme: escape(&self.scheme),
+            team_id: escape(&self.team_id),
+        }
+        .apply(template)
+    }
+
     pub fn apply(&self, template: &str) -> String {
         template
             .replace("{{APP_NAME}}", &self.app_name)

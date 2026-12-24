@@ -31,7 +31,7 @@ neither is available it does nothing.
 
 | Page | |
 |---|---|
-| [Native clients](/docs/native/clients) | `soli generate client` — iOS / Android / Linux / Windows WebView shells. |
+| [Native clients](/docs/native/clients) | `soli generate client` — iOS / Android / macOS / Linux / Windows WebView shells. |
 | [Device registration](/docs/native/devices) | `soli generate devices` — token store, `registerDevice`, `deliver_to_user`. |
 | [Notifications](/docs/native/notifications) | `Push.deliver` — bridge if open, VAPID / APNs / FCM if closed. |
 | [Deep Links](/docs/native/deep-links) | `AppLinks` + `soli generate app_links` + shell URL handlers. |
@@ -143,7 +143,7 @@ Two rules explain the shape of the rest of this table:
 
 1. **Prefer the web API when the host already has one.** `getUserMedia` needs no bridge call — it
    needs the shell to stop denying it, which is permission wiring rather than an API.
-2. **Only embedded web views need a bridge at all.** On Windows and Linux a `soli desktop build`
+2. **Only embedded web views need a bridge at all.** On its own, a `soli desktop build`
    artifact opens the user's *real browser* (chrome-less, but Chrome), so every web API is already
    there — notifications, push, camera, geolocation. There is nothing to bridge until you replace
    that browser with a native window.
@@ -162,7 +162,7 @@ Two rules explain the shape of the rest of this table:
 | NFC | Chrome Android only | ✗ | ✗ | ✗ no hardware | ✅ Core NFC | ✅ shipped |
 | Biometric unlock | ✅ [WebAuthn](/docs/security/authentication#passkeys) | ✅ browser | ✅ browser | ✅ Touch ID | ✅ Face/Touch ID | ✅ shipped |
 | Badge count | ✅ Badging API | ✅ browser | ✅ browser | ✅ dock tile | ✅ shipped | ✅ via notification |
-| Share sheet | ✅ Web Share | ✅ browser | ✅ generated shell | ✅ shipped | ✅ shipped | ✅ shipped |
+| Share sheet | ✅ Web Share | ✅ browser | ✅ browser | ✅ shipped | ✅ shipped | ✅ shipped |
 | Keep screen awake | ✅ Wake Lock | ✅ browser | ✅ browser | ✅ shipped | ✅ shipped | ✅ shipped |
 | Printing | ✅ | ✅ | ✅ | ✅ | ✅ shipped | ✅ shipped |
 
@@ -183,16 +183,15 @@ means a Gradle build (see [What it costs](#what-it-costs-1)).
 | Host | Window today | Native shell |
 |---|---|---|
 | **Windows** | the user's browser, chrome-less | none — would be **WebView2** |
-| **Linux** | the user's browser, chrome-less | none — would be **WebKitGTK** |
-| **macOS** | native, frameless | ✅ AppKit + `WKWebView` |
+| **Linux** | native | ✅ GTK + **WebKitGTK**: notifications, camera, geolocation, keep awake, print, clipboard |
+| **macOS** | native | ✅ AppKit + `WKWebView` |
 | **Android** | native | ✅ `WebView` |
 | **iOS** | — | ✅ UIKit + `WKWebView` |
 
-A Windows or Linux shell is a real option, not a missing feature: it buys a native frameless window
-and an icon, and costs you the web APIs the browser was providing for free. Both embed a web view
-that suppresses notifications by default — WebView2 raises `NotificationReceived` for the host to
-handle, WebKitGTK emits `show-notification` — so both would implement the same bridge contract the
-macOS and Android shells do, and both would need their own permission wiring for camera.
+On Windows a desktop app opens in the browser, which provides the web APIs for free. On macOS and
+Linux [`soli desktop build`](/docs/development-tools/desktop#the-window) opens a native window by
+default; `--window browser` goes back to the browser. The Linux and Windows columns of the table
+above describe the browser. The Linux shell has no share sheet, badge, vibration, NFC or biometrics.
 
 **"macOS shell" means AppKit.** The **iOS shell** is separate UIKit + `WKWebView`
 (`soli generate client ios`). WebKit message handlers, notifications, and capture

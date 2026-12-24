@@ -16,6 +16,7 @@ class WebViewController: UIViewController, WKScriptMessageHandler, WKUIDelegate,
 
         let content = WKUserContentController()
         let bridge = """
+        document.documentElement.setAttribute("data-soli-native", "ios");
         window.soli = window.soli || {};
         window.soli.native = {
           platform: "ios",

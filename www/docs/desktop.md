@@ -1,15 +1,98 @@
 # Desktop Applications
 
 `soli desktop build` packages an app as a single executable that carries its own
-database. The user double-clicks it; it starts a private database, opens their
-browser, and serves the app locally. No installer, no separate database, no
-configuration.
+database. The user opens it; it starts a private database, serves the app locally
+and shows it in a window. No separate database, no configuration.
 
 ```bash
 soli desktop build ./myapp --app-id com.example.myapp
 ```
 
-That produces one file. Run it and the app opens.
+That writes the artifact, one executable file, and on a Mac or on Linux the
+[native app](#the-window) around it.
+
+## The window
+
+| Built on | Result | Window |
+|---|---|---|
+| macOS | `myapp`, and `myapp.app` | native: AppKit + `WKWebView` |
+| Linux | `myapp`, and `myapp-app/` | native: GTK + WebKitGTK |
+| Windows, or for another system | `myapp` alone | a browser, without tabs when Chrome, Chromium, Edge or Brave is there |
+
+`--window native|browser` chooses. Native is the default where it can be
+compiled; when it cannot, the build says why and writes the artifact alone.
+Asked for by name, a native window that cannot be compiled is an error.
+
+The native app is the shell of [`soli generate client`](/docs/native/clients)
+with the artifact inside. The first build writes it to `clients/macos` or
+`clients/linux`; it is yours to change and to commit. It speaks the
+[native bridge](/docs/development-tools/native-bridge), stays signed in between
+launches, opens `myapp://` links, and stops the server and its database when the
+window closes.
+
+It is compiled on the system it is for:
+
+- **macOS**: the Xcode command line tools (`xcode-select --install`)
+- **Linux**: cargo and WebKitGTK 4.1 (`libwebkit2gtk-4.1-dev` on Debian and
+  Ubuntu). The first build takes a minute or two. People who run the app need the
+  library, `libwebkit2gtk-4.1-0`. `myapp-app/install.sh` adds the menu entry, the
+  icon and the links.
+
+An artifact cross-built with `--target` gets its window on the target system:
+
+```bash
+clients/macos/build.sh --server myapp-darwin-arm64
+```
+
+**The key.** An app opened from the Finder or a menu has no shell environment.
+Put `SOLI_BUNDLE_AUTH_URL` or `SOLI_BUNDLE_KEY` in `clients/<platform>/server.env`;
+the build copies it into the app. A key shipped in the app can be read by whoever
+has the app, so prefer the key server.
+
+### Without a title bar
+
+```bash
+soli desktop build ./myapp --app-id com.example.myapp --frameless
+```
+
+The page fills the window and moves it. Mark your header with `data-soli-drag`;
+links, buttons and fields in it keep working, and `data-soli-no-drag` protects
+anything else. Without a mark, the top 28 pixels drag. A double click zooms.
+
+```erb
+<header data-soli-drag>…</header>
+```
+
+On a Mac the three window buttons float over the top left corner. Leave them room
+with the attribute the shell sets on `<html>` (`macos` or `linux`):
+
+```css
+[data-soli-frameless="macos"] header { padding-left: 80px; }
+```
+
+On Linux the window has no buttons: Ctrl+Q or the window manager closes it.
+
+### A `.dmg` for macOS
+
+```bash
+soli desktop build ./myapp --app-id com.example.myapp --dmg
+```
+
+`myapp.dmg` opens on a window with the app, an arrow and the Applications folder.
+Three things make it yours, all in `clients/macos`:
+
+| | |
+|---|---|
+| `icon.png` (1024x1024) or `AppIcon.icns` | the icon of the app |
+| `SoliInstallText`, `SoliInstallColor` in `Info.plist` | the sentence and the colour of the drawn background |
+| `dmg-background.png` (660x400, or 1320x800 at 144 dpi) | your own picture instead |
+
+The Finder lays the window out: the first build asks for the permission to control
+it, and a build over ssh writes a plain `.dmg`.
+
+The signature is ad hoc unless `CODESIGN_IDENTITY` names a certificate. Other
+Macs block an app that is not signed with a Developer ID and notarized;
+notarization is not automated.
 
 ## Deep links into a desktop artifact
 
@@ -37,15 +120,14 @@ After the one-shot session exchange, the browser is redirected to that path.
 soli desktop register-protocol --exe ./myapp --scheme myapp --name "My App"
 ```
 
-macOS custom schemes are cleaner in a native shell (`CFBundleURLTypes`).  
-Generated Linux/Windows **mobile-style** clients under `soli generate client`
-also ship registration helpers.
+These helpers are for an artifact on its own. The [native app](#the-window)
+registers its scheme itself, and there `myapp://pings/3` opens `/pings/3`.
 
 In-app `Updater.check()` / `Updater.apply()` work on desktop builds that were
 packaged with `--update-url` / `--update-key` (the outer payload descriptor is
 stashed at boot).
 
-## A native window instead of a browser
+## An EUI window
 
 With a soli built with `--features eui-desktop`, an app that has EUI
 components (see [EUI](/docs/eui/overview)) can be packaged to open one
@@ -108,6 +190,9 @@ able to revoke an installation.
 | `--target <t>` | Cross-build: `linux-amd64`, `linux-arm64`, `darwin-amd64`, `darwin-arm64`, `windows-amd64`. |
 | `--solidb <path>` | Embed a locally built database binary instead of downloading the published release. |
 | `--solidb-version <v>` | Database release to download. Pinned by default. |
+| `--window native\|browser` | The [window](#the-window) the app opens in. Native by default where it can be compiled. |
+| `--frameless` | The native window has [no title bar](#without-a-title-bar). |
+| `--dmg` | macOS: also write a [`.dmg`](#a-dmg-for-macos). |
 | `--no-db` | Embed and start no database: for an app whose state lives in memory or behind an API. The artifact loses the 18 MB database binary and the launch loses its database process. |
 | `--db-url <url>` | Embed no database; at launch the app's model layer and session store point at this `solidb` address. Credentials come from the app's `.env` or the environment, as they do under `soli serve`. |
 | `--seed <dir>` | Directory of `<collection>.ndjson` reference data. |
@@ -207,8 +292,8 @@ your API.
 
 ## Embedding in a native shell
 
-The artifact opens the app in a chrome-less browser window. If you wrap it in a
-native shell of your own — a Cocoa/WebView app, an Electron-style container —
+On macOS and Linux [the native app](#the-window) does this for you. The artifact
+on its own opens the app in a browser window. If you wrap it in a shell of your own — a Cocoa/WebView app, an Electron-style container —
 you want your window, not that one. Set `SOLI_DESKTOP_NO_WINDOW=1` and the
 server opens nothing:
 

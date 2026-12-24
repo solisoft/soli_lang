@@ -5,6 +5,7 @@ use std::process;
 
 use solilang::desktop::container::{self, ContainerInputs};
 use solilang::desktop::manifest::{DatabaseMode, DesktopManifest, MANIFEST_VERSION};
+use solilang::desktop::window::{self, Plan, Window};
 
 use super::resolve_bundle_key;
 
@@ -53,6 +54,12 @@ pub struct DesktopBuildArgs<'a> {
     pub no_db: bool,
     /// `--db-url <url>`: no embedded database; point the app at this one.
     pub db_url: Option<&'a str>,
+    /// `--window`: `None` is native where the shell can be compiled.
+    pub window: Option<Window>,
+    /// `--dmg`: also package the macOS app as a disk image.
+    pub dmg: bool,
+    /// `--frameless`: the native window has no title bar.
+    pub frameless: bool,
 }
 
 pub fn run(args: DesktopBuildArgs<'_>) {
@@ -86,8 +93,35 @@ pub fn run(args: DesktopBuildArgs<'_>) {
             eprintln!("Error: --eui needs a component name, the one given to router_eui");
             process::exit(1);
         }
+        if args.window.is_some() || args.dmg || args.frameless {
+            eprintln!(
+                "Error: --eui opens a window of its own: it takes no --window, --frameless or --dmg"
+            );
+            process::exit(1);
+        }
         println!("  EUI window: component '{}'", component);
     }
+
+    let target = args.target.map_or_else(host_target, str::to_string);
+    if args.frameless && args.window == Some(Window::Browser) {
+        eprintln!("Error: --frameless is for the native window, not for --window browser");
+        process::exit(1);
+    }
+    let plan = if args.eui.is_some() {
+        Plan::Browser
+    } else {
+        window::plan(
+            args.window,
+            args.dmg,
+            &target,
+            &host_target(),
+            window::missing_tool,
+        )
+        .unwrap_or_else(|e| {
+            eprintln!("Error: {}", e);
+            process::exit(1);
+        })
+    };
 
     // The key resolves through the same chain as `soli build --encrypt` and as
     // serving, and may live in the app's .env.
@@ -294,14 +328,50 @@ pub fn run(args: DesktopBuildArgs<'_>) {
         }
     );
 
-    // Deep-link install helpers next to the artifact (Linux .desktop, Windows ps1).
     let scheme = scheme_from_app_id(args.app_id);
+    match &plan {
+        Plan::Native(platform) => {
+            println!("\nCompiling the native window (clients/{platform})...");
+            if let Err(e) = window::build(&window::ShellBuild {
+                app_dir: &source_dir,
+                platform,
+                target: &target,
+                server: &output_path,
+                app_id: args.app_id,
+                app_name: args.app_name,
+                scheme: &scheme,
+                version: &super::read_app_version(&source_dir),
+                dmg: args.dmg,
+                frameless: args.frameless,
+            }) {
+                eprintln!("Error: {}", e);
+                eprintln!("  --window browser builds the artifact alone.");
+                process::exit(1);
+            }
+        }
+        Plan::Fallback(why) => {
+            println!("\nNo native window: {why}.");
+            println!(
+                "  The artifact opens the app in a browser. To give it a window on the target"
+            );
+            println!("  system: soli generate client, then build.sh --server <artifact>.");
+        }
+        Plan::Browser => {}
+    }
+
+    // Deep-link install helpers next to the artifact (Linux .desktop, Windows ps1).
+    // The native app registers the scheme itself.
     let app_label = args
         .app_name
         .map(|s| s.to_string())
         .unwrap_or_else(|| default_app_name(&source_dir));
-    match solilang::desktop::protocol::write_registration_helpers(&output_path, &scheme, &app_label)
-    {
+    let helpers = if matches!(plan, Plan::Native(_)) {
+        Ok(Vec::new())
+    } else {
+        solilang::desktop::protocol::write_registration_helpers(&output_path, &scheme, &app_label)
+    };
+    match helpers {
+        Ok(paths) if paths.is_empty() => {}
         Ok(paths) => {
             println!("Deep-link helpers:");
             for p in paths {

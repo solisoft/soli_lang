@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>{{APP_NAME}}</string>
+  <key>CFBundleDisplayName</key>
+  <string>{{APP_NAME}}</string>
+  <key>CFBundleExecutable</key>
+  <string>{{SCHEME}}</string>
+  <key>CFBundleIdentifier</key>
+  <string>{{PACKAGE_ID}}</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>1.0</string>
+  <key>CFBundleVersion</key>
+  <string>1</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>12.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+
+  <!-- What the window loads when no server is embedded in the app. -->
+  <key>SoliStartURL</key>
+  <string>{{START_URL}}</string>
+
+  <!-- true: no title bar, the page fills the window. -->
+  <key>SoliFrameless</key>
+  <false/>
+
+  <!-- The .dmg window, when there is no dmg-background.png. -->
+  <key>SoliInstallText</key>
+  <string>Drag the app onto the Applications folder</string>
+  <key>SoliInstallColor</key>
+  <string>#3B82F6</string>
+
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key>
+      <string>{{PACKAGE_ID}}</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>{{SCHEME}}</string>
+      </array>
+    </dict>
+  </array>
+
+  <!-- macOS ends the process when a page asks for one of these and the key is
+       missing. The text is shown in the permission dialog. -->
+  <key>NSCameraUsageDescription</key>
+  <string>Scan codes and capture photos.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Record audio and join calls.</string>
+  <key>NSLocationWhenInUseUsageDescription</key>
+  <string>Show your location in the app.</string>
+
+  <!-- An embedded server answers over plain HTTP on loopback. -->
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+    <key>NSExceptionDomains</key>
+    <dict>
+      <key>127.0.0.1</key>
+      <dict>
+        <key>NSExceptionAllowsInsecureHTTPLoads</key>
+        <true/>
+      </dict>
+      <key>localhost</key>
+      <dict>
+        <key>NSExceptionAllowsInsecureHTTPLoads</key>
+        <true/>
+      </dict>
+    </dict>
+  </dict>
+</dict>
+</plist>

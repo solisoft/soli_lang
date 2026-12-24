@@ -96,7 +96,7 @@ end
 - `soli deploy`, a Docker image (`ghcr.io/solisoft/soli_lang`), and `soli update` in place
 - **Cloudflare Workers**: `soli new my_app --edge`, with D1, Durable Objects, R2, Queues and
   Hyperdrive
-- Native shells for Android, iOS, Linux and Windows (`soli generate client`), and EUI windows
+- Native shells for Android, iOS, macOS, Linux and Windows (`soli generate client`), and EUI windows
 
 ## Quick Start
 

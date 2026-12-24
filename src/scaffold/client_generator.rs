@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::scaffold::app_generator::write_file;
 use crate::scaffold::templates::clients::ClientCtx;
-use crate::scaffold::templates::clients::{android, android_fcm, ios, linux, windows};
+use crate::scaffold::templates::clients::{android, android_fcm, ios, linux, macos, windows};
 
 #[derive(Debug, Clone)]
 pub struct ClientOptions {
@@ -112,17 +112,10 @@ pub fn create_client(opts: &ClientOptions) -> Result<(), String> {
         "ios" => write_ios(app_path, &ctx)?,
         "linux" => write_linux(app_path, &ctx)?,
         "windows" | "win" => write_windows(app_path, &ctx)?,
-        "macos" | "mac" => {
-            return Err(
-                "macOS local/desktop products use `soli desktop build` (or embed with SOLI_DESKTOP_NO_WINDOW). \
-                 For a remote WebView shell, use `soli generate client ios` as a starting point — \
-                 a dedicated macos-remote template is not generated yet."
-                    .to_string(),
-            );
-        }
+        "macos" | "mac" => write_macos(app_path, &ctx)?,
         other => {
             return Err(format!(
-                "Unknown client platform '{other}'. Try: android, ios, linux, windows (android --fcm for FCM)."
+                "Unknown client platform '{other}'. Try: android, ios, linux, macos, windows (android --fcm for FCM)."
             ));
         }
     }
@@ -150,10 +143,43 @@ fn write_file_ctx(path: &Path, template: &str, ctx: &ClientCtx) -> Result<(), St
         );
         return Ok(());
     }
-    let body = ctx.apply(template);
-    write_file(path, &body)?;
+    write_file(path, &ctx.apply(template))?;
     println!("  \x1b[32mcreate\x1b[0m {}", path.display());
     Ok(())
+}
+
+/// For a template that is XML or source code: see [`ClientCtx::apply_escaped`].
+fn write_file_escaped(
+    path: &Path,
+    template: &str,
+    ctx: &ClientCtx,
+    escape: fn(&str) -> String,
+) -> Result<(), String> {
+    write_file_ctx(path, &ctx.apply_escaped(template, escape), ctx)
+}
+
+fn xml(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// Inside the double quotes of a Rust or TOML string.
+fn quoted(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// Best effort: a script without the bit still runs through `bash`.
+fn make_executable(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // ignored: `bash build.sh` works without the bit
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o755));
+    }
+    #[cfg(not(unix))]
+    let _ = path;
 }
 
 fn write_android(app_path: &Path, ctx: &ClientCtx) -> Result<(), String> {
@@ -261,21 +287,39 @@ fn write_ios(app_path: &Path, ctx: &ClientCtx) -> Result<(), String> {
     Ok(())
 }
 
+fn write_macos(app_path: &Path, ctx: &ClientCtx) -> Result<(), String> {
+    let root = app_path.join("clients/macos");
+    write_file_ctx(&root.join("README.txt"), macos::README, ctx)?;
+    write_file_escaped(&root.join("Info.plist"), macos::INFO_PLIST, ctx, xml)?;
+    write_file_ctx(&root.join("main.swift"), macos::MAIN_SWIFT, ctx)?;
+    write_file_ctx(
+        &root.join("dmg-background.swift"),
+        macos::DMG_BACKGROUND,
+        ctx,
+    )?;
+    write_file_ctx(&root.join(".gitignore"), macos::GITIGNORE, ctx)?;
+    write_file_ctx(&root.join("build.sh"), macos::BUILD_SH, ctx)?;
+    make_executable(&root.join("build.sh"));
+    Ok(())
+}
+
 fn write_linux(app_path: &Path, ctx: &ClientCtx) -> Result<(), String> {
     let root = app_path.join("clients/linux");
     write_file_ctx(&root.join("README.txt"), linux::README, ctx)?;
-    write_file_ctx(&root.join("Cargo.toml"), linux::CARGO_TOML, ctx)?;
-    write_file_ctx(&root.join("src/main.rs"), linux::MAIN_RS, ctx)?;
+    write_file_escaped(&root.join("Cargo.toml"), linux::CARGO_TOML, ctx, quoted)?;
+    write_file_escaped(&root.join("src/main.rs"), linux::MAIN_RS, ctx, quoted)?;
     write_file_ctx(
-        &root.join(format!("{}.desktop", ctx.scheme)),
+        &root.join(format!("{}.desktop", ctx.package_id)),
         linux::DESKTOP_FILE,
         ctx,
     )?;
-    write_file_ctx(&root.join("install.sh"), linux::INSTALL_SH, ctx)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(root.join("install.sh"), fs::Permissions::from_mode(0o755));
+    write_file_ctx(&root.join(".gitignore"), linux::GITIGNORE, ctx)?;
+    for (name, template) in [
+        ("build.sh", linux::BUILD_SH),
+        ("install.sh", linux::INSTALL_SH),
+    ] {
+        write_file_ctx(&root.join(name), template, ctx)?;
+        make_executable(&root.join(name));
     }
     Ok(())
 }
@@ -304,6 +348,7 @@ pub fn print_client_success_message(opts: &ClientOptions) {
         ("android", false) => "clients/android",
         ("ios", _) => "clients/ios",
         ("linux", _) => "clients/linux",
+        ("macos" | "mac", _) => "clients/macos",
         ("windows" | "win", _) => "clients/windows",
         _ => "clients/",
     };
