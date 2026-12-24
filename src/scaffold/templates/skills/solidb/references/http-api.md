@@ -781,6 +781,11 @@ The HTTP and SDBQL answers below were seen on a live server; `set_null`,
   suite) every committed write fires once whatever its path; a rollback and
   a replicated write fire nothing; a trigger script's own writes fire one
   level deeper (`params.depth`), stopping after 8.
+  Exception through 3.11.1: a bulk `UPDATE` in SDBQL (`FOR x IN c UPDATE x
+  WITH … IN c`) on a collection with no secondary index fired none, while a
+  single-document `UPDATE` did (observed on 3.11.1: 0 jobs for 3 documents;
+  3 on the build after it). There, add an index to the collection, or
+  update the documents one by one.
 - Who may manage triggers: through 3.4.0 creating, changing, deleting and
   toggling a trigger over HTTP needed only Write, while the queue runs its
   script as `_system` with the admin role. An `editor@db` could create
