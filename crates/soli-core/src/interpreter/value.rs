@@ -4279,6 +4279,22 @@ fn parse_number(b: &[u8], pos: &mut usize) -> Result<Value, String> {
         .map_err(|e| format!("Invalid float: {}", e))
 }
 
+/// JSON allows no raw control character inside a string (RFC 8259, section 7):
+/// a tab or a newline is written `\t` or `\n`. `run` starts at byte `at`.
+#[inline(always)]
+fn refuse_control_characters(run: &[u8], at: usize) -> Result<(), String> {
+    // Every byte is looked at, with no early exit, so that the compiler can
+    // compare many at a time.
+    if !run.iter().fold(false, |found, byte| found | (*byte < 0x20)) {
+        return Ok(());
+    }
+    let offset = run.iter().position(|byte| *byte < 0x20).unwrap_or(0);
+    Err(format!(
+        "Unescaped control character in string at position {}",
+        at + offset
+    ))
+}
+
 #[inline(always)]
 fn parse_string(b: &[u8], pos: &mut usize) -> Result<SoliStr, String> {
     *pos += 1; // skip opening '"'
@@ -4288,6 +4304,7 @@ fn parse_string(b: &[u8], pos: &mut usize) -> Result<SoliStr, String> {
     // SIMD-accelerated scan for the first `"` or `\`.
     match memchr::memchr2(b'"', b'\\', rest) {
         Some(rel) if rest[rel] == b'"' => {
+            refuse_control_characters(&rest[..rel], start)?;
             // No escapes — SoliStr from the slice (short keys stay inline).
             let s = SoliStr::from(unsafe { std::str::from_utf8_unchecked(&rest[..rel]) });
             *pos = start + rel + 1;
@@ -4295,6 +4312,7 @@ fn parse_string(b: &[u8], pos: &mut usize) -> Result<SoliStr, String> {
         }
         Some(rel) => {
             // Escape at `rel`; fall into the slow path from there.
+            refuse_control_characters(&rest[..rel], start)?;
             *pos = start + rel;
         }
         None => return Err("Unterminated string".to_string()),
@@ -4356,6 +4374,7 @@ fn parse_string(b: &[u8], pos: &mut usize) -> Result<SoliStr, String> {
                 let run = &b[run_start..];
                 let rel = memchr::memchr2(b'"', b'\\', run).unwrap_or(run.len());
                 *pos = run_start + rel;
+                refuse_control_characters(&b[run_start..*pos], run_start)?;
                 result.push_str(unsafe { std::str::from_utf8_unchecked(&b[run_start..*pos]) });
             }
         }
@@ -5571,6 +5590,40 @@ mod value_misc_tests {
             parse_json(&ok_depth).is_ok(),
             "depth just under the cap must parse"
         );
+    }
+
+    /// RFC 8259 allows no raw control character in a string, wherever it sits:
+    /// alone, before an escape, after one, or in a key.
+    #[test]
+    fn parse_json_refuses_raw_control_characters_in_strings() {
+        for code in 0..0x20u8 {
+            let raw = code as char;
+            for json in [
+                format!("\"{raw}\""),
+                format!("\"a long enough run of plain text {raw} and more of it\""),
+                format!("\"before{raw}an escape \\n\""),
+                format!("\"after an escape \\n then{raw}\""),
+                format!("{{\"key{raw}\": 1}}"),
+            ] {
+                assert!(parse_json(&json).is_err(), "{json:?}");
+            }
+        }
+        assert_eq!(
+            parse_json("[\"ab\tc\"]").err().as_deref(),
+            Some("Unescaped control character in string at position 4")
+        );
+        // Written as escapes they are fine, and so is what is not one of them:
+        // the space, DEL, and any other character.
+        assert_eq!(
+            parse_json(r#""\u0000\t\n""#).ok(),
+            Some(Value::String("\0\t\n".into()))
+        );
+        assert_eq!(
+            parse_json("\" \u{7f}\u{85}é\"").ok(),
+            Some(Value::String(" \u{7f}\u{85}é".into()))
+        );
+        // Between values, tabs and newlines are white space.
+        assert!(parse_json("{\t\"a\":\n1\r}").is_ok());
     }
 
     #[test]
