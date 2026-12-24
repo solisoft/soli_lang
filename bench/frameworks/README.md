@@ -11,12 +11,15 @@ workloads over the same data, and every one runs **16 workers**.
 | [Express](express/) | 5097 | Node cluster, 16 workers | Sequelize / EJS |
 | [AdonisJS](adonis/) | 5102 | Node cluster, 16 workers | Lucid / Edge |
 | [Laravel](laravel/) | 5098 | php-fpm 16 workers + nginx (Docker) | Eloquent / Blade |
-| [Laravel Octane](laravel/) | 5100 | FrankenPHP, 16 resident workers (Docker) | Eloquent / Blade |
+| [Laravel Octane](laravel/) *(reference)* | 5100 | FrankenPHP, 16 resident workers (Docker) | Eloquent / Blade |
 | [Django](django/) | 5099 | gunicorn, 16 workers | Django ORM / Django templates |
 | [FastAPI](fastapi/) | 5103 | uvicorn, 16 workers (uvloop) | SQLAlchemy 2.0 async + asyncpg / Jinja2 |
 | [Phoenix](phoenix/) | 5104 | Bandit, **1 OS process / 16 BEAM schedulers** | Ecto / HEEx |
 | Rails + Shuttlebay *(reference)* | 5106 | Mothership + Shuttlebay, 16 workers × 5 threads | the [Rails](rails/) app, unchanged |
 | [Laravel Rust](laravel-rust/) | 5107 | one process, 16 Tokio worker threads (Axum) | Laravel Rust models / MiniJinja |
+| [Laravel on Cairo](laravel/) *(reference)* | 5108 | Cairo's Octane driver, 16 PHP threads, one request each | Eloquent / Blade |
+| [Laravel on Cairo, fibers](laravel/) *(reference)* | 5109 | the same, five requests at once per thread | Eloquent / Blade |
+| [Gin](gin/) | 5110 | one Go process, `GOMAXPROCS=16` | GORM / `html/template` |
 
 **5101 is taken** — it is Octane's `--admin-port`, so a new stack starts at 5103.
 
@@ -25,6 +28,16 @@ since 2026-12-01), not a server for the PHP app: [`laravel-rust/`](laravel-rust/
 separate app serving the same seven workloads. Like Phoenix and Soli it is one OS
 process with 16 worker threads. It is built once (see its README) and, like Kemal,
 not started by default: `STACKS="lrust" ./start.sh`, then `STACKS="lrust" ./sweep.sh`.
+
+**Laravel on Cairo** (5108, 5109) is a reference row like Octane: the same Laravel app,
+through the same Octane, on the [Cairo](https://github.com/cairophp/cairo) application
+server instead of FrankenPHP. `STACKS="laravel octane cairo cairofib" ./start.sh`, then
+the same `STACKS` with `sweep.sh`, measures the four PHP servers side by side; see
+[`laravel/README.md`](laravel/README.md) for what differs between them, the JIT first.
+
+**Gin** (5110) is not comparable feature for feature, like Kemal: a router with GORM and
+`html/template` beside it, no sessions, CSRF or security headers. Built once, started only
+when `STACKS` names it.
 
 **Rails + Shuttlebay** is a reference row like Octane: the same Rails app served by
 [Shuttlebay](https://github.com/seuros/shuttlebay) 0.2.0 behind Mothership (guardship

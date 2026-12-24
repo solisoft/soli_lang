@@ -25,7 +25,7 @@ no NAT overhead the native stacks avoid and reaches the same PostgreSQL on
 ## Octane
 
 The php-fpm stack above is the default deployment. `docker-compose.octane.yml`
-runs the **same application** on Octane 2.18 / FrankenPHP with 16 resident
+runs the **same application** on Octane 2.28 / FrankenPHP 1.14 with 16 resident
 workers, on port **5100**, and it is published as a labelled reference row
 rather than as "Laravel" — it roughly doubles every result, so presenting it as
 the headline would flatter Laravel the way the raw `pg` driver once flattered
@@ -44,6 +44,39 @@ it: the `pcntl` extension (Octane's signal handling), an explicit `--admin-port`
 and the app mounted at the **same path** as the php-fpm stack, because compiled
 Blade views embed absolute paths and a different mount point makes every view
 lookup fail. Its runtime state file is moved off the host-owned bind mount.
+
+## Cairo
+
+`docker-compose.cairo.yml` runs the same application on
+[Cairo](https://github.com/cairophp/cairo) 0.20, a PHP application server in Go,
+through its Octane driver (`cairophp/laravel-octane`). Two services, both reference
+rows:
+
+* **`cairo`**, port **5108**: 16 PHP threads, one request at a time in each — the shape
+  of FrankenPHP's 16 workers.
+* **`cairofib`**, port **5109**: five requests at once in each thread, each in a fiber
+  with its own copy of the app's state, so 80 database connections.
+
+```bash
+docker compose -f docker-compose.cairo.yml build cairo
+STACKS="laravel octane cairo cairofib" ../start.sh
+```
+
+What differs from the FrankenPHP row, apart from the server:
+
+* **The JIT.** Cairo turns PHP's JIT on by itself (`opcache.jit=1054`, from 0.20);
+  PHP's own default, which php-fpm and FrankenPHP keep, is off. `OCTANE_JIT=on` and
+  `CAIRO_JIT=off` before `start.sh` cross the two, with the ini files in `jit/`.
+* **Persistent PDO connections are off** (`cairo.Dockerfile` edits `config/database.php`).
+  Cairo pools connections itself, and a persistent one would be shared by the requests
+  in flight on a thread.
+* **The app is in the image**, not mounted: the driver is two more Composer packages,
+  which the other two PHP rows must not load. `cairo.Dockerfile` adds them on top of
+  `composer.lock`, which keeps every other version.
+
+The driver asks Composer for Octane `^2.5` but calls `Worker::operationReleased()`, which
+2.20 does not have: every thread died at its first request. Octane is at 2.28 for that
+reason, for the FrankenPHP row too.
 
 ## Running
 

@@ -1,0 +1,28 @@
+# Reference configurations, like docker-compose.octane.yml: the same app on Cairo's
+# Octane driver, in each of its two modes. Start one with `up -d cairo` or
+# `up -d cairofib`.
+services:
+  # One request at a time in each of 16 PHP threads, as FrankenPHP's 16 workers.
+  cairo:
+    build:
+      context: .
+      dockerfile: cairo.Dockerfile
+    image: localhost/bench-laravel-cairo
+    network_mode: host
+    environment: &env
+      WPOOL: "${WPOOL:-800000}"
+      # On is Cairo's own default (from 0.20); CAIRO_JIT=off measures it as
+      # php-fpm and FrankenPHP run.
+      PHP_INI_SCAN_DIR: "/bench/jit/${CAIRO_JIT:-on}"
+    entrypoint: ["cairo", "php", "artisan", "octane:cairo"]
+    command: ["--host=127.0.0.1", "--port=5108", "--workers=16", "--max-requests=0"]
+    restart: unless-stopped
+  # Five requests at once in each thread, so 80 database connections: the pool the
+  # other stacks hold (Rails 16 x 5, Express 16 x 5…). Cairo's default is 8.
+  cairofib:
+    image: localhost/bench-laravel-cairo
+    network_mode: host
+    environment: *env
+    entrypoint: ["cairo", "php", "artisan", "octane:cairo"]
+    command: ["--host=127.0.0.1", "--port=5109", "--workers=16", "--max-requests=0", "--mode=fibers", "--concurrency=5"]
+    restart: unless-stopped

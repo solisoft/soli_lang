@@ -30,6 +30,21 @@ cpu_sid() {  # sum over every process in the listener's session (shuttlebay)
   for p in $(pgrep -s "$sid" 2>/dev/null); do read -r _ _ _ _ _ _ _ _ _ _ _ _ _ u s _ < /proc/$p/stat 2>/dev/null && t=$((t+u+s)); done
   echo "$t"
 }
+cpu_ctr() {  # sum over a container's first process and everything under it
+  # Docker Compose names it laravel-cairo-1, podman-compose laravel_cairo_1.
+  local id todo next t=0 p u s
+  id=$(ctr ps --format '{{.Names}}' | grep -E "^laravel[-_]$1[-_]1$" | head -1)
+  todo=$(ctr inspect --format '{{.State.Pid}}' "$id" 2>/dev/null)
+  while [ -n "$todo" ]; do
+    next=""
+    for p in $todo; do
+      read -r _ _ _ _ _ _ _ _ _ _ _ _ _ u s _ < /proc/$p/stat 2>/dev/null && t=$((t+u+s))
+      next="$next $(pgrep -P "$p" 2>/dev/null | tr '\n' ' ')"
+    done
+    todo=$(echo $next)
+  done
+  echo "$t"
+}
 cpu_one() { local u s; read -r _ _ _ _ _ _ _ _ _ _ _ _ _ u s _ < /proc/$1/stat 2>/dev/null || { echo 0; return; }; echo $((u+s)); }
 DBPID=$(listener "$SDB_PORT")
 
@@ -45,6 +60,7 @@ DBPID=$(listener "$SDB_PORT")
 # the default cpu_grp branch counts all 17. Leave it there.
 # kemal takes the same default branch: its 16 processes and the start-bench.sh
 # that launched them share one process group (start.sh starts it under setsid).
+# So does gin, one Go process.
 # octane needs a pattern for the opposite reason to fastapi: its processes live in
 # a container, so `ss -ltnp` cannot see the listener's pid as a normal user and
 # cpu_grp silently summed nothing — the column read 0us for every Octane cell.
@@ -52,7 +68,9 @@ DBPID=$(listener "$SDB_PORT")
 # smaps_rollup, which is why memory.sh has to use cgroups here instead), so a
 # pattern works. Both processes count: the octane:start supervisor and the
 # frankenphp worker host.
-srv_cpu() { case "$1" in laravel) cpu_pat 'php-fpm|nginx';; django) cpu_pat 'gunicorn.*benchproj';; adonis) cpu_pat 'bin/cluster.js';; octane) cpu_pat 'octane:start|frankenphp run';; shuttlebay) cpu_sid "$(listener "$2")";; *) cpu_grp "$(listener "$2")";; esac; }
+# cairo and cairofib are in containers too, but `cairo serve` has the same command
+# line in both modes, so they are told apart by container (cpu_ctr).
+srv_cpu() { case "$1" in laravel) cpu_pat 'php-fpm|nginx';; django) cpu_pat 'gunicorn.*benchproj';; adonis) cpu_pat 'bin/cluster.js';; octane) cpu_pat 'octane:start|frankenphp run';; cairo|cairofib) cpu_ctr "$1";; shuttlebay) cpu_sid "$(listener "$2")";; *) cpu_grp "$(listener "$2")";; esac; }
 
 pg_count()  { psql "$PGURL" -tAc "SELECT count(*) FROM wposts;"; }
 sdb_count() { curl -s -u admin:admin -X POST $SDB/cursor -H 'Content-Type: application/json' \
@@ -100,6 +118,8 @@ print(f\"  {os.environ['S']:<8} {d['summary']['requestsPerSec']:>9,.0f} req/s  p
 
 # Octane is a reference configuration, not a stack in its own right, so it is
 # off by default: STACKS="soli rails express laravel django adonis octane" adds it.
+# cairo and cairofib (the same app on Cairo's Octane driver, one request per thread
+# or five) are too: STACKS="laravel octane cairo cairofib" measures the PHP servers.
 # shuttlebay (Rails on Mothership + Shuttlebay instead of Puma) is the same kind
 # of reference row: STACKS="rails shuttlebay" measures the two Rails servers side
 # by side. Its CPU/req cannot take the default branch: Mothership is alone in its
@@ -108,7 +128,7 @@ print(f\"  {os.environ['S']:<8} {d['summary']['requestsPerSec']:>9,.0f} req/s  p
 # them share Mothership's session, which start.sh opened with setsid — sum that.
 STACKS="${STACKS:-soli rails express laravel django adonis fastapi phoenix}"
 
-declare -A PORT=([soli]=5080 [rails]=5096 [express]=5097 [laravel]=5098 [django]=5099 [adonis]=5102 [octane]=5100 [fastapi]=5103 [phoenix]=5104 [kemal]=5105 [shuttlebay]=5106 [lrust]=5107)
+declare -A PORT=([soli]=5080 [rails]=5096 [express]=5097 [laravel]=5098 [django]=5099 [adonis]=5102 [octane]=5100 [fastapi]=5103 [phoenix]=5104 [kemal]=5105 [shuttlebay]=5106 [lrust]=5107 [cairo]=5108 [cairofib]=5109 [gin]=5110)
 # Express serves the ORM form of the DB routes; the others use their only form.
 url_for() { case "$1:$2" in express:/db) echo /db-orm;; express:/db-template) echo /db-template-orm;; *) echo "$2";; esac; }
 

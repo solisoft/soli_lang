@@ -14,6 +14,8 @@ services:
       - ./app:/var/www/html
     environment:
       WPOOL: "${WPOOL:-800000}"
+      # PHP's default is no JIT; OCTANE_JIT=on measures it as Cairo runs.
+      PHP_INI_SCAN_DIR: "/usr/local/etc/php/conf.d:/bench/jit/${OCTANE_JIT:-off}"
       # storage/ is a bind mount owned by the host user; keep Octane's runtime
       # state on the container's own writable tmpfs instead.
       OCTANE_STATE_FILE: /tmp/octane-server-state.json

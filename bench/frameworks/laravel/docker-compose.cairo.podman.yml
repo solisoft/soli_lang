@@ -1,0 +1,3 @@
+# Rootless Podman overlay for docker-compose.cairo.yml: nothing to change, the app
+# is in the image. lib.sh passes this file whatever the stack.
+services: {}

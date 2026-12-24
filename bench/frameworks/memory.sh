@@ -75,6 +75,7 @@ mem() {
   case "$1" in
     laravel) cmem laravel-php-1 laravel-nginx-1 ;;
     octane)  cmem laravel-octane-1 ;;
+    cairo | cairofib) cmem "laravel-$1-1" ;;
     django)  pss_guard 'gunicorn.*benchproj'; pss_pat 'gunicorn.*benchproj' ;;
     adonis)  pss_guard 'bin/cluster.js';      pss_pat 'bin/cluster.js' ;;
     shuttlebay) pss_sid "$2" ;;
@@ -88,10 +89,10 @@ printf '%-10s %10s %12s   %s\n' stack idle 'under load' method
 # supervisor's pgid.
 # STACKS narrows the table to some stacks, as it does for sweep.sh. Kemal is in
 # the list but, like its HTTP rows, needs kemal/start-bench.sh started by hand.
-for e in soli:5080 rails:5096 express:5097 laravel:5098 octane:5100 django:5099 adonis:5102 fastapi:5103 phoenix:5104 kemal:5105 shuttlebay:5106 lrust:5107; do
+for e in soli:5080 rails:5096 express:5097 laravel:5098 octane:5100 django:5099 adonis:5102 fastapi:5103 phoenix:5104 kemal:5105 shuttlebay:5106 lrust:5107 cairo:5108 cairofib:5109 gin:5110; do
   n=${e%%:*}; p=${e##*:}
   [ -n "${STACKS:-}" ] && [[ " $STACKS " != *" $n "* ]] && continue
-  case "$n" in laravel | octane) method="cgroup" ;; *) method="PSS" ;; esac
+  case "$n" in laravel | octane | cairo | cairofib) method="cgroup" ;; *) method="PSS" ;; esac
   idle=$(mem "$n" "$p")
   oha -z 30s -c 200 --no-tui --output-format quiet "http://localhost:$p/db-template" >/dev/null 2>&1
   printf '%-10s %7s MB %9s MB   %s\n' "$n" "$idle" "$(mem "$n" "$p")" "$method"
