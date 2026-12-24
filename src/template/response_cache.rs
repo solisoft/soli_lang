@@ -49,16 +49,13 @@
 
 use std::cell::RefCell;
 use std::collections::HashSet;
-use std::num::NonZero;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use lru::LruCache;
-
 use crate::interpreter::value::{HashKey, SoliStr, Value};
 
-const MAX_CACHE_SIZE: NonZero<usize> = NonZero::new(64).unwrap();
+const MAX_CACHE_SIZE: usize = 64;
 
 /// `(template path, layout name, locale, data signature, finished)`.
 /// `Arc<PathBuf>` keeps the key cheap to construct on a hit (no path clone per
@@ -107,8 +104,10 @@ pub struct CachedResponse {
 }
 
 thread_local! {
-    static RESPONSE_CACHE: RefCell<LruCache<CacheKey, CachedResponse>> =
-        RefCell::new(LruCache::new(MAX_CACHE_SIZE));
+    /// Per-thread MRU cache (most recent first). A borrowed hit allocates
+    /// neither `layout` (`Arc<str>`) nor hashes a map key.
+    static RESPONSE_CACHE: RefCell<Vec<(CacheKey, CachedResponse)>> =
+        RefCell::new(Vec::with_capacity(MAX_CACHE_SIZE));
 
     /// `(template, layout)` pairs observed to be uncacheable — see
     /// [`is_known_uncacheable`].
@@ -243,14 +242,22 @@ pub fn get(
     if is_response_dirty() || is_data_dirty() {
         return None;
     }
-    let key = CacheKey {
-        template_path,
-        layout: layout.map(Arc::from),
-        locale: crate::interpreter::builtins::i18n::helpers::get_locale(),
-        data_sig,
-        finished,
-    };
-    RESPONSE_CACHE.with(|c| c.borrow_mut().get(&key).cloned())
+    let locale = crate::interpreter::builtins::i18n::helpers::get_locale();
+    RESPONSE_CACHE.with(|c| {
+        let mut cache = c.borrow_mut();
+        let pos = cache.iter().position(|(k, _)| {
+            k.data_sig == data_sig
+                && k.finished == finished
+                && k.layout.as_deref() == layout
+                && k.locale == locale
+                && (Arc::ptr_eq(&k.template_path, &template_path) || k.template_path == template_path)
+        })?;
+        if pos != 0 {
+            let entry = cache.remove(pos);
+            cache.insert(0, entry);
+        }
+        Some(cache[0].1.clone())
+    })
 }
 
 /// Store a freshly-rendered response so subsequent identical requests
@@ -270,15 +277,36 @@ pub fn put(
         mark_uncacheable(template_path, layout);
         return;
     }
-    let key = CacheKey {
-        template_path,
-        layout: layout.map(Arc::from),
-        locale: crate::interpreter::builtins::i18n::helpers::get_locale(),
-        data_sig,
-        finished,
-    };
+    let locale = crate::interpreter::builtins::i18n::helpers::get_locale();
     let value = CachedResponse { body, etag };
-    RESPONSE_CACHE.with(|c| c.borrow_mut().put(key, value));
+    RESPONSE_CACHE.with(|c| {
+        let mut cache = c.borrow_mut();
+        if let Some(pos) = cache.iter().position(|(k, _)| {
+            k.data_sig == data_sig
+                && k.finished == finished
+                && k.layout.as_deref() == layout
+                && k.locale == locale
+                && (Arc::ptr_eq(&k.template_path, &template_path) || k.template_path == template_path)
+        }) {
+            cache[pos].1 = value;
+            if pos != 0 {
+                let entry = cache.remove(pos);
+                cache.insert(0, entry);
+            }
+            return;
+        }
+        if cache.len() >= MAX_CACHE_SIZE {
+            cache.pop();
+        }
+        let key = CacheKey {
+            template_path,
+            layout: layout.map(Arc::from),
+            locale,
+            data_sig,
+            finished,
+        };
+        cache.insert(0, (key, value));
+    });
 }
 
 // ---------------------------------------------------------------------------

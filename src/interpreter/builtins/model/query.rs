@@ -2233,9 +2233,11 @@ fn exists_filters_from_qb(qb: &QueryBuilder) -> Result<Vec<crate::db::ExistsFilt
 /// Apply pluck/select projection (client-side on SQL) then hydrate instances.
 fn hydrate_or_project_rows(qb: &QueryBuilder, rows: Vec<serde_json::Value>) -> Value {
     if let Some(fields) = &qb.pluck_fields {
+        let key_strs: Vec<crate::interpreter::value::SoliStr> =
+            fields.iter().map(|f| f.as_str().into()).collect();
         let values: Vec<Value> = rows
             .into_iter()
-            .map(|row| project_pluck_row(&row, fields))
+            .map(|row| project_pluck_row(&row, fields, &key_strs))
             .collect();
         return Value::Array(std::rc::Rc::new(std::cell::RefCell::new(values)));
     }
@@ -2249,18 +2251,22 @@ fn hydrate_or_project_rows(qb: &QueryBuilder, rows: Vec<serde_json::Value>) -> V
     hydrate_rows(qb, rows)
 }
 
-fn project_pluck_row(row: &serde_json::Value, fields: &[String]) -> Value {
+fn project_pluck_row(
+    row: &serde_json::Value,
+    fields: &[String],
+    key_strs: &[crate::interpreter::value::SoliStr],
+) -> Value {
     if fields.len() == 1 {
         return super::crud::json_to_value(row.get(&fields[0]).unwrap_or(&serde_json::Value::Null));
     }
     // Multi-field pluck returns self-describing hashes (matches SoliDB path).
     use crate::interpreter::value::{HashKey, HashPairs};
     use std::cell::RefCell;
-    let mut map = HashPairs::default();
-    for f in fields {
+    let mut map = HashPairs::with_capacity(fields.len());
+    for (f, key) in fields.iter().zip(key_strs.iter()) {
         let v = row.get(f).cloned().unwrap_or(serde_json::Value::Null);
         map.insert(
-            HashKey::String(f.clone().into()),
+            HashKey::String(key.clone()),
             super::crud::json_to_value_owned(v),
         );
     }

@@ -638,17 +638,20 @@ mod tests {
         }
     }
 
-    /// The name of an element without a value is escaped, and its spaces
-    /// become `_`.
+    /// Valid XML element names succeed; invalid names (spaces, markup, quotes)
+    /// are rejected to prevent XML injection.
     #[test]
-    fn the_name_of_a_null_element_is_escaped() {
-        for (name, expected) in [
-            ("name", "<name />"),
-            ("first name", "<first_name />"),
-            ("a<b>&", "<a&lt;b&gt;&amp; />"),
-            ("\"a'", "<&quot;a&apos; />"),
-        ] {
-            assert_eq!(value_to_xml(&Value::Null, name), expected);
+    fn validates_xml_element_names() {
+        assert_eq!(value_to_xml(&Value::Null, "name").unwrap(), "<name />");
+        assert_eq!(
+            value_to_xml(&Value::Null, "soap:item_1.a-b").unwrap(),
+            "<soap:item_1.a-b />"
+        );
+        for bad in ["first name", "a<b>&", "\"a'", ""] {
+            assert!(
+                value_to_xml(&Value::Null, bad).is_err(),
+                "expected {bad:?} to be rejected"
+            );
         }
     }
 
