@@ -1212,6 +1212,97 @@ end
     Ok(())
 }
 
+/// A route or a model that matched one spec used to hide the others: the ones
+/// that call the changed code themselves, or whose path is not a literal.
+#[test]
+fn affected_keeps_every_spec_that_can_reach_the_change() -> Test {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    for dir in ["app/controllers", "lib", "tests/support", "config"] {
+        fs::create_dir_all(root.join(dir))?;
+    }
+    let routes = "get(\"/\", \"home#index\")\nmiddleware(\"auth\", -> {\n  \
+                  get(\"/about\", \"home#about\", name: \"about\")\n})\n";
+    fs::write(root.join("config/routes.sl"), routes)?;
+    fs::write(
+        root.join("app/controllers/home_controller.sl"),
+        "class HomeController < Controller\n  # GET /\n  def index\n    \
+         render_json({\"total\": Pricing.new.total})\n  end\n\n  # GET /about\n  \
+         def about\n    render_json({})\n  end\nend\n",
+    )?;
+    let pricing = root.join("lib/pricing.sl");
+    let source = "class Pricing\n  def total\n    42\n  end\nend\n";
+    fs::write(&pricing, source)?;
+    let spec = |name: &str, body: &str| {
+        fs::write(
+            root.join(format!("tests/{name}_spec.sl")),
+            format!("describe(\"{name}\") do\n  test(\"works\") do\n    {body}\n  end\nend\n"),
+        )
+    };
+    spec("home", "get(\"/\")")?;
+    spec("direct", "assert_eq(Pricing.new.total, 42)")?;
+    spec("named", "get(about_path())")?;
+    spec("built", "get(\"/#{section}\")")?;
+    spec("verb", "request(\"GET\", \"/\")")?;
+    spec("about", "get(\"/about\")")?;
+    spec("other", "assert(true)")?;
+    let git = git_in(root);
+    git(&["init", "-q"])?;
+    git(&["add", "."])?;
+    git(&["commit", "-qm", "fixture"])?;
+    fs::write(&pricing, source.replace("42", "43"))?;
+    let args = ["test", "--affected", "--dry-run", "--explain"];
+    let plan = run(root, &args, 0)?;
+    assert_eq!(
+        plan["test_files"],
+        serde_json::json!([
+            "tests/built_spec.sl",
+            "tests/direct_spec.sl",
+            "tests/home_spec.sl",
+            "tests/named_spec.sl",
+            "tests/verb_spec.sl"
+        ]),
+        "{plan:#}"
+    );
+    assert_eq!(
+        plan["reasons"]["tests/direct_spec.sl"][0],
+        "lib/pricing.sl -> Pricing -> tests/direct_spec.sl:3 (name_reference)"
+    );
+    assert_eq!(
+        plan["reasons"]["tests/named_spec.sl"][0],
+        "lib/pricing.sl -> a request -> tests/named_spec.sl:3 (unresolved_path)"
+    );
+
+    // Which specs a support file serves is not known.
+    let support = root.join("tests/support/prices.sl");
+    fs::write(&support, "def a_price\n  Pricing.new.total\nend\n")?;
+    git(&["add", "tests/support"])?;
+    git(&["commit", "-qm", "support"])?;
+    let plan = run(root, &args, 0)?;
+    assert_eq!(plan["fallback_reason"], "test_support_file", "{plan:#}");
+    fs::remove_file(&support)?;
+    git(&["add", "tests/support"])?;
+    git(&["commit", "-qm", "no support"])?;
+
+    // Routes the graph does not have: any spec may reach the change by one.
+    for more in [
+        "resources(\"posts\")\n",
+        "namespace(\"api\", -> {\n  get(\"/total\", \"home#index\")\n})\n",
+        "for path in [\"/a\"]\n  get(path, \"home#index\")\nend\n",
+    ] {
+        fs::write(root.join("config/routes.sl"), format!("{routes}{more}"))?;
+        git(&["add", "config"])?;
+        git(&["commit", "-qm", "routes"])?;
+        let plan = run(root, &args, 0)?;
+        assert_eq!(
+            plan["fallback_reason"], "incomplete_routes",
+            "{more}{plan:#}"
+        );
+        assert_eq!(plan["summary"]["selected_files"], 7);
+    }
+    Ok(())
+}
+
 #[test]
 fn affected_dry_run_previews_without_project_boot_or_test_execution() -> Test {
     let tmp = tempfile::tempdir()?;

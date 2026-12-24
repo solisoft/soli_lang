@@ -2,7 +2,7 @@
 use super::*;
 use solilang::ast::{
     expr::{Argument, BinaryOp, InterpolatedPart},
-    walk, Expr, ExprKind, Program,
+    walk, Expr, ExprKind, Program, StmtKind,
 };
 use solilang::{graph::ProjectGraph, lexer::Scanner, parser::Parser};
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,6 +15,10 @@ struct Index {
     routes: Evidence,
     calls: Evidence,
     models: Evidence,
+    /// Where test files write a name the application declares.
+    names: Evidence,
+    /// Requests whose route is not known: a path helper, a variable.
+    unresolved: BTreeSet<(String, u32, &'static str)>,
     files: BTreeSet<String>,
     failures: BTreeSet<String>,
     specs: BTreeSet<String>,
@@ -49,12 +53,70 @@ fn path_shape(expr: &Expr, out: &mut String) {
 }
 
 fn matches_path(pattern: &str, path: &str) -> bool {
+    segments_match(pattern, path, |segment, part| {
+        segment == part || (segment.starts_with(':') && !part.is_empty())
+    })
+}
+
+/// [`matches_path`], a segment the spec computes standing for any other.
+fn may_match_path(pattern: &str, path: &str) -> bool {
+    segments_match(pattern, path, |segment, part| {
+        segment == part || part.contains('\0') || (segment.starts_with(':') && !part.is_empty())
+    })
+}
+
+fn segments_match(pattern: &str, path: &str, same: impl Fn(&str, &str) -> bool) -> bool {
     let mut parts = path.split('/');
-    pattern.split('/').all(|segment| {
-        parts
-            .next()
-            .is_some_and(|part| segment == part || (segment.starts_with(':') && !part.is_empty()))
-    }) && parts.next().is_none()
+    pattern
+        .split('/')
+        .all(|segment| parts.next().is_some_and(|part| same(segment, part)))
+        && parts.next().is_none()
+}
+
+/// How a test file writes the name `name`: `valid?` ends at its `?`, and
+/// `Billing::Pay` at its last word.
+fn word(name: &str) -> &str {
+    name.rsplit("::")
+        .next()
+        .unwrap_or(name)
+        .trim_end_matches(['?', '!'])
+}
+
+/// The names `program` declares for the rest of the application.
+fn declared(program: &Program) -> BTreeSet<String> {
+    program
+        .statements
+        .iter()
+        .filter_map(|stmt| {
+            let kind = match &stmt.kind {
+                StmtKind::Export(inner) => &inner.kind,
+                kind => kind,
+            };
+            match kind {
+                StmtKind::Function(it) => Some(&it.name),
+                StmtKind::Class(it) => Some(&it.name),
+                StmtKind::Enum(it) => Some(&it.name),
+                StmtKind::Interface(it) => Some(&it.name),
+                StmtKind::Let { name, .. } | StmtKind::Const { name, .. } => Some(name),
+                StmtKind::Expression(expr) => match &expr.kind {
+                    ExprKind::Assign { target, .. } => match &target.kind {
+                        ExprKind::Variable(name) => Some(name),
+                        _ => None,
+                    },
+                    _ => None,
+                },
+                _ => None,
+            }
+        })
+        .map(|name| word(name).to_owned())
+        .collect()
+}
+
+/// Whether requests reach `file` through the router.
+fn answers_requests(file: &str) -> bool {
+    file.ends_with(".slv")
+        || file.starts_with("app/controllers/")
+        || file.starts_with("app/features/")
 }
 
 impl Index {
@@ -85,12 +147,18 @@ impl Index {
             if matches!(security::bare_call(expr), Some(("test" | "it", _))) {
                 self.specs.insert(file.to_owned());
             }
+            if let Some(("request" | "head" | "options", _)) = security::bare_call(expr) {
+                self.unresolved
+                    .insert((file.to_owned(), expr.span.line, "unresolved_path"));
+            }
             let Some((verb @ ("get" | "post" | "put" | "patch" | "delete"), args)) =
                 security::bare_call(expr)
             else {
                 return;
             };
+            let site = (file.to_owned(), expr.span.line, "unresolved_path");
             let Some(Argument::Positional(arg)) = args.first() else {
+                self.unresolved.insert(site);
                 return;
             };
             let mut shape = String::new();
@@ -100,13 +168,23 @@ impl Index {
             if inferred {
                 self.dynamic += 1;
                 if path.split('/').any(|p| p.contains('\0') && p != "\0") {
+                    self.unresolved.insert(site);
                     return;
                 }
             }
             if !path.starts_with('/') {
+                self.unresolved.insert(site);
                 return;
             }
             let method = verb.to_ascii_uppercase();
+            let possible = self.routes.keys().filter(|route| {
+                route
+                    .split_once(' ')
+                    .is_some_and(|(m, p)| m == method && may_match_path(p, path))
+            });
+            if inferred && possible.count() != 1 {
+                self.unresolved.insert(site);
+            }
             let mut candidates = self.routes.iter_mut().filter(|(route, _)| {
                 route
                     .split_once(' ')
@@ -123,9 +201,27 @@ impl Index {
                     hits.insert((file.to_owned(), expr.span.line, kind));
                 } else {
                     self.ambiguous += 1;
+                    self.unresolved
+                        .insert((file.to_owned(), expr.span.line, "unresolved_path"));
                 }
             }
         });
+    }
+
+    /// Every word of the source, comments and strings included: a class named
+    /// in a string or a superclass is a reference too, and one too many only
+    /// runs a spec more.
+    fn mentions(&mut self, file: &str, source: &str) {
+        if self.names.is_empty() {
+            return;
+        }
+        for (line, text) in (1..).zip(source.lines()) {
+            for word in text.split(|c: char| !c.is_alphanumeric() && c != '_') {
+                if let Some(hits) = self.names.get_mut(word) {
+                    hits.insert((file.to_owned(), line, "name_reference"));
+                }
+            }
+        }
     }
 
     fn discover(&mut self, root: &Path, links: &mut Vec<String>) -> Result<()> {
@@ -157,6 +253,7 @@ impl Index {
                 continue;
             }
             let source = std::fs::read_to_string(entry.path()).map_err(redact("invalid_source"))?;
+            self.mentions(&file, &source);
             match Scanner::new(&source)
                 .scan_tokens()
                 .ok()
@@ -196,17 +293,46 @@ struct Inventory {
     links: Vec<String>,
     model_files: BTreeMap<String, String>,
     duplicates: BTreeSet<String>,
+    /// What each source declares.
+    declared: BTreeMap<String, BTreeSet<String>>,
+    /// Sources holding a route that is not in the graph.
+    hidden_routes: BTreeSet<String>,
 }
 
 fn inventory(required: Option<&str>, allow_tests_only: bool) -> Result<Inventory> {
     let mut index = Index::default();
     let mut duplicates = BTreeSet::new();
-    let (graph, mut links) = local_graph(required, &mut |_, _, _| {}, &mut |r, _| {
-        let name = format!("{} {}", r.method, r.path);
-        if index.routes.insert(name.clone(), BTreeSet::new()).is_some() {
-            duplicates.insert(name);
-        }
-    })?;
+    let mut declarations = BTreeMap::new();
+    let mut hidden_routes = BTreeSet::new();
+    let mut known_lines = BTreeSet::new();
+    let mut route_calls = BTreeSet::new();
+    let (graph, mut links) = local_graph(
+        required,
+        &mut |file, _, program| {
+            if file == "config/routes.sl" {
+                route_calls = review::route_calls(program);
+            }
+            if review::declares_action(program) {
+                hidden_routes.insert(file.to_owned());
+            }
+            declarations.insert(file.to_owned(), declared(program));
+        },
+        &mut |r, line| {
+            known_lines.insert(line);
+            let name = format!("{} {}", r.method, r.path);
+            if index.routes.insert(name.clone(), BTreeSet::new()).is_some() {
+                duplicates.insert(name);
+            }
+        },
+    )?;
+    if !route_calls.is_subset(&known_lines) {
+        hidden_routes.insert("config/routes.sl".to_owned());
+    }
+    index.names = declarations
+        .values()
+        .flatten()
+        .map(|name| (name.clone(), BTreeSet::new()))
+        .collect();
     if graph.file_hashes.is_empty() && !allow_tests_only {
         return Err("no_project_sources");
     }
@@ -238,6 +364,8 @@ fn inventory(required: Option<&str>, allow_tests_only: bool) -> Result<Inventory
         links,
         model_files,
         duplicates,
+        declared: declarations,
+        hidden_routes,
     })
 }
 
@@ -301,6 +429,8 @@ pub(in crate::cli) fn affected_tests(
         links,
         model_files,
         duplicates,
+        declared,
+        hidden_routes,
     } = inventory(None, true)?;
     if !graph.parse_failures.is_empty()
         || !index.failures.is_empty()
@@ -334,10 +464,17 @@ pub(in crate::cli) fn affected_tests(
             continue;
         }
         let mut matched = false;
+        // The specs this change selects, and the test files that are no spec
+        // and reach it: which specs those serve is not known.
+        let mut selected = BTreeSet::new();
+        let mut support = BTreeSet::new();
         let mut record = |hits: &BTreeSet<(String, u32, &'static str)>, chain: Option<String>| {
             for (file, line, kind) in hits {
-                if index.specs.contains(file) {
+                if !index.specs.contains(file) {
+                    support.insert(file.clone());
+                } else {
                     matched = true;
+                    selected.insert(file.clone());
                     let reasons = files.entry(root.join(file)).or_default();
                     if let Some(chain) = &chain {
                         reasons.insert(format!(
@@ -364,6 +501,46 @@ pub(in crate::cli) fn affected_tests(
         }
         if !matched {
             return Err(fallback("unmatched_source", path));
+        }
+
+        // Evidence that only adds to the selection. A spec may also call the
+        // changed code itself, or something that depends on it.
+        let reached: BTreeSet<&str> = std::iter::once(path)
+            .chain(visits.iter().map(|visit| visit.node.file.as_str()))
+            .collect();
+        let mut others = Vec::new();
+        for file in &reached {
+            for name in declared.get(*file).into_iter().flatten() {
+                others.push((&index.names[name], format!("{file} -> {name}")));
+            }
+        }
+        if reached.iter().any(|file| answers_requests(file)) {
+            let hidden = hidden_routes.iter().find(|file| {
+                file.as_str() == "config/routes.sl" || reached.contains(file.as_str())
+            });
+            if let Some(file) = hidden {
+                return Err(fallback("incomplete_routes", file));
+            }
+            others.push((&index.unresolved, format!("{path} -> a request")));
+        }
+        for (hits, chain) in others {
+            for (file, line, kind) in hits {
+                if !index.specs.contains(file) {
+                    support.insert(file.clone());
+                } else if !selected.contains(file) {
+                    let reasons = files.entry(root.join(file)).or_default();
+                    if explain {
+                        reasons.insert(format!(
+                            "{} -> {}:{line} ({kind})",
+                            chain.escape_debug(),
+                            file.escape_debug()
+                        ));
+                    }
+                }
+            }
+        }
+        if let Some(file) = support.first() {
+            return Err(fallback("test_support_file", file));
         }
     }
     Ok(files)
@@ -404,6 +581,7 @@ pub(super) fn run(args: &[&str]) -> Result<Value> {
         mut links,
         model_files,
         duplicates,
+        ..
     } = inventory(required, false)?;
     let mut selected = paths
         .intersection(&index.files)

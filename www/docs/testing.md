@@ -515,9 +515,14 @@ Add `--explain` to print the evidence on stderr while running the same tests. Fo
   app/services/greeting.sl:1 (greeting) -> app/controllers/home_controller.sl:3 (HomeController#index) -> GET / -> tests/home_spec.sl:3 (literal_path)
 ```
 
-Each route shows one shortest dependency chain from the changed file. The last location is the reference in the spec. The marker `literal_path` identifies a known request path, `inferred_path` a path inferred from variable segments, and `model_member` a direct model reference. A modified spec is marked `changed spec`. Several chains may select the same file. If selection fails, the explanation identifies the blocking file or condition instead. Use `--explain` together with `--affected`.
+Each route shows one shortest dependency chain from the changed file. The last location is the reference in the spec. The marker `literal_path` identifies a known request path, `inferred_path` a path inferred from variable segments, and `model_member` a direct model reference. `name_reference` marks a spec that writes a name declared in the changed file or in a file that depends on it, such as a service, a helper or a job class. `unresolved_path` marks a spec with a request whose path is not known before it runs (`get(post_path(post))`, `request(…)`): it is selected for every change that requests can reach. A modified spec is marked `changed spec`. Several chains may select the same file. If selection fails, the explanation identifies the blocking file or condition instead. Use `--explain` together with `--affected`.
 
-The runner prints the selected file count or a reason for running the full suite on stderr. It keeps the full suite when Git is unavailable, the working tree is clean, a source has no matching spec, or the analysis is incomplete. Deletions, renames, configuration, middleware, test support files and unsupported changes also trigger a full run. Browser specs still require `--browser`. A selection that includes a disabled browser spec falls back to all eligible tests.
+The runner prints the selected file count or a reason for running the full suite on stderr. It keeps the full suite when Git is unavailable, the working tree is clean, a source has no matching spec, or the analysis is incomplete. Deletions, renames, configuration, middleware, test support files and unsupported changes also trigger a full run. Two more reasons concern the evidence itself:
+
+- `incomplete_routes`: `config/routes.sl` declares routes the analysis cannot list (`resources`, `namespace`, `member`, `collection`, `uploads`, an import or a computed path), or the change reaches an `Action` class. Any change that requests can reach then runs the full suite.
+- `test_support_file`: a test file that is not a spec, such as a shared helper, uses the changed code. The specs it serves are not known.
+
+Browser specs still require `--browser`. A selection that includes a disabled browser spec falls back to all eligible tests.
 
 Combine `--affected` with `--watch` to recalculate the selection on each run. Explicit paths, `--only` and `--filter` conflict with automatic selection. Coverage reports reflect the files run. An explicit `--coverage-min` keeps the full suite. Static references can miss dynamic calls, so keep a full test run in CI.
 

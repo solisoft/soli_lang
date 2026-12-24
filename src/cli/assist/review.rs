@@ -49,6 +49,50 @@ pub(super) fn routes_with_lines(
     })
 }
 
+/// The lines of `config/routes.sl` that declare a request's route, however it
+/// is written: [`routes_with_lines`] reads the literal ones only. A line it
+/// did not read, or read inside a block that changes the path, is a route the
+/// graph does not have.
+pub(super) fn route_calls(program: &solilang::ast::Program) -> BTreeSet<usize> {
+    use solilang::ast::{walk, StmtKind};
+    let mut lines = BTreeSet::new();
+    let mut imports = false;
+    walk::walk_program(
+        program,
+        &mut |stmt| imports |= matches!(stmt.kind, StmtKind::Import(_)),
+        &mut |expr| match security::bare_call(expr) {
+            Some(("get" | "post" | "put" | "patch" | "delete", _)) => {
+                lines.insert(expr.span.line as usize);
+            }
+            // Line 0: never one that was read.
+            Some(("resources" | "namespace" | "member" | "collection" | "uploads", _)) => {
+                lines.insert(0);
+            }
+            _ => {}
+        },
+    );
+    if imports {
+        lines.insert(0);
+    }
+    lines
+}
+
+/// Whether `program` holds an `Action`, whose body declares its own route.
+pub(super) fn declares_action(program: &solilang::ast::Program) -> bool {
+    use solilang::ast::{walk, StmtKind};
+    let mut found = false;
+    walk::walk_program(
+        program,
+        &mut |stmt| {
+            if let StmtKind::Class(class) = &stmt.kind {
+                found |= class.superclass.as_deref() == Some("Action");
+            }
+        },
+        &mut |_| {},
+    );
+    found
+}
+
 pub fn context(args: &[&str]) -> Result<Value> {
     let (symbol, budget) = match args {
         [symbol] => (*symbol, 2000),
