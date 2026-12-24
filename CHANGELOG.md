@@ -4,25 +4,25 @@
 
 ## [3.9.0] - 2026-12-24
 
-`soli serve` can answer HTTPS itself, WebSocket handlers answer in order and receive binary messages, and raw SQL on Postgres and MySQL returns every column.
+Fixes to raw SQL results on Postgres and MySQL, to the order of WebSocket messages, to binary bodies and to `JSON.parse`. `soli serve` can also answer HTTPS itself, without a proxy.
+
+### Fixes
+
+- **`find_by_sql` returned `nil`.** On Postgres, every column that was not text came back as `nil`: numbers, booleans, `numeric`, JSON, dates, UUIDs, arrays. On MySQL, numbers and dates did. They now have their value. On Postgres, a type Soli cannot represent raises and names the column. [Raw SQL](https://soli.solisoft.net/docs/database/multi-database#raw-sql-types)
+- **WebSocket replies out of order.** Several workers could take the messages of one connection at once. They are now handled one at a time, in the order they were sent, and so are the answers, the joins and the broadcasts of the handler. [How handlers work](https://soli.solisoft.net/docs/core-concepts/websockets#how-it-works)
+- **Binary request bodies were corrupted.** `req["body"]` is text, and replaces the bytes that are not UTF-8. The new `raw_body()` returns the body as it arrived, in a `Bytes`. A `Bytes` as the `body` of a response is sent as it is. [raw_body()](https://soli.solisoft.net/docs/core-concepts/request-params#raw-body)
+- **`JSON.parse` accepted invalid JSON.** A raw line break, tab or other control character inside a string is now refused, in request bodies too. Write it `\n` or `\t`. [JSON.parse](https://soli.solisoft.net/docs/builtins/json#def-json-parse)
+- **Binary WebSocket messages were dropped.** They reach the handler as a `Bytes`, and `send` or `Channel.send` with a `Bytes` sends one. Those that happened to be valid UTF-8 arrived as text: a handler that relied on that calls `.to_string`. [Binary messages](https://soli.solisoft.net/docs/core-concepts/websockets#binary-messages)
+- **Broadcasts sent one after the other were shuffled.** `Channel.send`, `Channel.broadcast_all`, `Channel.broadcast_room` and `Channel.broadcast` called several times in one action reach a WebSocket in the order of the calls. Between instances, the realtime bus still gives no order. [Server-side functions](https://soli.solisoft.net/docs/core-concepts/websockets#server-functions)
+- **Text such as `Nan` or `infinity` became `nil`.** In `find_by_sql` on Postgres and MySQL, it was read as a number JSON cannot hold. It stays text. [Raw SQL](https://soli.solisoft.net/docs/database/multi-database#raw-sql-types)
 
 ### Server
 
 - **HTTPS without a proxy.** Set `SOLI_TLS_CERT` and `SOLI_TLS_KEY` and `soli serve` speaks HTTPS, HTTP/2 included. `SOLI_TLS_PORT` puts it on a second port beside plain HTTP. A renewed certificate is served without a restart. [HTTPS without a proxy](https://soli.solisoft.net/docs/getting-started/configuration#https-without-a-proxy)
-- **Binary request bodies.** `raw_body()` returns the body as it arrived, in a `Bytes`. `req["body"]` is text, and replaces the bytes that are not UTF-8. A `Bytes` as the `body` of a response is sent as it is. [raw_body()](https://soli.solisoft.net/docs/core-concepts/request-params#raw-body)
 
-### WebSockets
+### Developer tools
 
-- **Order of messages.** The messages of one connection are handled one at a time, in the order they were sent, and so are the answers, the joins and the broadcasts of its handler. Several workers could take them at once and answer out of order. [How handlers work](https://soli.solisoft.net/docs/core-concepts/websockets#how-it-works)
-- **Binary messages.** They reach the handler as a `Bytes`, and `send` or `Channel.send` with a `Bytes` sends one. They were dropped, or given as text when they happened to be valid UTF-8: a handler that relied on that calls `.to_string`. [Binary messages](https://soli.solisoft.net/docs/core-concepts/websockets#binary-messages)
-
-### Databases
-
-- **Types in `find_by_sql`.** On Postgres, numbers, booleans, `numeric`, JSON, dates, UUIDs and arrays come back with their value; on MySQL, numbers and dates do. They came back as `nil`. On Postgres, a type Soli cannot represent now raises and names the column. [Raw SQL](https://soli.solisoft.net/docs/database/multi-database#raw-sql-types)
-
-### Builtins
-
-- **Control characters in `JSON.parse`.** A raw line break or tab inside a string is refused, as JSON requires, in request bodies too. Write it `\n` or `\t`. [JSON.parse](https://soli.solisoft.net/docs/builtins/json#def-json-parse)
+- **SoliDB guidance for new apps.** The agent skill that `soli new` installs says when a bulk `UPDATE` fires no trigger on SoliDB 3.11.1 and earlier, and what to do about it. [Bundled skills](https://soli.solisoft.net/docs/development-tools/ai-agents#bundled-skills)
 
 ## [3.8.3] - 2026-12-24
 
