@@ -369,6 +369,39 @@ build and returned the value shown. `Unknown function: …` on 3.4.0.
 | `CLASSIFY("x", ["a"])`, `CLASSIFY(null, ["a"])` | error `CLASSIFY: the labels are an array of at least 2 texts, or an object of label: description` (arguments are checked before a null text returns null) |
 | `LLM("hi", {provider: "nope"})` | error `LLM: unknown provider 'nope' (known: openai, anthropic, ollama, gemini)` |
 
+### Added in 3.11.0 (observed 2026-12-24 on a build of `main`)
+
+| Query | Result |
+|------|--------|
+| `BASE64URL_DECODE("aGVsbG8_d29ybGQvMSsy")` | `"hello?world/1+2"` |
+| `BASE64URL_ENCODE("hello?world/1+2")` | `"aGVsbG8_d29ybGQvMSsy"` |
+| `CONSTANT_TIME_EQ("abc", "abc")` | `true` |
+| `ESCAPE_HTML("<script>alert(\"x\")</script>")` | `"&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;"` |
+| `[INITIALS("Marie-Claire Dupont"), INITIALS("Marie-Claire Dupont", 3)]` | `["MC", "MCD"]` |
+| `[IS_DOMAIN("app.example.com"), IS_DOMAIN("-bad.com")]` | `[true, false]` |
+| `[IS_HEX_COLOR("#fff"), IS_HEX_COLOR("#1A2b3C80"), IS_HEX_COLOR("fff")]` | `[true, true, false]` |
+| `[IS_JSON("{\"a\":1}"), IS_JSON("{bad")]` | `[true, false]` |
+| `[IS_SAFE_URL("https://example.com"), IS_SAFE_URL("javascript:alert(1)")]` | `[true, false]` |
+| `[IS_SLUG("my-post-2026"), IS_SLUG("My--Post")]` | `[true, false]` |
+| `JWT_DECODE("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI0MiJ9.sig").payload.sub` | `"42"` |
+| `MASK_EMAIL("jean.dupont@gmail.com")` | `"j***@g***.com"` |
+| `MASK_PHONE("+33 6 12 34 56 78")` | `"+** * ** ** 56 78"` |
+| `NORMALIZE_EMAIL("J.Doe+news@GoogleMail.COM")` | `"jdoe@gmail.com"` |
+| `NORMALIZE_URL("https://EXAMPLE.com/blog/?utm_source=x&b=2&a=1#top")` | `"https://example.com/blog?a=1&b=2"` |
+| `NORMALIZE_URL("https://example.com/?tag=z&debug&tag=a")` | `"https://example.com/?debug&tag=z&tag=a"` |
+| `[PLURALIZE(1, "item"), PLURALIZE(3, "item"), PLURALIZE(2, "child", "children")]` | `["item", "items", "children"]` |
+| `[READING_TIME(""), READING_TIME("one two three")]` | `[0, 1]` |
+| `REGISTERABLE_DOMAIN("https://sub.shop.co.uk:8080/cart")` | `"shop.co.uk"` |
+| `[REGISTERABLE_DOMAIN("co.uk"), REGISTERABLE_DOMAIN("www.shop.co.uk.")]` | `[null, "shop.co.uk"]` |
+| `STRIP_MARKDOWN("# Title\n\nHello **world** with [link](https://example.com).")` | `"Title\n\nHello world with link."` |
+| `STRIP_MARKDOWN("Set **my_var_name** to `a_b * 2`, or _leave it_.")` | `"Set my_var_name to a_b * 2, or leave it."` |
+| `[TRY_PARSE_JSON("[1,2]"), TRY_PARSE_JSON("{bad")]` | `[[1, 2], null]` |
+| `UNESCAPE_HTML("Tom &amp; Jerry &#x21;")` | `"Tom & Jerry !"` |
+| `URL_JOIN("https://example.com/api/v1/", "users?page=2")` | `"https://example.com/api/v1/users?page=2"` |
+
+`JWT_DECODE` does not check the signature: never authorize from it. `BASE64URL_DECODE`
+raises on invalid input; `TRY_PARSE_JSON` answers null.
+
 ### Window functions
 
 `ROW_NUMBER()`, `RANK()` and aggregates with `OVER (PARTITION BY … ORDER BY …)`

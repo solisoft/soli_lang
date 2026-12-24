@@ -657,6 +657,13 @@ UPDATE "nope" WITH {n: 1} IN counters                        -- error "nope" (Do
 UPDATE "nope" WITH {n: 1} IN counters OPTIONS {ignoreErrors: true}   -- [] no error
 ```
 
+**Verifying a purge.** On SoliDB 3.8.2 a matching `REMOVE … OPTIONS
+{ignoreErrors: true}` without `RETURN` gave `result: []` and `deleted: 1`.
+A missing key with the same option gave `deleted: 0` and hid the error.
+Check the cursor's `deleted` count or add `RETURN OLD._key`. If a purge
+appears to do nothing, check which keys the filter selects, then reproduce
+on disposable rows without `ignoreErrors` and read back the remaining keys.
+
 `INSERT … OPTIONS {overwrite: true}` (or `overwriteMode: "replace"`) over
 several rows, with no `RETURN OLD`/`NEW` and no other option, is written
 in two batches after 2.13.0: the new keys as one insert, the stored keys as

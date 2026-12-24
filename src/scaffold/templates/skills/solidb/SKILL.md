@@ -130,7 +130,9 @@ FOR i IN 1..3 INSERT { i } INTO counters RETURN NEW._key
 - `UPDATE` merges top-level fields but **replaces nested objects** unless
   `OPTIONS { mergeObjects: true }`. `{ f: null }` stores `null` unless
   `keepNull: false`, which removes the field.
-- The response carries `inserted` / `updated` / `deleted` counters.
+- The cursor response carries `inserted` / `updated` / `deleted` counters.
+  For a purge verify `deleted` or use `RETURN OLD._key`. A successful `REMOVE`
+  without `RETURN` can have an empty result array.
 
 ### Bind parameters
 
@@ -222,7 +224,7 @@ address — the server then exits with `failed to lookup address information`.
 Post.where({ "status": "published", "views": { "gte": 10 } }).order("views", "desc").limit(5).all
 # FOR doc IN posts FILTER doc.status == @status__eq_1 AND doc.views >= @views__gte_2
 #   SORT doc.views DESC LIMIT 5 RETURN doc
-Post.where("doc.views > @v", { "v": 6 })   # raw FILTER fragment: the loop var is `doc`
+Post.where("doc.views > @v", { "v": 6 })   # inspect .to_query for rewritten identifiers
 Post.count                                 # RETURN COLLECTION_COUNT("posts")
 Post.find_by("slug", s)                    # FOR doc IN posts FILTER doc.slug == @val LIMIT 1 RETURN doc
 print(query_builder.to_query)              # shows the SDBQL + bind vars
