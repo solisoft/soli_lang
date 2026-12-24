@@ -1011,8 +1011,8 @@ impl Printer<'_> {
                     // The block opens on the line of the closing paren: a
                     // comment that starts its body follows that line, not the
                     // one the call started on.
-                    if let Some(last) = rest.last().filter(|_| !self.in_interpolation) {
-                        let paren = self.closing_paren_from(argument_end(last));
+                    let last = rest.last().filter(|_| !self.in_interpolation);
+                    if let Some(paren) = last.and_then(|last| self.list_paren(open, last)) {
                         self.record_emitted_line(self.source_line_at(paren));
                     }
                     self.print_do_block(block);
@@ -1107,10 +1107,20 @@ impl Printer<'_> {
         kept
     }
 
+    /// Where the `)` of the list opened at `open` is. `None` for a call written
+    /// without parentheses (`belongs_to :user`), or not written as a call at
+    /// all (an `invariant`): the next `)` of the file is another call's, and
+    /// the comments up to it moved into the arguments.
+    fn list_paren(&self, open: usize, last: &Argument) -> Option<usize> {
+        (self.source.as_bytes().get(open) == Some(&b'('))
+            .then(|| self.closing_paren_from(argument_end(last)))
+    }
+
     fn print_arg_list_inner(&mut self, args: &[Argument], open: usize) {
         let arg_count = args.len();
         if let Some(last) = args.last() {
-            let bounds = (open, self.closing_paren_from(argument_end(last)));
+            let end = argument_end(last);
+            let bounds = (open, self.list_paren(open, last).unwrap_or(end));
             let items: Vec<_> = args
                 .iter()
                 .map(|a| (argument_start(a), argument_end(a)))

@@ -1626,6 +1626,38 @@ fn comments_stay_inside_a_literal_or_an_argument_list() {
     );
 }
 
+/// The end of the list was the next `)` of the file, however far.
+#[test]
+fn a_comment_after_a_call_without_parentheses_stays_where_it_is() {
+    for (source, expected) in [
+        (
+            "class Order < Model\n  belongs_to :user\n  # Deleted with it.\n  has_many :lines\n\n  \
+             # The total.\n  def total\n    sum(1)\n  end\nend\n",
+            "class Order < Model\n  belongs_to(:user)\n  # Deleted with it.\n  has_many(:lines)\n\n  \
+             # The total.\n  def total\n    sum(1)\n  end\nend\n",
+        ),
+        (
+            "class Amount < ValueObject\n  cents: Int\n  \
+             invariant(:cents, \"must not be negative\") { @cents >= 0 }\n\n  \
+             # Adds two amounts.\n  def plus(other)\n    other\n  end\nend\n",
+            "class Amount < ValueObject\n  cents: Int\n\n  \
+             invariant(:cents, \"must not be negative\") do\n    @cents >= 0\n  end\n\n  \
+             # Adds two amounts.\n  def plus(other)\n    other\n  end\nend\n",
+        ),
+        (
+            "log \"a\",  # first\n  \"b\"\n# then\ny = f(1)\n",
+            "log(\n  \"a\",  # first\n  \"b\"\n)\n# then\ny = f(1)\n",
+        ),
+        (
+            "scope :open do\n  # Not closed yet.\n  this.where(1)\nend\n# then\ny = f(1)\n",
+            "scope(:open) do\n  # Not closed yet.\n  this.where(1)\nend\n# then\ny = f(1)\n",
+        ),
+    ] {
+        assert_fmt(source, expected);
+        assert_idempotent(source);
+    }
+}
+
 #[test]
 fn a_comment_in_a_lambda_argument_does_not_break_the_list() {
     let src = "xs = map(items, fn(x) {\n  # double\n  y = x\n  y * 2\n})\n";
