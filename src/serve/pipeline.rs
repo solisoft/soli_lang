@@ -756,10 +756,8 @@ async fn send_to_queue(
 /// per-request waiter registration off a single shared mutex (and completely
 /// off Tokio's global timer-wheel mutex, which showed ~5% CPU in `perf` on
 /// `/json` at 400k+ req/s).
-#[cfg(not(test))]
 const DEADLINE_SHARDS: usize = 64;
 
-#[cfg(not(test))]
 fn deadline_shard_rx() -> tokio::sync::watch::Receiver<u64> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::OnceLock;
@@ -776,16 +774,16 @@ fn deadline_shard_rx() -> tokio::sync::watch::Receiver<u64> {
             txs.push(tx);
             rxs.push(rx);
         }
+        let origin = Instant::now();
         tokio::spawn(async move {
-            let mut tick = 0u64;
             let mut interval = tokio::time::interval(Duration::from_secs(1));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             interval.tick().await;
             loop {
                 interval.tick().await;
-                tick = tick.wrapping_add(1);
+                let elapsed = origin.elapsed().as_secs();
                 for tx in &txs {
-                    let _ = tx.send(tick);
+                    tx.send_replace(elapsed);
                 }
             }
         });
@@ -795,18 +793,21 @@ fn deadline_shard_rx() -> tokio::sync::watch::Receiver<u64> {
     shards[idx].clone()
 }
 
-#[cfg(not(test))]
-async fn wait_worker_deadline(timeout_secs: u64) {
+async fn wait_worker_deadline(timeout: Duration) {
+    let deadline = Instant::now() + timeout;
     let mut rx = deadline_shard_rx();
-    let start = *rx.borrow_and_update();
-    // Wait up to `timeout_secs + 1` coarse ticks so we never time out early.
-    let target = start.wrapping_add(timeout_secs.saturating_add(1));
+    // Mark current value seen before looping.
+    let _ = rx.borrow_and_update();
     loop {
-        if rx.changed().await.is_err() {
-            tokio::time::sleep(Duration::from_secs(timeout_secs)).await;
+        if Instant::now() >= deadline {
             return;
         }
-        if (*rx.borrow_and_update()).wrapping_sub(start) >= target.wrapping_sub(start) {
+        if rx.changed().await.is_err() {
+            // Ticker runtime was dropped; sleep only the remaining duration.
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if !remaining.is_zero() {
+                tokio::time::sleep(remaining).await;
+            }
             return;
         }
     }
@@ -827,23 +828,10 @@ pub(super) async fn await_worker(
     path: &str,
     request_start: Instant,
 ) -> Result<WorkerResponse, EarlyResponse> {
-    let waited = {
-        #[cfg(not(test))]
-        {
-            tokio::select! {
-                biased;
-                res = response_rx => Ok(res),
-                () = wait_worker_deadline(server_constants::RESPONSE_WAIT_TIMEOUT_SECS) => Err(()),
-            }
-        }
-        #[cfg(test)]
-        {
-            tokio::time::timeout(
-                Duration::from_secs(server_constants::RESPONSE_WAIT_TIMEOUT_SECS),
-                response_rx,
-            )
-            .await
-        }
+    let waited = tokio::select! {
+        biased;
+        res = response_rx => Ok(res),
+        () = wait_worker_deadline(Duration::from_secs(server_constants::RESPONSE_WAIT_TIMEOUT_SECS)) => Err(()),
     };
     match waited {
         Ok(Ok(worker_response)) => Ok(worker_response),
