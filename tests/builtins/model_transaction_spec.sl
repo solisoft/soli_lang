@@ -240,6 +240,25 @@ describe("Model.transaction") do
       assert_eq(TxAccount.find(created._key).balance, 2)
     end
 
+    test("increments what is not a plain number as it does outside a transaction") do
+      account = TxAccount.create({"name": "kim", "text": "41", "price": 1.5, "word": "one"})
+      TxAccount.transaction do
+        account.increment("text")
+        account.increment("price")
+        account.increment("absent", 3)
+      end
+      stored = TxAccount.find(account._key)
+
+      assert_eq([stored.text, stored.price, stored.absent], [42, 2.5, 3])
+      assert_eq(account.price, 2.5)
+      assert_raises("\"word\" of tx_accounts/#{account._key} is not a number") do
+        TxAccount.transaction do
+          account.increment("word")
+        end
+      end
+      assert_eq(TxAccount.find(account._key).word, "one")
+    end
+
     test("a counter cache counts the records the block created") do
       TxEntry.create({"note": "creates the collection"})
       ledger = TxLedger.create({"name": "main"})

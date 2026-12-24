@@ -270,6 +270,9 @@ user.decrement("stock")            # -1</code></pre>
             <p class="text-gray-400 mb-2">
                 On success the in-memory instance's field <em>and</em> <code>_rev</code> are refreshed. Concurrent increments cannot lose updates &mdash; every successful PUT was the unique continuation of the rev it read.
             </p>
+            <p class="text-gray-400 mb-2">
+                Inside a <code>transaction</code>, SoliDB does the arithmetic in one <code>UPDATE</code> statement instead: see <a href="/docs/database/advanced#transactions" class="text-amber-400 hover:text-amber-300">Transactions</a>.
+            </p>
             <p class="text-gray-400">
                 Under extreme contention all 10 retries can fail; the call returns an error like <code>"increment failed: Atomic update of users.view_count failed after 10 attempts (too much contention)"</code> instead of silently dropping the update. See <a href="/docs/database/models" class="text-amber-400 hover:text-amber-300">Models</a> for the same details from the model-API surface.
             </p>

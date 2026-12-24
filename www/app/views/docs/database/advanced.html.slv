@@ -129,7 +129,7 @@ end
             <strong>On Postgres a refused write ends the transaction.</strong> A <code>create</code> that breaks a unique index answers <code>_errors</code> and raises nothing, but Postgres then rolls the whole transaction back. The commit raises (<code>nothing was stored</code>) and <code>after_commit</code> does not run. Check for the duplicate before writing, or <code>throw</code> when <code>_errors</code> is set. SQLite and MySQL undo the refused statement only.
         </p>
         <p class="text-amber-300 text-sm mt-3">
-            <code>increment</code>, <code>decrement</code> and counter caches are part of the transaction too.
+            <code>increment</code>, <code>decrement</code> and counter caches are part of the transaction too. On SoliDB two transactions that bump the same row wait for each other, for half a second at most: keep slow work, such as an HTTP call, out of the block. After that, or if the block read the row first (<code>Post.find</code>), a bump can be refused with a <code>TransactionConflict</code>: <code>increment</code> raises, and a counter cache makes the commit raise (<code>nothing was stored</code>). Read the row before the block, or not at all, and run a refused block again. Bumping one row several times in a block needs SoliDB 2.10.2 or later.
         </p>
     </div>
 

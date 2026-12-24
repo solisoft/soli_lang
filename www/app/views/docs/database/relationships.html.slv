@@ -619,6 +619,7 @@ Post.reset_counters(post._key, "comments")   # recount → write → returns Int
             <li><strong class="text-white">No schema prep.</strong> <code>true</code> derives the column from the child collection (<code>comments_count</code>); a string picks a custom column; a missing column reads as 0.</li>
             <li><strong class="text-white">Bumps ride the CAS loop</strong> (like <code>increment</code>) and fire on child create/save, hard delete (instance and class form), FK reassignment (&minus;1 old parent, +1 new), and soft delete/restore for soft-deleting children &mdash; counters track default-scope-visible children.</li>
             <li><strong class="text-white">Bulk writes never bump</strong> (<code>delete_all</code>/<code>update_all</code>/<code>upsert</code>/<code>prune</code>) and bumps are <strong>best-effort</strong> &mdash; a failing bump never fails the committed primary write; it is logged. <code>Model.reset_counters(id, relation)</code> is the repair tool.</li>
+            <li><strong class="text-white">Inside a <code>transaction</code> on SoliDB</strong> the bump is part of the block. If another transaction already holds the parent row, the block does not commit: it raises (<code>counter cache &hellip; nothing was stored</code>) and none of its writes are kept. Run it again.</li>
         </ul>
     </div>
 

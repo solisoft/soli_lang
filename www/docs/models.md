@@ -2396,6 +2396,10 @@ Semantics:
   already-committed primary write; it is logged. Counters are eventually consistent under
   failures — `Model.reset_counters(id, relation)` is the repair tool (it
   recounts minus soft-deleted children and returns the fresh count).
+- **Inside a `transaction` on SoliDB** the bump is part of the block. If
+  another transaction already holds the parent row, the block does not commit:
+  it raises (`counter cache … nothing was stored`) and none of its writes are
+  kept. Run it again.
 
 ### Polymorphic Relations
 
@@ -2976,6 +2980,9 @@ On success the in-memory instance's field **and** `_rev` are refreshed, so any
 follow-up call observes the same state the DB now holds. Concurrent
 increments cannot lose updates: every successful PUT was the unique
 continuation of the rev it read.
+
+Inside a `transaction`, SoliDB does the arithmetic in one `UPDATE` statement
+instead: see [Transactions](#transactions).
 
 If the document is being hit by many writers at once, `increment` may return
 an error like `"increment failed: Atomic update of users.view_count failed
@@ -3795,7 +3802,14 @@ whole transaction back. The commit raises (`nothing was stored`) and
 `after_commit` does not run. Check for the duplicate before writing, or `throw`
 when `_errors` is set. SQLite and MySQL undo the refused statement only.
 
-`increment`, `decrement` and counter caches are part of the transaction too.
+`increment`, `decrement` and counter caches are part of the transaction too. On
+SoliDB two transactions that bump the same row wait for each other, for half a
+second at most: keep slow work, such as an HTTP call, out of the block. After
+that, or if the block read the row first (`Post.find`), a bump can be refused
+with a `TransactionConflict`: `increment` raises, and a counter cache makes the
+commit raise (`nothing was stored`). Read the row before the block, or not at
+all, and run a refused block again. Bumping one row several times in a block needs SoliDB
+2.10.2 or later.
 
 > **Query writes go through the transaction too.** Besides document
 > operations — `create`, `save`, `update`, `delete` — a write made by a query

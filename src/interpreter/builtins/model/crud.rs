@@ -228,6 +228,8 @@ pub struct TransactionState {
     /// visible to readers, so live-query wakes are deferred to commit time and
     /// fired once per collection here (dropped on rollback).
     pub affected: std::collections::HashSet<String>,
+    /// Why this transaction must not commit ([`refuse_commit`]).
+    pub refused: Option<String>,
 }
 
 /// Get the current **SoliDB** transaction ID if one is active.
@@ -247,6 +249,25 @@ fn record_tx_write(collection: &str) {
     });
 }
 
+/// Make the open SoliDB transaction roll back instead of committing, with
+/// `reason` as the error of the block: a write that goes with the others was
+/// refused, and the server would commit the rest without it. `false` when no
+/// such transaction is open.
+pub(super) fn refuse_commit(reason: String) -> bool {
+    CURRENT_TX.with(|tx| match tx.borrow_mut().as_mut() {
+        Some(open) => {
+            open.refused.get_or_insert(reason);
+            true
+        }
+        None => false,
+    })
+}
+
+/// Whether SoliDB refused a write because another transaction holds the row.
+pub(super) fn is_transaction_conflict(err: &str) -> bool {
+    err.contains("HTTP 409") || err.contains("Query failed: 409")
+}
+
 /// Install a fake transaction on this thread for tests, cleared when the
 /// returned guard drops.
 #[cfg(test)]
@@ -257,6 +278,7 @@ pub fn set_current_tx_for_test(tx_id: &str) -> TestTxGuard {
             database: "test".to_string(),
             host: "localhost".to_string(),
             affected: std::collections::HashSet::new(),
+            refused: None,
         });
     });
     TestTxGuard
@@ -508,6 +530,7 @@ pub fn begin_transaction(isolation_level: Option<&str>) -> Result<String, String
                 database: database.clone(),
                 host: host.clone(),
                 affected: std::collections::HashSet::new(),
+                refused: None,
             });
         });
 
@@ -533,6 +556,14 @@ fn commit_transaction_inner() -> Result<(), String> {
     }
 
     let tx_id = get_current_tx_id().ok_or_else(|| "No active transaction".to_string())?;
+
+    let refused = CURRENT_TX.with(|tx| tx.borrow_mut().as_mut().and_then(|t| t.refused.take()));
+    if let Some(reason) = refused {
+        return Err(match rollback_transaction_inner() {
+            Ok(()) => format!("{reason}; nothing was stored"),
+            Err(e) => format!("{reason}; {e}"),
+        });
+    }
 
     let database = database_name()?;
     // SEC-027: use the configured scheme.
@@ -2887,9 +2918,9 @@ fn add_to_stored(stored: Option<&serde_json::Value>, delta: i64) -> Option<serde
 }
 
 /// Atomically apply `delta` to a numeric `field` on document `key` in
-/// `collection`, using a fetch + If-Match CAS retry loop. Returns the new
-/// value and the resulting `_rev` so the caller can refresh the
-/// in-memory instance.
+/// `collection`: a fetch + If-Match CAS retry loop, or one statement of the
+/// open transaction. Returns the new value and the resulting `_rev` so the
+/// caller can refresh the in-memory instance.
 ///
 /// On the collection's own connection, which is not always the caller's: a
 /// counter cache bumps a parent that may live in another database.
@@ -2902,6 +2933,53 @@ pub fn cas_field_delta(
     super::registry::run_on_collection_connection(collection, || {
         cas_field_delta_here(collection, key, field, delta)
     })
+}
+
+/// [`cas_field_delta`] inside a SoliDB transaction, which the write is part
+/// of: a plain `If-Match` PUT applied at once, so a rollback kept the bump.
+///
+/// The arithmetic is one statement, which locks the row for writing from the
+/// start. Reading it first took a shared lock, and two transactions that each
+/// held one refused each other's write.
+fn add_in_transaction(
+    collection: &str,
+    key: &str,
+    field: &str,
+    delta: i64,
+) -> Result<(serde_json::Number, String), String> {
+    // SDBQL answers a float past an i64: a number that large is added below.
+    let sdbql = format!(
+        "FOR d IN {collection} FILTER d._key == @key LET held = d[@field] \
+         FILTER held == null OR (IS_NUMBER(held) AND ABS(held) < 4503599627370496) \
+         UPDATE d WITH {{ [@field]: NOT_NULL(held, 0) + @delta }} IN {collection} \
+         RETURN {{ value: NEW[@field], rev: NEW._rev }}"
+    );
+    let binds = HashMap::from([
+        ("key".to_string(), normalize_key(key).into()),
+        ("field".to_string(), field.into()),
+        ("delta".to_string(), delta.into()),
+    ]);
+    let changed = exec_async_query_with_binds(sdbql, Some(binds))?;
+    if let Some(row) = changed.first() {
+        record_tx_write(collection);
+        return match (&row["value"], &row["rev"]) {
+            (serde_json::Value::Number(value), serde_json::Value::String(rev)) => {
+                Ok((value.clone(), rev.clone()))
+            }
+            _ => Err(format!("unexpected answer to an increment: {row}")),
+        };
+    }
+
+    // No such row, or a field the statement leaves alone: the text of a
+    // number, a very large one, or no number.
+    let stored = exec_get(collection, key)?;
+    let value = add_to_stored(stored.get(field), delta)
+        .ok_or_else(|| not_a_number(collection, key, field))?;
+    let mut body = serde_json::Map::new();
+    body.insert(field.to_string(), value.clone().into());
+    let written = exec_update(collection, key, serde_json::Value::Object(body), true)?;
+    let rev = written["_rev"].as_str().unwrap_or_default();
+    Ok((value, rev.to_string()))
 }
 
 fn cas_field_delta_here(
@@ -2930,6 +3008,10 @@ fn cas_field_delta_here(
         return Ok((value, String::new()));
     }
 
+    if get_current_tx_id().is_some() {
+        return add_in_transaction(collection, key, field, delta);
+    }
+
     const MAX_ATTEMPTS: usize = 10;
 
     for _ in 0..MAX_ATTEMPTS {
@@ -2947,15 +3029,6 @@ fn cas_field_delta_here(
             field.to_string(),
             serde_json::Value::Number(new_value.clone()),
         );
-
-        // Inside a transaction the write is part of it, as the read above was.
-        // A plain `If-Match` PUT applied at once: a rollback kept the bump, and
-        // a row the block had created or changed was refused.
-        if get_current_tx_id().is_some() {
-            let resp = exec_update(collection, key, serde_json::Value::Object(body), true)?;
-            let new_rev = resp.get("_rev").and_then(|v| v.as_str()).unwrap_or(&rev);
-            return Ok((new_value, new_rev.to_string()));
-        }
 
         match exec_update_if_match(collection, key, serde_json::Value::Object(body), &rev) {
             Ok(resp) => {

@@ -6,7 +6,9 @@
 //! schema preparation). Bumps are **best-effort**: the primary write has
 //! already committed, so a failing bump (contention, vanished parent) never
 //! fails the operation — counters are eventually consistent under failures
-//! and `Model.reset_counters(id, relation)` repairs drift. Bulk writes
+//! and `Model.reset_counters(id, relation)` repairs drift. Inside a SoliDB
+//! transaction nothing is committed yet: a bump another transaction refuses
+//! makes the block roll back. Bulk writes
 //! (`delete_all`, `update_all`, `upsert`, `import`, `prune`) skip bumps by
 //! design.
 //!
@@ -70,15 +72,26 @@ fn parent_collection(rel: &RelationDef, type_value: Option<&str>) -> Option<Stri
     }
 }
 
-/// Bump one parent's counter column. Best-effort by contract.
+/// Bump one parent's counter column. Best-effort by contract, but for a
+/// conflict inside a transaction: committing the rest would store a wrong
+/// count.
 fn bump_parent(rel: &RelationDef, collection: &str, parent_key: &str, delta: i64) {
     let column = match &rel.counter_cache {
         Some(column) => column,
         None => return,
     };
-    // The primary write is already committed: a failure is reported, not
-    // raised, and reset_counters is the documented repair tool.
     if let Err(e) = super::crud::cas_field_delta(collection, parent_key, column, delta) {
+        if super::crud::is_transaction_conflict(&e)
+            && super::crud::refuse_commit(format!(
+                "counter cache {collection}/{parent_key}.{column}: another transaction holds \
+                 the row ({e})"
+            ))
+        {
+            return;
+        }
+        // The primary write is already committed, or the parent is gone: a
+        // failure is reported, not raised, and reset_counters is the
+        // documented repair tool.
         eprintln!(
             "counter cache: {collection}/{parent_key}.{column} is off by {delta} ({e}); \
              reset_counters repairs it"
