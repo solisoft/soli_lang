@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.9.1] - 2026-12-25
+
 `--help` prints help on five commands that ran instead.
 
 ### Command line

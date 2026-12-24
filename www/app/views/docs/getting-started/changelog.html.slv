@@ -18,8 +18,13 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">No unreleased changes.</p>
+    </section>
+
+    <section id="v3-9-1" class="mb-16 scroll-mt-24">
+        <h2 class="text-3xl font-bold text-white mb-4">v3.9.1 <span class="text-gray-500 text-xl font-normal">&mdash; 2026-12-25</span></h2>
         <p class="text-gray-300 leading-relaxed mb-6"><code>--help</code> prints help on five commands that ran instead.</p>
-        <h3 id="unreleased-cli" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Command line</h3>
+        <h3 id="v3-9-1-cli" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Command line</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white"><code>soli update --help</code> updated soli.</strong> It now prints the command's help and does nothing else, and so do <code>soli update docs</code>, <code>soli db:seed</code>, <code>soli db:import</code>, <code>soli db:indexes</code> and <code>soli update-keygen</code> with <code>--help</code> or <code>-h</code>. An option these commands do not know is refused; it was skipped, so <code>soli db:seed --connection reports</code> seeded the default database. <a class="text-cyan-400 hover:underline" href="/docs/getting-started/installation#updating">Updating →</a></li>
         </ul>
