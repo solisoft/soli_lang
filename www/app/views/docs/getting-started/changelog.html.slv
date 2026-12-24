@@ -18,11 +18,77 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-300 leading-relaxed mb-6">String replacements are held to the limit that <code>"x" * n</code> already had, and very long regular expressions no longer fill the pattern cache.</p>
+        <p class="text-gray-300 leading-relaxed mb-6">Corrections to 3.8.1 and 3.8.2 found by reviewing them, counters that stay right when transactions run at the same time, and an affected-test selection that no longer leaves out specs.</p>
+        <h3 id="unreleased-data" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Models and databases</h3>
+        <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">Counters in concurrent transactions.</strong> On SoliDB, <code>increment</code>, <code>decrement</code> and counter caches inside a <code>transaction</code> are one statement that waits for the row. Since 3.8.0 the row was read first, so transactions refused each other's bumps: 80 comments created by four processes could leave <code>comments_count</code> at 27. <a class="text-cyan-400 hover:underline" href="/docs/database/models#transactions">Transactions →</a></li>
+            <li><strong class="text-white">A counter cache that loses a conflict.</strong> When another transaction already holds the parent row, the block raises (<code>nothing was stored</code>) and rolls back. It committed without the bump. Run the block again. <a class="text-cyan-400 hover:underline" href="/docs/database/relationships#counter-cache">Counter caches →</a></li>
+        </ul>
         <h3 id="unreleased-language" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Language</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">Speed of calls that take a collection.</strong> While a closure of the function is alive, passing an array or a hash to a builtin no longer searches everything inside it for other closures. Since 3.8.1, 200 calls of <code>len(rows)</code> on 100,000 rows could take more than a second. <a class="text-cyan-400 hover:underline" href="/docs/language/functions#section-closures">Closures →</a></li>
+            <li><strong class="text-white">Closures in a list.</strong> A closure passed to a builtin inside an array writes the variable it captured, as before 3.8.1. It wrote to a copy. <a class="text-cyan-400 hover:underline" href="/docs/language/functions#section-closures">Closures →</a></li>
+        </ul>
+        <h3 id="unreleased-builtins" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Builtins</h3>
+        <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">Names in <code>SOAP.to_xml</code>.</strong> Names in any script are accepted again, as XML allows: <code>{"prénom": "Léa"}</code> raised since 3.8.1. A name XML refuses, such as <code>"first name"</code>, still raises. <a class="text-cyan-400 hover:underline" href="/docs/builtins/soap#soap-to-xml">SOAP.to_xml →</a></li>
+            <li><strong class="text-white">The size limit of a PDF.</strong> <code>SOLI_PDF_MAX_INFLATED_BYTES</code> counts streams compressed with any filter PDF knows, short names included (<code>/Fl</code> for <code>/FlateDecode</code>). A small file naming its filter that way could still take gigabytes. <a class="text-cyan-400 hover:underline" href="/docs/builtins/pdf#def-pdf-untrusted">PDFs you did not make →</a></li>
+        </ul>
+        <h3 id="unreleased-tools" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Developer tools</h3>
+        <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">Specs selected by <code>soli ci</code> and <code>soli test --affected</code>.</strong> They now include the specs that call the changed code directly (a service, a helper, a job) and those whose request path is only known at run time, such as <code>get(post_path(post))</code>. Both were left out, and a failing one could pass CI. Routes declared with <code>resources</code> or <code>namespace</code> run the full suite. <a class="text-cyan-400 hover:underline" href="/docs/testing#affected-tests">Affected tests →</a></li>
+            <li><strong class="text-white">Comments and <code>soli fmt</code>.</strong> After a call written without parentheses, a comment stays where it is. It moved into the arguments of the call: <code>belongs_to :user</code>, a comment, then a method. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/formatting#coverage-and-fallback">Coverage and fallback →</a></li>
+        </ul>
+    </section>
+
+    <section id="v3-8-2" class="mb-16 scroll-mt-24">
+        <h2 class="text-3xl font-bold text-white mb-4">v3.8.2 <span class="text-gray-500 text-xl font-normal">&mdash; 2026-12-24</span></h2>
+        <p class="text-gray-300 leading-relaxed mb-6">Faster requests: the server no longer sets a timer for each one, and builds fewer strings for its headers and cached views.</p>
+        <h3 id="v3-8-2-http" class="text-xl font-semibold text-white mb-4 scroll-mt-24">HTTP server</h3>
+        <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">Timeout of a stuck worker.</strong> One task checks the 40-second limit once a second, instead of a Tokio timer per request. A request whose worker does not answer still gets its <code>504</code>, up to a second later. Two rounds against 3.8.1 on a shared 32-core machine measured 42 % and 25 % more requests per second on <code>/json</code>, 36 % and 17 % on <code>/template</code>. The two database routes gained 61 % and 51 % in the second round; in the first the machine was busy and they were slower than 3.8.1. <a class="text-cyan-400 hover:underline" href="/docs/getting-started/configuration#http-queue-timeout">Request queue →</a></li>
+            <li><strong class="text-white">Response headers.</strong> <code>X-Request-Id</code>, <code>X-Robots-Tag</code>, <code>Permissions-Policy</code> and the <code>Cross-Origin-*</code> policies no longer allocate their name for each response. <a class="text-cyan-400 hover:underline" href="/docs/security/defaults#on-by-default">Secure defaults →</a></li>
+        </ul>
+        <h3 id="v3-8-2-data" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Models and views</h3>
+        <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white"><code>pluck</code> and cached views.</strong> <code>pluck</code> prepares its field names once per query, and finding a view in the response cache copies nothing. Under 1 % more requests per second on the pages measured. <a class="text-cyan-400 hover:underline" href="/docs/core-concepts/controllers#response-cache">Response cache →</a></li>
+        </ul>
+        <h3 id="v3-8-2-docs" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Documentation</h3>
+        <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">Benchmarks on the home page.</strong> They lead with the page that queries the database each time: 228,622 requests per second, p99 1.24 ms, 9.1 times Rails. The figure with the query cache, 278,887, is in the caption. <a class="text-cyan-400 hover:underline" href="/docs/getting-started/benchmarks">Benchmarks →</a></li>
+            <li><strong class="text-white">Blog post.</strong> <em>Removing Tokio's global timer wheel from every HTTP request</em> tells how the timer was found and replaced. <a class="text-cyan-400 hover:underline" href="/docs/blog/replacing-tokio-timeout-with-a-sharded-watchdog">Read the post →</a></li>
+            <li><strong class="text-white">Soli files on GitHub.</strong> GitHub highlights the <code>.sl</code> files of this repository as Ruby and the <code>.slv</code> files as HTML+ERB. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/editor-integration">Editors →</a></li>
+        </ul>
+    </section>
+
+    <section id="v3-8-1" class="mb-16 scroll-mt-24">
+        <h2 class="text-3xl font-bold text-white mb-4">v3.8.1 <span class="text-gray-500 text-xl font-normal">&mdash; 2026-12-24</span></h2>
+        <p class="text-gray-300 leading-relaxed mb-6">Limits on what an untrusted package, archive or deeply nested value can cost, and errors where such input crashed the process.</p>
+        <h3 id="v3-8-1-language" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Language</h3>
+        <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Size of a replacement.</strong> <code>replace</code>, <code>gsub</code>, <code>replace_all</code>, <code>sub</code>, <code>Regex.replace</code> and <code>Regex.replace_all</code> raise an error you can catch when their result would pass <code>SOLI_MAX_STRING_ALLOC_BYTES</code>, 64 MiB by default. <code>text.gsub("a", params["by"])</code> could ask for more memory than the machine has, which ends the process. Raise the variable if you build larger strings this way. <a class="text-cyan-400 hover:underline" href="/docs/getting-started/configuration#hardening">Hardening →</a></li>
+            <li><strong class="text-white">Size of a spread.</strong> <code>[...a, ...b]</code> raises when the array would pass <code>SOLI_MAX_RANGE_LEN</code> elements, 16,777,216 by default. <a class="text-cyan-400 hover:underline" href="/docs/getting-started/configuration#hardening">Hardening →</a></li>
             <li><strong class="text-white">Long regular expressions.</strong> Compiled patterns over 4096 bytes have a cache of their own, of 8 entries. Up to 128 of them stayed in memory, and they pushed out the short ones. <a class="text-cyan-400 hover:underline" href="/docs/builtins/regex#def-regex-replace">Regex →</a></li>
+            <li><strong class="text-white">Deeply nested classes.</strong> More than 64 classes or modules inside each other are a parse error. They overflowed the stack, which ends the process. <a class="text-cyan-400 hover:underline" href="/docs/language/modules#module-nested-classes">Nested classes →</a></li>
+            <li><strong class="text-white">Closures nested in a list or a hash.</strong> Those given to a builtin are copied with the variables they captured. This made such calls slow on large collections, and is undone in the next version. <a class="text-cyan-400 hover:underline" href="/docs/language/functions#section-closures">Closures →</a></li>
+        </ul>
+        <h3 id="v3-8-1-security" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Security</h3>
+        <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">Deeply nested request data.</strong> The guards that recognise values sent by a client, such as the one that refuses a hash in <code>.where({...})</code>, follow a JSON body down to its last level, 512. They stopped at 64. <a class="text-cyan-400 hover:underline" href="/docs/security/defaults#on-by-default">Secure defaults →</a></li>
+            <li><strong class="text-white">Request data kept in memory.</strong> A worker no longer keeps the <code>session</code>, <code>headers</code>, <code>flash</code> and response of the last request to a rarely used route. <a class="text-cyan-400 hover:underline" href="/docs/getting-started/configuration#keeping-memory-low">Memory →</a></li>
+            <li><strong class="text-white">Package archives.</strong> <code>soli install</code> refuses a download over 64 MiB, and an archive of more than 10,000 entries, 64 MiB for one file or 256 MiB in all. <a class="text-cyan-400 hover:underline" href="/docs/language/modules#section-package-config">Packages →</a></li>
+            <li><strong class="text-white">Package sources.</strong> The host of a Git source must be <code>github.com</code> or <code>gitlab.com</code>: <code>https://example.com/github.com/a/b</code> was read as a GitHub repository. An entry of <code>soli.lock</code> whose folder is outside the package cache is refused. <a class="text-cyan-400 hover:underline" href="/docs/language/modules#section-lockfile-integrity">Lock file →</a></li>
+        </ul>
+        <h3 id="v3-8-1-builtins" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Builtins</h3>
+        <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white"><code>SOAP.to_xml</code> and <code>SOAP.wrap</code>.</strong> A name that is not valid in XML raises instead of writing a broken document, and so does a value nested more than 64 levels deep. The namespace given to <code>SOAP.wrap</code> is escaped. Names with accents or in other scripts were refused too: the next version accepts them. <a class="text-cyan-400 hover:underline" href="/docs/builtins/soap#soap-to-xml">SOAP.to_xml →</a></li>
+            <li><strong class="text-white">Zip archives.</strong> Reading one raises past 64 MiB or 10,000 entries. <a class="text-cyan-400 hover:underline" href="/docs/builtins/bytes#zip">Zip →</a></li>
+            <li><strong class="text-white"><code>Crypto.canonical_json</code>.</strong> A value nested more than 512 levels deep raises, as in <code>JSON.parse</code>. <a class="text-cyan-400 hover:underline" href="/docs/builtins/crypto#def-canonical-json">canonical_json →</a></li>
+        </ul>
+        <h3 id="v3-8-1-performance" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Performance</h3>
+        <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">Text methods.</strong> <code>casecmp</code> on ASCII text builds no copy, and <code>tr</code> and <code>squeeze</code> no longer search their list of characters for each letter. <a class="text-cyan-400 hover:underline" href="/docs/language/strings#method-casecmp">Strings →</a></li>
+            <li><strong class="text-white"><code>SOAP.call</code> in scripts.</strong> Calls made outside the server share one runtime instead of starting one each. <a class="text-cyan-400 hover:underline" href="/docs/builtins/soap#soap-call">SOAP.call →</a></li>
         </ul>
     </section>
 
@@ -89,6 +155,8 @@
         <h3 id="v3-8-0-dev-tools" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Developer tools</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Developer console.</strong> Open <code>/__soli/overview</code> under <code>--dev</code> for project health, dependencies, Git impact, CI, mutations, performance, memory, security, OpenAPI and migration checks. Filter live HTTP events, compare request replays, try API operations, run tests and browse explicitly enabled document collections. Add <code>--inspect</code> to set breakpoints, inspect variables and step through requests in the browser. Find tools with Ctrl K or ⌘ K, explore interactive charts and sort results on desktop or mobile. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/debugging#developer-console">Developer console →</a></li>
+            <li><strong class="text-white"><code>soli ci</code>.</strong> One command checks formatting, lint and types across the project, then runs the tests a change can affect in a temporary copy with a database of its own. <code>--base main</code> compares with a branch, <code>--plan</code> shows the work without doing it, and <code>--report-dir</code> writes JSON, SARIF and JUnit reports. <a class="text-cyan-400 hover:underline" href="/docs/testing#affected-tests">Affected tests and CI →</a></li>
+            <li><strong class="text-white"><code>soli test --affected</code>.</strong> It runs the specs that reach the files you changed and prints why with <code>--explain</code>. When the analysis is incomplete, the whole suite runs. <a class="text-cyan-400 hover:underline" href="/docs/testing#affected-tests">Affected tests and CI →</a></li>
             <li><strong class="text-white">Function profiles.</strong> Rank functions by sampled wall time or bytes allocated with <code>soli perf --profile run.json</code>. Compare saved profiles with <code>--compare before.json --ci</code>. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/debugging#function-profiles">Compare function profiles →</a></li>
             <li><strong class="text-white">Retained instances.</strong> Run a script with <code>--profile=retained</code> to locate surviving class instances and reference cycles. Example paths show indirect cycles through fields, collections and closures. Enforce a limit with <code>--profile-max-cycles 0</code>. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/debugging#retained-instances">Find retained instances →</a></li>
         </ul>

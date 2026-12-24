@@ -2,46 +2,76 @@
 
 ## [Unreleased]
 
+Corrections to 3.8.1 and 3.8.2 found by reviewing them, counters that stay right when transactions run at the same time, and an affected-test selection that no longer leaves out specs.
+
+### Models and databases
+
+- **Counters in concurrent transactions.** On SoliDB, `increment`, `decrement` and counter caches inside a `transaction` are one statement that waits for the row. Since 3.8.0 the row was read first, so transactions refused each other's bumps: 80 comments created by four processes could leave `comments_count` at 27. [Transactions](https://soli.solisoft.net/docs/database/models#transactions)
+- **A counter cache that loses a conflict.** When another transaction already holds the parent row, the block raises (`nothing was stored`) and rolls back. It committed without the bump. Run the block again. [Counter caches](https://soli.solisoft.net/docs/database/relationships#counter-cache)
+
+### Language
+
+- **Speed of calls that take a collection.** While a closure of the function is alive, passing an array or a hash to a builtin no longer searches everything inside it for other closures. Since 3.8.1, 200 calls of `len(rows)` on 100,000 rows could take more than a second. [Closures](https://soli.solisoft.net/docs/language/functions#section-closures)
+- **Closures in a list.** A closure passed to a builtin inside an array writes the variable it captured, as before 3.8.1. It wrote to a copy. [Closures](https://soli.solisoft.net/docs/language/functions#section-closures)
+
+### Builtins
+
+- **Names in `SOAP.to_xml`.** Names in any script are accepted again, as XML allows: `{"prénom": "Léa"}` raised since 3.8.1. A name XML refuses, such as `"first name"`, still raises. [SOAP.to_xml](https://soli.solisoft.net/docs/builtins/soap#soap-to-xml)
+- **The size limit of a PDF.** `SOLI_PDF_MAX_INFLATED_BYTES` counts streams compressed with any filter PDF knows, short names included (`/Fl` for `/FlateDecode`). A small file naming its filter that way could still take gigabytes. [PDFs you did not make](https://soli.solisoft.net/docs/builtins/pdf#def-pdf-untrusted)
+
+### Developer tools
+
+- **Specs selected by `soli ci` and `soli test --affected`.** They now include the specs that call the changed code directly (a service, a helper, a job) and those whose request path is only known at run time, such as `get(post_path(post))`. Both were left out, and a failing one could pass CI. Routes declared with `resources` or `namespace` run the full suite. [Affected tests](https://soli.solisoft.net/docs/testing#affected-tests)
+- **Comments and `soli fmt`.** After a call written without parentheses, a comment stays where it is. It moved into the arguments of the call: `belongs_to :user`, a comment, then a method. [Coverage and fallback](https://soli.solisoft.net/docs/development-tools/formatting#coverage-and-fallback)
+
 ## [3.8.2] - 2026-12-24
 
-Hot-path HTTP server performance improvements removing contention from Tokio's global timer wheel, plus a deep-dive blog post and updated home-page benchmark figures.
+Faster requests: the server no longer sets a timer for each one, and builds fewer strings for its headers and cached views.
 
-### Performance
+### HTTP server
 
-- **Sharded worker watchdog.** Replace per-request `tokio::time::timeout(RESPONSE_WAIT_TIMEOUT_SECS, response_rx)` in `await_worker` with a 64-shard 1-second `tokio::sync::watch` watchdog checking `Instant::now() >= deadline` via `send_replace`. Eliminates global timer-wheel mutex contention (`+42%` on `/json`, `+36%` on `/template`, `+61%` on `/db`, `+51%` on `/db-template` in plain release builds, `p99` down 36–38%).
-- **Static non-standard header names.** Add `static_header_name()` constants for `x-request-id`, `x-robots-tag`, `permissions-policy`, `cross-origin-opener-policy`, and `cross-origin-resource-policy` in `add_header_checked` to avoid allocating on every response.
-- **Pluck & template response cache.** Pre-convert `pluck` field names to `Vec<SoliStr>` once per query with `HashPairs::with_capacity`, and switch the per-thread template `response_cache` to a 64-entry MRU `Vec` with borrowed lookup (zero `Arc<str>` allocation for `layout`).
+- **Timeout of a stuck worker.** One task checks the 40-second limit once a second, instead of a Tokio timer per request. A request whose worker does not answer still gets its `504`, up to a second later. Two rounds against 3.8.1 on a shared 32-core machine measured 42 % and 25 % more requests per second on `/json`, 36 % and 17 % on `/template`. The two database routes gained 61 % and 51 % in the second round; in the first the machine was busy and they were slower than 3.8.1. [Request queue](https://soli.solisoft.net/docs/getting-started/configuration#http-queue-timeout)
+- **Response headers.** `X-Request-Id`, `X-Robots-Tag`, `Permissions-Policy` and the `Cross-Origin-*` policies no longer allocate their name for each response. [Secure defaults](https://soli.solisoft.net/docs/security/defaults#on-by-default)
+
+### Models and views
+
+- **`pluck` and cached views.** `pluck` prepares its field names once per query, and finding a view in the response cache copies nothing. Under 1 % more requests per second on the pages measured. [Response cache](https://soli.solisoft.net/docs/core-concepts/controllers#response-cache)
 
 ### Documentation
 
-- **Blog post.** Add *Replacing Tokio's global timer wheel from every HTTP request* (`www/docs/blog/replacing-tokio-timeout-with-a-sharded-watchdog.md`) with SVG diagram.
-- **Home page benchmarks.** Lead with the uncached DB+HTML figure (`228,622 req/s`, `p99 1.24 ms`, `9.1× Rails`) and note the query-cached figure (`278,887 req/s`) in the caption.
-- **GitHub syntax highlighting.** Map `*.sl` to `Ruby` and `*.slv` to `HTML+ERB` in `.gitattributes`.
+- **Benchmarks on the home page.** They lead with the page that queries the database each time: 228,622 requests per second, p99 1.24 ms, 9.1 times Rails. The figure with the query cache, 278,887, is in the caption. [Benchmarks](https://soli.solisoft.net/docs/getting-started/benchmarks)
+- **Blog post.** *Removing Tokio's global timer wheel from every HTTP request* tells how the timer was found and replaced. [Read the post](https://soli.solisoft.net/docs/blog/replacing-tokio-timeout-with-a-sharded-watchdog)
+- **Soli files on GitHub.** GitHub highlights the `.sl` files of this repository as Ruby and the `.slv` files as HTML+ERB. [Editors](https://soli.solisoft.net/docs/development-tools/editor-integration)
 
 ## [3.8.1] - 2026-12-24
 
-Security and performance hardening across the runtime, bytecode VM, compiler frontend, JIT, crypto, package installer, regex cache, and built-in XML/SOAP/Zip helpers.
+Limits on what an untrusted package, archive or deeply nested value can cost, and errors where such input crashed the process.
 
 ### Language
 
 - **Size of a replacement.** `replace`, `gsub`, `replace_all`, `sub`, `Regex.replace` and `Regex.replace_all` raise an error you can catch when their result would pass `SOLI_MAX_STRING_ALLOC_BYTES`, 64 MiB by default. `text.gsub("a", params["by"])` could ask for more memory than the machine has, which ends the process. Raise the variable if you build larger strings this way. [Hardening](https://soli.solisoft.net/docs/getting-started/configuration#hardening)
+- **Size of a spread.** `[...a, ...b]` raises when the array would pass `SOLI_MAX_RANGE_LEN` elements, 16,777,216 by default. [Hardening](https://soli.solisoft.net/docs/getting-started/configuration#hardening)
 - **Long regular expressions.** Compiled patterns over 4096 bytes have a cache of their own, of 8 entries. Up to 128 of them stayed in memory, and they pushed out the short ones. [Regex](https://soli.solisoft.net/docs/builtins/regex#def-regex-replace)
+- **Deeply nested classes.** More than 64 classes or modules inside each other are a parse error. They overflowed the stack, which ends the process. [Nested classes](https://soli.solisoft.net/docs/language/modules#module-nested-classes)
+- **Closures nested in a list or a hash.** Those given to a builtin are copied with the variables they captured. This made such calls slow on large collections, and is undone in the next version. [Closures](https://soli.solisoft.net/docs/language/functions#section-closures)
 
 ### Security
 
-- **Hidden classes (`HiddenClassId(0)` collision).** Start dynamically allocated hidden class IDs at `1` so the first property transition no longer overwrites the root class and causes infinite recursion.
-- **VM integer & spread safety.** Prevent `Int#downto` underflow at `i64::MIN` and enforce `max_range_len()` on `Op::Spread`.
-- **Escaping closure snapshots.** Recursively detect and clone closures nested inside arrays and hashes using memoized traversal (`O(V+E)`) without mutating caller-owned containers.
-- **Parser, compiler & runtime depth limits.** Guard nested `class`/`module` declarations (`enter_depth`/`exit_depth`) and `class_constants::resolve_with`; add `MAX_COMPILE_DEPTH = 2048` in the bytecode compiler; make `unwrap_value` iterative with a 64-step limit; guard JIT call depth against `i64::MAX`; align `taint::MAX_MARK_DEPTH` (`512 + 32`) and `Crypto.canonical_json` (`512`) with `MAX_JSON_PARSE_DEPTH`.
-- **UTF-8 & cache hardening.** Avoid byte-boundary panics when formatting `TokenKind::SdqlBlock`; recover from poisoned locks in `regex_cache`; exclude additional request-scoped globals (`session`, `headers`, `flash`, `res`, `response`) from `GlobalCache`.
-- **Package installer & archive limits.** Enforce strict URL parsing and URL-encoding in `installer.rs` (keeping schemeless and `www.` URLs working); cap downloads (64 MiB), archive entries (10,000), per-file extracted bytes (64 MiB), and total extracted bytes (256 MiB); re-canonicalize directories before creation; fail closed when `soli.lock` cache path or cache root cannot be canonicalized.
-- **SOAP & Zip hardening.** Validate XML element and attribute names in `SOAP.to_xml`, escape `namespace` in `SOAP.wrap`, propagate depth-limit errors instead of dropping XML content, and cap `Zip` archive bytes and entry counts inside `open()`.
+- **Deeply nested request data.** The guards that recognise values sent by a client, such as the one that refuses a hash in `.where({...})`, follow a JSON body down to its last level, 512. They stopped at 64. [Secure defaults](https://soli.solisoft.net/docs/security/defaults#on-by-default)
+- **Request data kept in memory.** A worker no longer keeps the `session`, `headers`, `flash` and response of the last request to a rarely used route. [Memory](https://soli.solisoft.net/docs/getting-started/configuration#keeping-memory-low)
+- **Package archives.** `soli install` refuses a download over 64 MiB, and an archive of more than 10,000 entries, 64 MiB for one file or 256 MiB in all. [Packages](https://soli.solisoft.net/docs/language/modules#section-package-config)
+- **Package sources.** The host of a Git source must be `github.com` or `gitlab.com`: `https://example.com/github.com/a/b` was read as a GitHub repository. An entry of `soli.lock` whose folder is outside the package cache is refused. [Lock file](https://soli.solisoft.net/docs/language/modules#section-lockfile-integrity)
+
+### Builtins
+
+- **`SOAP.to_xml` and `SOAP.wrap`.** A name that is not valid in XML raises instead of writing a broken document, and so does a value nested more than 64 levels deep. The namespace given to `SOAP.wrap` is escaped. Names with accents or in other scripts were refused too: the next version accepts them. [SOAP.to_xml](https://soli.solisoft.net/docs/builtins/soap#soap-to-xml)
+- **Zip archives.** Reading one raises past 64 MiB or 10,000 entries. [Zip](https://soli.solisoft.net/docs/builtins/bytes#zip)
+- **`Crypto.canonical_json`.** A value nested more than 512 levels deep raises, as in `JSON.parse`. [canonical_json](https://soli.solisoft.net/docs/builtins/crypto#def-canonical-json)
 
 ### Performance
 
-- **Core runtime.** Replace `AHasher::default()` with `HashPairs::with_capacity(8)` in JSON object parsing; wrap `HiddenClass` in `Arc` with consistent lock ordering (`transitions` → `classes`) to eliminate map cloning and TOCTOU races; drop a redundant lookup in `Environment::append_string_from`.
-- **VM & builtins.** Use `HashSet`/`HashMap` in `String#squeeze` and `String#tr`; add ASCII fast-paths for `casecmp`/`casecmp?` (preserving whole-string Unicode lowercasing); pre-size `prepend`; slice from `char_indices().next_back()` in `chop`; reuse a shared Tokio runtime for `SOAP.call` outside an active runtime.
-- **Frontend & JIT.** Walk superclasses iteratively by reference in `Type::is_assignable_to`; use `HashSet` in `resolve_interfaces` and `assigned_instance_variables`; use `std::mem::take` in `scanner.rs`; avoid duplicate `collect_bound_names` and retain final-pass `KFunc`s in `soli-native::eligibility::analyze`.
+- **Text methods.** `casecmp` on ASCII text builds no copy, and `tr` and `squeeze` no longer search their list of characters for each letter. [Strings](https://soli.solisoft.net/docs/language/strings#method-casecmp)
+- **`SOAP.call` in scripts.** Calls made outside the server share one runtime instead of starting one each. [SOAP.call](https://soli.solisoft.net/docs/builtins/soap#soap-call)
 
 ## [3.8.0] - 2026-12-23
 
@@ -91,6 +121,8 @@ Security and reliability fixes from a full review of the Rust code, and faster m
 ### Developer tools
 
 - **Developer console.** Open `/__soli/overview` under `--dev` for project health, dependencies, Git impact, CI, mutations, performance, memory, security, OpenAPI and migration checks. Filter live HTTP events, compare request replays, try API operations, run tests and browse explicitly enabled document collections. Add `--inspect` to set breakpoints, inspect variables and step through requests in the browser. Find tools with Ctrl K or ⌘ K, explore interactive charts and sort results on desktop or mobile. [Developer console](https://soli.solisoft.net/docs/development-tools/debugging#developer-console)
+- **`soli ci`.** One command checks formatting, lint and types across the project, then runs the tests a change can affect in a temporary copy with a database of its own. `--base main` compares with a branch, `--plan` shows the work without doing it, and `--report-dir` writes JSON, SARIF and JUnit reports. [Affected tests and CI](https://soli.solisoft.net/docs/testing#affected-tests)
+- **`soli test --affected`.** It runs the specs that reach the files you changed and prints why with `--explain`. When the analysis is incomplete, the whole suite runs. [Affected tests and CI](https://soli.solisoft.net/docs/testing#affected-tests)
 - **Function profiles.** Rank functions by sampled wall time or bytes allocated with `soli perf --profile run.json`. Compare saved profiles with `--compare before.json --ci`. [Compare function profiles](https://soli.solisoft.net/docs/development-tools/debugging#function-profiles)
 - **Retained instances.** Run a script with `--profile=retained` to locate surviving class instances and reference cycles. Example paths show indirect cycles through fields, collections and closures. Enforce a limit with `--profile-max-cycles 0`. [Find retained instances](https://soli.solisoft.net/docs/development-tools/debugging#retained-instances)
 

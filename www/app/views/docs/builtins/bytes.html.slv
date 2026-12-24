@@ -85,6 +85,9 @@ Zip.read(upload, "scan.tiff", {"max_size": 200 * 1024 * 1024})   # a larger entr
             <code class="text-amber-400">Zip.read</code> and <code class="text-amber-400">Zip.read_text</code> inflate at most <code class="text-amber-400">max_size</code> bytes of one entry, 32 MiB unless the call passes <code>{"max_size": n}</code>. A few kilobytes of upload can declare, or inflate to, gigabytes, so an entry past the cap is an error, not a partial read. They take any name <code class="text-amber-400">Zip.entries</code> lists, as written in the archive (<code>./readme.txt</code>, <code>docs\guide.txt</code>). A name the archive does not hold is <code>has no entry</code>; an entry that cannot be opened (encrypted, an unsupported compression) says why.
         </p>
         <p class="text-gray-400 mt-4 text-sm">
+            <code class="text-amber-400">Zip.entries</code>, <code class="text-amber-400">Zip.read</code> and <code class="text-amber-400">Zip.read_text</code> refuse an archive over 64&nbsp;MiB or with more than 10,000 entries.
+        </p>
+        <p class="text-gray-400 mt-4 text-sm">
             Names given to <code class="text-amber-400">Zip.create</code> must be relative. An empty name, a leading slash, a backslash, or an empty, <code class="text-amber-400">.</code> or <code class="text-amber-400">..</code> segment is refused. The archive is not written to disk. A size that does not fit an integer is an error. <code class="text-amber-400">Zip</code> is part of the <code class="text-amber-400">office</code> feature, which is on by default.
         </p>
     </section>

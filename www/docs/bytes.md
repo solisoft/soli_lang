@@ -59,4 +59,6 @@ Zip.read(upload, "scan.tiff", {"max_size": 200 * 1024 * 1024})   # a larger entr
 
 `Zip.read` and `Zip.read_text` inflate at most `max_size` bytes of one entry, 32 MiB unless the call passes `{"max_size": n}`. A few kilobytes of upload can declare, or inflate to, gigabytes, so an entry past the cap is an error, not a partial read. They take any name `Zip.entries` lists, as written in the archive (`./readme.txt`, `docs\guide.txt`). A name the archive does not hold is `has no entry`; an entry that cannot be opened (encrypted, an unsupported compression) says why.
 
+`Zip.entries`, `Zip.read` and `Zip.read_text` refuse an archive over 64 MiB or with more than 10,000 entries.
+
 Names given to `Zip.create` must be relative. An empty name, a leading slash, a backslash, or an empty, `.` or `..` segment is refused. The archive is not written to disk. A size that does not fit an integer is an error. `Zip` is part of the `office` feature, which is on by default.
