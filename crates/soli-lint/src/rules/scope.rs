@@ -355,6 +355,7 @@ const WELL_KNOWN_GLOBALS: &[&str] = &[
     "realtime_bus",
     "cors",
     // Request context and CSRF
+    "raw_body",
     "csrf_token",
     // Spam defences for form posts
     "spam_fields",

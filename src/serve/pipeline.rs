@@ -57,6 +57,8 @@ pub(super) struct Intake {
     pub query: Vec<(String, String)>,
     pub headers: hyper::header::HeaderMap,
     pub body: SoliStr,
+    /// See `RequestData::raw_body`.
+    pub raw_body: Option<Bytes>,
     pub body_reservation: Option<BodyReservation>,
     pub multipart_form: Option<Vec<(String, String)>>,
     pub multipart_files: Option<Vec<UploadedFile>>,
@@ -158,8 +160,8 @@ pub(super) async fn intake(
             None => return Err(Box::new(server_busy_response())),
         }
     }
-    let (body, multipart_form, multipart_files) = if method == "GET" || method == "HEAD" {
-        (SoliStr::new(), None, None)
+    let (body, raw_body, multipart_form, multipart_files) = if method == "GET" || method == "HEAD" {
+        (SoliStr::new(), None, None, None)
     } else {
         // Bounded in time as well as size: a cap on how much can arrive says
         // nothing about how long it may take, so a trickled body held a
@@ -275,7 +277,7 @@ pub(super) async fn intake(
                 // `#[allow(dead_code)]`), so every upload carried a second
                 // full copy of itself across the worker queue.
                 let (form_fields, files) = parse_multipart_body(body_bytes, ct).await;
-                (SoliStr::new(), Some(form_fields), Some(files))
+                (SoliStr::new(), None, Some(form_fields), Some(files))
             } else if ct.split(';').next().is_some_and(|t| {
                 t.trim()
                     .eq_ignore_ascii_case("application/offset+octet-stream")
@@ -289,12 +291,14 @@ pub(super) async fn intake(
                     content_type: ct.to_string(),
                     data: body_bytes,
                 };
-                (SoliStr::new(), None, Some(vec![chunk]))
+                (SoliStr::new(), None, None, Some(vec![chunk]))
             } else {
-                (body_into_string(body_bytes), None, None)
+                let (body, raw_body) = decode_body(body_bytes);
+                (body, raw_body, None, None)
             }
         } else {
-            (body_into_string(body_bytes), None, None)
+            let (body, raw_body) = decode_body(body_bytes);
+            (body, raw_body, None, None)
         }
     };
 
@@ -316,6 +320,7 @@ pub(super) async fn intake(
         query,
         headers,
         body,
+        raw_body,
         body_reservation,
         multipart_form,
         multipart_files,
@@ -477,14 +482,15 @@ fn inflate_gzip(
 }
 
 /// Decode straight into the string shared with the VM. Keep the fast UTF-8
-/// validator on the common path and only repair invalid input.
-pub(super) fn body_into_string(bytes: impl AsRef<[u8]>) -> SoliStr {
-    let body = bytes.as_ref();
-    match std::str::from_utf8(body) {
-        Ok(text) => text.into(),
-        // ignored: invalid UTF-8 is replaced in the fallback below.
-        Err(_) => String::from_utf8_lossy(body).into(),
-    }
+/// validator on the common path and only repair invalid input: the bytes then
+/// come back too, for `raw_body()`.
+pub(super) fn decode_body(body: Bytes) -> (SoliStr, Option<Bytes>) {
+    let repaired = match std::str::from_utf8(&body) {
+        Ok(text) => return (text.into(), None),
+        // ignored: what is not UTF-8 is replaced here, and kept beside.
+        Err(_) => String::from_utf8_lossy(&body).into(),
+    };
+    (repaired, Some(body))
 }
 
 /// Buffer a request body, charging the in-flight budget for the bytes as they
@@ -1279,6 +1285,7 @@ mod enqueue_tests {
             query: Vec::new(),
             headers: hyper::HeaderMap::new(),
             body: SoliStr::new(),
+            raw_body: None,
             body_reservation: None,
             multipart_form: None,
             multipart_files: None,
@@ -1451,11 +1458,11 @@ mod tests {
 
     #[test]
     fn text_body_preserves_utf8_and_replaces_invalid_sequences() {
-        assert_eq!(body_into_string(Bytes::new()).as_str(), "");
-        assert_eq!(
-            body_into_string(Bytes::from_static(b"\xc3\xa9\xff!")).as_str(),
-            "é�!"
-        );
+        let (text, raw) = decode_body(Bytes::from_static("é!".as_bytes()));
+        assert_eq!((text.as_str(), raw), ("é!", None));
+        let sent = Bytes::from_static(b"\xc3\xa9\xff!");
+        let (text, raw) = decode_body(sent.clone());
+        assert_eq!((text.as_str(), raw), ("é�!", Some(sent)));
     }
     use http_body_util::BodyExt;
 

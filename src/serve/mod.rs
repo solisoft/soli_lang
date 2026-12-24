@@ -195,6 +195,7 @@ mod tenant_writer;
 #[cfg(not(target_arch = "wasm32"))]
 mod test_session;
 mod worker_pool;
+mod ws_mailbox;
 
 pub use crate::interpreter::builtins::router::{get_controllers, set_controllers};
 pub use middleware::{
@@ -475,6 +476,9 @@ pub(crate) struct RequestData {
     /// it builds `req["headers"]`.
     pub(crate) headers: hyper::header::HeaderMap,
     pub(crate) body: crate::interpreter::value::SoliStr,
+    /// The bytes `body` was made from, when they are not UTF-8 and `body` only
+    /// approximates them. What `raw_body()` answers.
+    pub(crate) raw_body: Option<bytes::Bytes>,
     /// Slice of the aggregate in-flight body budget, held for as long as this
     /// request owns its buffered body. Dropping `RequestData` returns it, on
     /// every path including a worker panic.
@@ -1329,7 +1333,8 @@ fn run_hyper_server_worker_pool(
 
     // Bounded channels for backpressure
     let capacity_per_worker = server_constants::CAPACITY_PER_WORKER;
-    let (ws_event_tx, ws_event_rx) = channel::bounded(num_workers * capacity_per_worker);
+    let (ws_turn_tx, ws_turn_rx) =
+        channel::bounded::<Arc<WsMailbox>>(num_workers * capacity_per_worker);
     // LiveView event channel
     let (lv_event_tx, lv_event_rx): (
         channel::Sender<LiveViewEventData>,
@@ -1415,7 +1420,7 @@ fn run_hyper_server_worker_pool(
             // bump rather than a path copy.
             public_dir: Arc::new(public_dir.clone()),
             asset_cache,
-            ws_event_tx: ws_event_tx.clone(),
+            ws_turn_tx: ws_turn_tx.clone(),
             lv_event_tx: lv_event_tx.clone(),
             dev_mode,
         },
@@ -1835,7 +1840,7 @@ fn run_hyper_server_worker_pool(
         let models_dir = models_dir.clone();
         let middleware_dir = middleware_dir.clone();
         let helpers_dir = helpers_dir.clone();
-        let ws_event_rx = ws_event_rx.clone();
+        let ws_turns = (ws_turn_tx.clone(), ws_turn_rx.clone());
         let lv_event_rx = lv_event_rx.clone();
         let ws_registry = ws_registry.clone();
         let reload_tx = reload_tx.clone();
@@ -1875,7 +1880,7 @@ fn run_hyper_server_worker_pool(
                 let models_dir = models_dir.clone();
                 let middleware_dir = middleware_dir.clone();
                 let helpers_dir = helpers_dir.clone();
-                let ws_event_rx = ws_event_rx.clone();
+                let ws_turns = ws_turns.clone();
                 let lv_event_rx = lv_event_rx.clone();
                 let pinned_lv_rx = pinned_lv_rx.clone();
                 let ws_registry = ws_registry.clone();
@@ -1901,7 +1906,7 @@ fn run_hyper_server_worker_pool(
                         models_dir,
                         middleware_dir,
                         helpers_dir,
-                        ws_event_rx,
+                        ws_turns,
                         lv_event_rx,
                         pinned_lv_rx,
                         ws_registry,
@@ -1984,7 +1989,11 @@ fn worker_loop(
     _models_dir: PathBuf,
     middleware_dir: PathBuf,
     helpers_dir: PathBuf,
-    ws_event_rx: channel::Receiver<WebSocketEventData>,
+    // The sockets waiting for a worker, and the way back to the end of them.
+    (ws_turn_tx, ws_turn_rx): (
+        channel::Sender<Arc<WsMailbox>>,
+        channel::Receiver<Arc<WsMailbox>>,
+    ),
     lv_event_rx: channel::Receiver<LiveViewEventData>,
     // This worker's own LiveView queue (see `PINNED_LV_TX`); `None` on an
     // HTTP-only worker.
@@ -2139,7 +2148,7 @@ fn worker_loop(
     // Realtime workers drain these; HTTP-only workers leave them `None` so the
     // `if let Some(..)` guards below skip WS/LiveView entirely, and the `select`
     // never offers them an event channel.
-    let mut ws_event_rx_inner = realtime_enabled.then_some(ws_event_rx);
+    let mut ws_turn_rx_inner = realtime_enabled.then_some(ws_turn_rx);
     let ws_registry_inner = realtime_enabled.then_some(ws_registry);
     let mut lv_event_rx_inner = realtime_enabled.then_some(lv_event_rx);
     let mut pinned_lv_rx_inner = pinned_lv_rx.filter(|_| realtime_enabled);
@@ -2362,16 +2371,20 @@ fn worker_loop(
         // were already waiting. BATCH_SIZE caps the drain so HTTP still gets
         // its turn.
         if let (Some(ref mut rx), Some(_registry)) =
-            (ws_event_rx_inner.as_mut(), ws_registry_inner.as_ref())
+            (ws_turn_rx_inner.as_mut(), ws_registry_inner.as_ref())
         {
-            for _ in 0..server_constants::BATCH_SIZE {
+            let mut handled = 0;
+            while handled < server_constants::BATCH_SIZE {
                 match rx.try_recv() {
-                    Ok(data) => {
-                        handle_websocket_event_caught(interpreter, &data, &runtime_handle);
+                    Ok(mailbox) => {
+                        // At least one, so that this loop ends.
+                        handled += 1.max(mailbox.run(&ws_turn_tx, |data| {
+                            handle_websocket_event_caught(interpreter, data, &runtime_handle);
+                        }));
                     }
                     Err(channel::TryRecvError::Empty) => break,
                     Err(channel::TryRecvError::Disconnected) => {
-                        ws_event_rx_inner = None;
+                        ws_turn_rx_inner = None;
                         break;
                     }
                 }
@@ -2452,7 +2465,7 @@ fn worker_loop(
                 .filter(|s| s.running() > 0)
                 .map(|s| s.ready().clone());
             let ready_idx = ready_rx.as_ref().map(|rx| sel.recv(rx));
-            let ws_idx = ws_event_rx_inner
+            let ws_idx = ws_turn_rx_inner
                 .as_ref()
                 .filter(|_| ws_registry_inner.is_some())
                 .map(|rx| sel.recv(rx));
@@ -2511,9 +2524,11 @@ fn worker_loop(
                         }
                     }
                 } else if Some(idx) == ws_idx {
-                    if let Some(ref rx) = ws_event_rx_inner {
-                        if let Ok(data) = oper.recv(rx) {
-                            handle_websocket_event_caught(interpreter, &data, &runtime_handle);
+                    if let Some(ref rx) = ws_turn_rx_inner {
+                        if let Ok(mailbox) = oper.recv(rx) {
+                            mailbox.run(&ws_turn_tx, |data| {
+                                handle_websocket_event_caught(interpreter, data, &runtime_handle);
+                            });
                         }
                     }
                 } else if Some(idx) == lv_idx {
@@ -2536,12 +2551,21 @@ fn worker_loop(
     }
 }
 
+/// One socket's events waiting for a worker.
+type WsMailbox = ws_mailbox::Mailbox<WebSocketEventData>;
+
+/// What a client sent.
+enum WsPayload {
+    Text(String),
+    Binary(Vec<u8>),
+}
+
 /// Data for WebSocket events sent to the interpreter thread.
 struct WebSocketEventData {
     path: String,
     connection_id: Uuid,
     event_type: String,
-    message: Option<String>,
+    message: Option<WsPayload>,
     channel: Option<String>,
     /// The socket's identity, captured once at the upgrade.
     ///
@@ -2622,7 +2646,7 @@ struct TenantRuntime {
     reload_tx: Option<broadcast::Sender<()>>,
     public_dir: Arc<PathBuf>,
     asset_cache: asset_cache::AssetCache,
-    ws_event_tx: channel::Sender<WebSocketEventData>,
+    ws_turn_tx: channel::Sender<Arc<WsMailbox>>,
     lv_event_tx: channel::Sender<LiveViewEventData>,
     dev_mode: bool,
 }
@@ -2643,7 +2667,7 @@ async fn handle_hyper_request(
         reload_tx,
         public_dir,
         asset_cache,
-        ws_event_tx,
+        ws_turn_tx,
         lv_event_tx,
         dev_mode,
     } = runtime;
@@ -2752,7 +2776,7 @@ async fn handle_hyper_request(
             raw_query.as_deref(),
             peer_addr,
             reload_tx.as_ref(),
-            ws_event_tx,
+            ws_turn_tx,
             lv_event_tx,
         )
         .await;
@@ -2971,6 +2995,7 @@ async fn handle_hyper_request(
         query,
         headers,
         body,
+        raw_body,
         body_reservation,
         multipart_form,
         multipart_files,
@@ -2997,6 +3022,7 @@ async fn handle_hyper_request(
         query,
         headers,
         body,
+        raw_body,
         body_reservation,
         multipart_form,
         multipart_files,
@@ -3242,7 +3268,10 @@ fn handle_websocket_event(
     // Nor under the `reading` role a `GET` left on this worker.
     crate::db::roles::clear();
 
-    // Clone connection_id for use in async spawns
+    // Everything this event does to the registry is waited for (`block_on`):
+    // the next event of this socket runs once this function returns, and must
+    // find its joins, leaves and broadcasts done, in that order. Tasks of their
+    // own would race each other. Nothing here waits for a client.
     let connection_id = data.connection_id;
     let connection_id_str = connection_id.to_string();
 
@@ -3251,7 +3280,7 @@ fn handle_websocket_event(
         let registry = crate::serve::websocket::get_ws_registry();
         let registry_clone = registry.clone();
         let tenant_id = crate::serve::tenant::current_id();
-        runtime_handle.spawn(async move {
+        runtime_handle.block_on(async move {
             // Untrack all presences for this connection
             let untracked = registry_clone.untrack_all(&connection_id).await;
 
@@ -3334,11 +3363,18 @@ fn handle_websocket_event(
         Value::String(connection_id_str.clone().into()),
     );
 
-    if let Some(ref msg) = data.message {
-        event_map.insert(
-            HashKey::String("message".into()),
-            Value::String(msg.clone().into()),
-        );
+    if let Some(ref payload) = data.message {
+        let message = match payload {
+            WsPayload::Text(text) => Value::String(text.as_str().into()),
+            WsPayload::Binary(bytes) => match soli_stdlib::bytes::from_slice(bytes) {
+                Ok(message) => message,
+                Err(e) => {
+                    eprintln!("[WS] binary message dropped: {e}");
+                    return;
+                }
+            },
+        };
+        event_map.insert(HashKey::String("message".into()), message);
     }
 
     if let Some(ref channel) = data.channel {
@@ -3388,7 +3424,7 @@ fn handle_websocket_event(
             if let Some(ref channel) = action.join {
                 let registry_clone = registry.clone();
                 let channel_clone = channel.clone();
-                runtime_handle.spawn(async move {
+                runtime_handle.block_on(async move {
                     registry_clone
                         .join_channel(&connection_id, &channel_clone)
                         .await;
@@ -3399,7 +3435,7 @@ fn handle_websocket_event(
             if let Some(ref channel) = action.leave {
                 let registry_clone = registry.clone();
                 let channel_clone = channel.clone();
-                runtime_handle.spawn(async move {
+                runtime_handle.block_on(async move {
                     registry_clone
                         .leave_channel(&connection_id, &channel_clone)
                         .await;
@@ -3417,21 +3453,16 @@ fn handle_websocket_event(
             // registry's global lock to look the sender up again, so every
             // echo paid a spawn, a contended lock and a second wake — and two
             // replies in a row raced each other through separate tasks.
-            if let Some(ref msg) = action.send {
+            if let Some(message) = action.send {
                 // `Outbox::send` spawns when the queue is full.
                 let _runtime = runtime_handle.enter();
-                data.outbox.send(tungstenite::Message::text(msg.clone()));
+                data.outbox.send(message);
             }
 
             // Process broadcast_room action: fan the payload out to everyone in
             // the connection's most-recently-joined room (sender included — the
-            // client filters its own echo). When the SAME return also carries a
-            // `join`, that channel is the most recent one and we use it directly
-            // (the async join above may not have landed in the registry yet);
-            // otherwise we look up the connection's current rooms. Previously
-            // this only fired when `join` was present in the same return, so a
-            // bare `{ "broadcast_room": ... }` (e.g. a move frame after the
-            // initial join) was silently dropped.
+            // client filters its own echo): the `join` of the SAME return when
+            // there is one, otherwise the last of the rooms it is in.
             //
             // The room is resolved here, from this connection's own rooms;
             // the other processes receive it as a named channel.
@@ -3440,7 +3471,7 @@ fn handle_websocket_event(
                 let msg_clone = msg.clone();
                 let join_channel = action.join.clone();
                 let tenant = crate::serve::tenant::current_id();
-                runtime_handle.spawn(async move {
+                runtime_handle.block_on(async move {
                     let target = match join_channel {
                         Some(channel) => Some(channel),
                         None => registry_clone.most_recent_channel(&connection_id).await,
@@ -3476,7 +3507,7 @@ fn handle_websocket_event(
             if let Some(ref reason) = action.close {
                 let registry_clone = registry.clone();
                 let reason_clone = reason.clone();
-                runtime_handle.spawn(async move {
+                runtime_handle.block_on(async move {
                     registry_clone.close(&connection_id, &reason_clone).await;
                 });
             }
@@ -3490,7 +3521,7 @@ fn handle_websocket_event(
                     let registry_clone = registry.clone();
                     let meta = track_meta.clone();
                     let tenant_id = crate::serve::tenant::current_id();
-                    runtime_handle.spawn(async move {
+                    runtime_handle.block_on(async move {
                         let (is_new_user, presence_meta) = registry_clone
                             .track(&connection_id, &channel, &user_id, meta)
                             .await;
@@ -3537,7 +3568,7 @@ fn handle_websocket_event(
                 let registry_clone = registry.clone();
                 let channel_clone = channel.clone();
                 let tenant_id = crate::serve::tenant::current_id();
-                runtime_handle.spawn(async move {
+                runtime_handle.block_on(async move {
                     if let Some((was_last, meta)) =
                         registry_clone.untrack(&connection_id, &channel_clone).await
                     {
@@ -3576,7 +3607,7 @@ fn handle_websocket_event(
                 if let (Some(channel), Some(state)) = (channel, state) {
                     let registry_clone = registry.clone();
                     let tenant_id = crate::serve::tenant::current_id();
-                    runtime_handle.spawn(async move {
+                    runtime_handle.block_on(async move {
                         if let Some(updated_meta) = registry_clone
                             .set_presence(&connection_id, &channel, &state)
                             .await
@@ -7334,6 +7365,7 @@ end
             query: Vec::new(),
             headers: make_headers(headers),
             body: body.into(),
+            raw_body: None,
             multipart_form,
             multipart_files: None,
             peer_ip: "127.0.0.1".to_string(),

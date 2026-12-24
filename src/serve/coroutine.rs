@@ -287,6 +287,14 @@ struct Done {
 
 type Task = Coroutine<(), (), Done, DefaultStack>;
 
+/// `body`, which the build refuses if `corosensei` would refuse it when a
+/// request starts: it panics on more than 1 KiB, and that is every request of
+/// a route that waits.
+fn transferable<F>(body: F) -> F {
+    const { assert!(size_of::<F>() <= 1024) };
+    body
+}
+
 /// The coroutines of one worker.
 pub(crate) struct Scheduler {
     max: usize,
@@ -393,7 +401,8 @@ impl Scheduler {
                 }
             },
         };
-        let task = Coroutine::with_stack(stack, move |yielder: &CoYielder, ()| {
+        let data = Box::new(data);
+        let body = move |yielder: &CoYielder, ()| {
             CURRENT.with(|c| {
                 c.set(Some(Current {
                     yielder: yielder as *const CoYielder,
@@ -404,10 +413,11 @@ impl Scheduler {
             // (the initial values) or what the last finished one left, as
             // between two requests without coroutines: the request path
             // resets what it reads.
-            super::dispatch_http_request(&mut shell, &mut vm, data, dev_mode);
+            super::dispatch_http_request(&mut shell, &mut vm, *data, dev_mode);
             CURRENT.with(|c| c.set(None));
             Done { vm: vm.take() }
-        });
+        };
+        let task = Coroutine::with_stack(stack, transferable(body));
         self.tasks.insert(id, task);
         self.resume(id, worker_vm);
     }

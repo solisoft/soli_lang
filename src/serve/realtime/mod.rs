@@ -34,6 +34,7 @@ use std::sync::OnceLock;
 use serde::{Deserialize, Serialize};
 
 use crate::serve::tenant::{self, TenantId, TenantValue};
+use crate::serve::websocket::run_in_order;
 
 /// Version of the envelope format; a receiver ignores any other.
 pub const ENVELOPE_VERSION: u32 = 1;
@@ -185,11 +186,9 @@ pub fn deliver_local(target: &Target, message: &str) -> usize {
             0
         }
         Target::WsAll => {
-            if let Some(handle) = crate::serve::websocket::try_runtime_handle() {
-                let registry = crate::serve::websocket::get_ws_registry();
-                let message = message.to_string();
-                handle.spawn(async move { registry.broadcast_all(&message).await });
-            }
+            let registry = crate::serve::websocket::get_ws_registry();
+            let message = message.to_string();
+            run_in_order(async move { registry.broadcast_all(&message).await });
             0
         }
         Target::Sse { channel, event } => broadcast_sse(channel, message, event.as_deref()),
@@ -200,31 +199,27 @@ pub fn deliver_local(target: &Target, message: &str) -> usize {
             let Ok(id) = conn.parse::<uuid::Uuid>() else {
                 return 0;
             };
-            if let Some(handle) = crate::serve::websocket::try_runtime_handle() {
-                let registry = crate::serve::websocket::get_ws_registry();
-                let message = message.to_string();
-                let close = matches!(target, Target::WsClose { .. });
-                // An id this process does not hold is somebody else's.
-                handle.spawn(async move {
-                    if close {
-                        registry.close(&id, &message).await;
-                    } else {
-                        let _ = registry.send_to(&id, &message).await;
-                    }
-                });
-            }
+            let registry = crate::serve::websocket::get_ws_registry();
+            let message = message.to_string();
+            let close = matches!(target, Target::WsClose { .. });
+            // An id this process does not hold is somebody else's.
+            run_in_order(async move {
+                if close {
+                    registry.close(&id, &message).await;
+                } else {
+                    let _ = registry.send_to(&id, &message).await;
+                }
+            });
             0
         }
     }
 }
 
 fn ws_to_channel(channel: &str, message: &str) {
-    if let Some(handle) = crate::serve::websocket::try_runtime_handle() {
-        let registry = crate::serve::websocket::get_ws_registry();
-        let channel = channel.to_string();
-        let message = message.to_string();
-        handle.spawn(async move { registry.broadcast_to_channel(&channel, &message).await });
-    }
+    let registry = crate::serve::websocket::get_ws_registry();
+    let channel = channel.to_string();
+    let message = message.to_string();
+    run_in_order(async move { registry.broadcast_to_channel(&channel, &message).await });
 }
 
 /// Deliver here, then publish for the other processes unless `local_only`.

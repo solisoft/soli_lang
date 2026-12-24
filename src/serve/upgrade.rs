@@ -38,7 +38,8 @@ use crate::live::socket::{
 use super::tenant::TenantCell;
 use super::{
     box_full, full, header_str, server_constants, LiveViewEventData, ResponseBody,
-    WebSocketConnection, WebSocketContext, WebSocketEventData, WebSocketRegistry,
+    WebSocketConnection, WebSocketContext, WebSocketEventData, WebSocketRegistry, WsMailbox,
+    WsPayload,
 };
 
 /// Every socket the binary knows how to open. Called only for a request that
@@ -53,7 +54,7 @@ pub(super) async fn handle(
     #[cfg_attr(not(feature = "eui"), allow(unused_variables))] raw_query: Option<&str>,
     peer_addr: SocketAddr,
     reload_tx: Option<&broadcast::Sender<()>>,
-    ws_event_tx: &channel::Sender<WebSocketEventData>,
+    ws_turn_tx: &channel::Sender<Arc<WsMailbox>>,
     lv_event_tx: &channel::Sender<LiveViewEventData>,
 ) -> Result<Response<ResponseBody>, hyper::Error> {
     // Handle live reload WebSocket endpoint
@@ -229,7 +230,7 @@ pub(super) async fn handle(
             ws_registry,
             path.to_string(),
             path_params,
-            ws_event_tx.clone(),
+            ws_turn_tx.clone(),
             peer_addr.ip(),
         )
         .await
@@ -495,7 +496,7 @@ async fn handle_websocket_upgrade(
     ws_registry: Arc<WebSocketRegistry>,
     path: String,
     path_params: HashMap<String, String>,
-    ws_event_tx: channel::Sender<WebSocketEventData>,
+    ws_turn_tx: channel::Sender<Arc<WsMailbox>>,
     peer: std::net::IpAddr,
 ) -> Result<Response<ResponseBody>, hyper::Error> {
     // Check if this is a valid WebSocket upgrade request
@@ -555,7 +556,7 @@ async fn handle_websocket_upgrade(
 
     // Spawn a task to handle the WebSocket connection
     let ws_registry = ws_registry.clone();
-    let ws_event_tx = ws_event_tx.clone();
+    let ws_turn_tx = ws_turn_tx.clone();
     let path = path.clone();
 
     super::tenant::spawn(async move {
@@ -584,6 +585,9 @@ async fn handle_websocket_upgrade(
 
         ws_registry.register(connection).await;
 
+        // What this socket sends is handled in this order, one at a time.
+        let mailbox = WsMailbox::new();
+
         // Send connect event
         let connect_event = WebSocketEventData {
             path: path.clone(),
@@ -594,7 +598,7 @@ async fn handle_websocket_upgrade(
             context: ws_context.clone(),
             outbox: outbox.clone(),
         };
-        if !enqueue_event(&ws_event_tx, connect_event).await {
+        if !post_event(&mailbox, &ws_turn_tx, connect_event, None).await {
             eprintln!("[WS] realtime queue saturated, dropping connection {connection_id}");
             ws_registry.unregister(&connection_id).await;
             return;
@@ -634,10 +638,13 @@ async fn handle_websocket_upgrade(
             };
             match msg_result {
                 Ok(msg) => {
-                    if msg.is_close() {
-                        break;
-                    }
-                    if msg.is_text() || msg.is_binary() {
+                    let payload = match msg {
+                        tungstenite::Message::Close(_) => break,
+                        tungstenite::Message::Text(text) => Some(WsPayload::Text(text)),
+                        tungstenite::Message::Binary(bytes) => Some(WsPayload::Binary(bytes)),
+                        _ => None,
+                    };
+                    if let Some(payload) = payload {
                         // Per-connection budget: one socket must not be able to
                         // monopolise the shared realtime queue.
                         if !rate_limiter.allow() {
@@ -646,22 +653,24 @@ async fn handle_websocket_upgrade(
                             );
                             break;
                         }
-                        if let Ok(text) = msg.to_text() {
-                            let msg_event = WebSocketEventData {
-                                path: path.clone(),
-                                connection_id,
-                                event_type: "message".to_string(),
-                                message: Some(text.to_string()),
-                                channel: None,
-                                context: ws_context.clone(),
-                                outbox: outbox.clone(),
-                            };
-                            if !enqueue_event(&ws_event_tx, msg_event).await {
-                                eprintln!(
-                                    "[WS] realtime queue saturated, closing connection {connection_id}"
-                                );
-                                break;
-                            }
+                        let size = match &payload {
+                            WsPayload::Text(text) => text.len(),
+                            WsPayload::Binary(bytes) => bytes.len(),
+                        };
+                        let msg_event = WebSocketEventData {
+                            path: path.clone(),
+                            connection_id,
+                            event_type: "message".to_string(),
+                            message: Some(payload),
+                            channel: None,
+                            context: ws_context.clone(),
+                            outbox: outbox.clone(),
+                        };
+                        if !post_event(&mailbox, &ws_turn_tx, msg_event, Some(size)).await {
+                            eprintln!(
+                                "[WS] realtime queue saturated, closing connection {connection_id}"
+                            );
+                            break;
                         }
                     }
                 }
@@ -681,7 +690,7 @@ async fn handle_websocket_upgrade(
             context: ws_context.clone(),
             outbox: outbox.clone(),
         };
-        enqueue_event(&ws_event_tx, disconnect_event).await;
+        post_event(&mailbox, &ws_turn_tx, disconnect_event, None).await;
 
         ws_registry.unregister(&connection_id).await;
         write_task.abort();
@@ -777,6 +786,25 @@ pub(super) fn admit_websocket(
 /// included. `try_send` with an async sleep keeps the thread free; when the
 /// queue stays full past the deadline we shed the connection instead.
 async fn enqueue_event<T>(tx: &channel::Sender<T>, event: T) -> bool {
+    enqueue_with(event, |event| tx.try_send(event)).await
+}
+
+/// [`enqueue_event`] for a WebSocket, whose events wait in its own mailbox.
+/// `size` as in `Mailbox::try_post`.
+#[allow(clippy::result_large_err)] // what did not fit comes back whole
+async fn post_event(
+    mailbox: &Arc<WsMailbox>,
+    turns: &channel::Sender<Arc<WsMailbox>>,
+    event: WebSocketEventData,
+    size: Option<usize>,
+) -> bool {
+    enqueue_with(event, |event| mailbox.try_post(event, size, turns)).await
+}
+
+async fn enqueue_with<T>(
+    event: T,
+    mut try_send: impl FnMut(T) -> Result<(), channel::TrySendError<T>>,
+) -> bool {
     let deadline = tokio::time::Instant::now()
         + Duration::from_secs(server_constants::ws_enqueue_timeout_secs());
     let mut pending = Some(event);
@@ -784,7 +812,7 @@ async fn enqueue_event<T>(tx: &channel::Sender<T>, event: T) -> bool {
         let Some(data) = pending.take() else {
             return false;
         };
-        match tx.try_send(data) {
+        match try_send(data) {
             Ok(()) => return true,
             Err(crossbeam_channel::TrySendError::Full(returned)) => {
                 if tokio::time::Instant::now() >= deadline {

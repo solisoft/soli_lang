@@ -117,6 +117,27 @@ pub fn register_bytes_class(env: &mut Environment) {
     env.define("Bytes".to_string(), Value::Class(class));
 }
 
+/// A `Bytes` holding `bytes`, for a builtin that returns binary data.
+pub fn from_slice(bytes: &[u8]) -> Result<Value, String> {
+    instance(&STANDARD.encode(bytes))
+}
+
+/// What a `Bytes` holds, or `None` for any other value.
+pub fn contents(value: &Value) -> Option<Vec<u8>> {
+    let Value::Instance(inst) = value else {
+        return None;
+    };
+    let inst = inst.borrow();
+    if inst.class.name != "Bytes" {
+        return None;
+    }
+    match inst.get(FIELD) {
+        // ignored: only this module writes the field, from its own encoder.
+        Some(Value::String(encoded)) => decode_standard(&encoded).ok(),
+        _ => None,
+    }
+}
+
 fn instance(encoded: &str) -> Result<Value, String> {
     let class = bytes_class()?;
     let mut inst = Instance::new(class);

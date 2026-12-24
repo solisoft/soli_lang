@@ -24,6 +24,10 @@ use crate::interpreter::value::{stringify_to_string, HashKey, HashPairs, Value};
 fn action_payload_to_string(value: &Value) -> Option<String> {
     match value {
         Value::String(s) => Some(s.clone().to_string()),
+        other if soli_stdlib::bytes::contents(other).is_some() => {
+            eprintln!("[WS] a broadcast is text: a Bytes goes to one client, with \"send\"");
+            None
+        }
         other => stringify_to_string(other).ok(),
     }
 }
@@ -581,6 +585,13 @@ impl WebSocketRegistry {
             outbox.send(Message::text(message));
         }
         Ok(())
+    }
+
+    /// Send a binary frame to a specific connection, if it is still there.
+    pub async fn send_binary(&self, id: &Uuid, bytes: Vec<u8>) {
+        if let Some(outbox) = self.outbox(id).await {
+            outbox.send(Message::Binary(bytes));
+        }
     }
 
     async fn outbox(&self, id: &Uuid) -> Option<Outbox> {
@@ -1358,8 +1369,9 @@ pub struct WebSocketHandlerAction {
     pub join: Option<String>,
     /// Leave a channel
     pub leave: Option<String>,
-    /// Send a message to this client
-    pub send: Option<String>,
+    /// Send a message to this client: a `Bytes` as a binary frame, anything
+    /// else as a text one
+    pub send: Option<Message>,
     /// Broadcast to all clients
     pub broadcast: Option<String>,
     /// Broadcast to a channel
@@ -1422,7 +1434,10 @@ impl WebSocketHandlerAction {
                             }
                         }
                         "send" => {
-                            action.send = action_payload_to_string(v);
+                            action.send = match soli_stdlib::bytes::contents(v) {
+                                Some(bytes) => Some(Message::Binary(bytes)),
+                                None => action_payload_to_string(v).map(Message::Text),
+                            };
                         }
                         "broadcast" => {
                             action.broadcast = action_payload_to_string(v);
@@ -1601,6 +1616,27 @@ pub fn get_runtime_handle() -> &'static tokio::runtime::Handle {
 /// contexts (scripts, tests) instead of panicking.
 pub fn try_runtime_handle() -> Option<&'static tokio::runtime::Handle> {
     WS_RUNTIME_HANDLE.get()
+}
+
+/// Run `work` on the server's runtime and wait for it, so that two sends in a
+/// row arrive in that order: tasks of their own would race each other. `work`
+/// waits for the registry's locks, never for a client.
+///
+/// A thread that is running a task of the runtime must not block: there `work`
+/// is a task, and only follows what that thread waits for. Does nothing when no
+/// server runs in this process.
+pub fn run_in_order<F>(work: F)
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    let Some(handle) = try_runtime_handle() else {
+        return;
+    };
+    if tokio::runtime::Handle::try_current().is_ok() {
+        handle.spawn(work);
+    } else {
+        handle.block_on(work);
+    }
 }
 
 crate::request_local! {
@@ -2533,7 +2569,27 @@ mod tests {
 
         let action = WebSocketHandlerAction::from_value(&value);
         assert_eq!(action.join, Some("room:lobby".to_string()));
-        assert_eq!(action.send, Some("Welcome!".to_string()));
+        assert_eq!(action.send, Some(Message::text("Welcome!")));
+    }
+
+    #[test]
+    fn a_bytes_is_sent_as_a_binary_frame_and_never_broadcast() -> Result<(), String> {
+        soli_stdlib::bytes::register_bytes_class(
+            &mut crate::interpreter::environment::Environment::new(),
+        );
+        let sent = vec![0, 159, 255];
+        let mut hash = HashPairs::default();
+        for action in ["send", "broadcast", "broadcast_room"] {
+            hash.insert(
+                HashKey::String(action.into()),
+                soli_stdlib::bytes::from_slice(&sent)?,
+            );
+        }
+        let action = WebSocketHandlerAction::from_value(&Value::Hash(Rc::new(RefCell::new(hash))));
+        assert_eq!(action.send, Some(Message::Binary(sent)));
+        assert_eq!(action.broadcast, None);
+        assert_eq!(action.broadcast_room, None);
+        Ok(())
     }
 }
 

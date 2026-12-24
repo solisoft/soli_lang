@@ -213,11 +213,29 @@ end
 | `query` | Hash | Query string parameters |
 | `all` | Hash | Unified parameters (route + query + body) |
 | `headers` | Hash | HTTP headers |
-| `body` | String | Raw request body |
+| `body` | String/Null | Request body as text, `nil` when empty. For a binary body, use [`raw_body()`](#raw-body) |
 | `json` | Any/Null | Parsed JSON body |
 | `form` | Hash/Null | Parsed form data |
 | `files` | Array | Uploaded files |
 | `cookies` | Hash | Parsed cookies from the `Cookie` header |
+
+<a id="raw-body"></a>
+### raw_body()
+
+`req["body"]` is text: a byte that is not UTF-8 is replaced in it. `raw_body()` returns the body as it arrived, in a [`Bytes`](bytes.md). A response whose `body` is a `Bytes` is sent as it is, as `application/octet-stream` unless you give a `Content-Type`.
+
+```soli
+# POST /echo
+def echo
+  {
+    "status": 200,
+    "headers": {"Content-Type": "application/octet-stream"},
+    "body": raw_body()
+  }
+end
+```
+
+An empty body gives an empty `Bytes`. It is `nil` outside a request, and for a multipart form: its files are in `req["files"]`.
 
 ### Parameter Access Patterns
 

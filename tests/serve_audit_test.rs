@@ -20,6 +20,7 @@ get("/me", "home#me")
 post("/post", "home#me")
 get("/visit", "home#visit")
 post("/gz", "home#gz")
+post("/raw", "home#raw")
 get("/clients", "home#clients")
 get("/mklogo", "home#mklogo")
 get("/enqueue", "home#enqueue")
@@ -27,6 +28,9 @@ uploads("logos", "pic")
 router_websocket("/ws/chat", "chat#handle")
 router_websocket("/ws/room/:room_id", "chat#room")
 router_websocket("/ws/room/lobby", "chat#lobby")
+router_websocket("/ws/echo", "chat#echo")
+router_websocket("/ws/burst", "chat#burst")
+router_websocket("/ws/rooms", "chat#rooms")
 "#;
 
 const HOME: &str = r#"class HomeController < Controller
@@ -73,6 +77,11 @@ const HOME: &str = r#"class HomeController < Controller
     render_json({"n": req["body"].length})
   end
 
+  # POST /raw
+  def raw
+    { "status": 200, "body": raw_body() ?? "read as files" }
+  end
+
   # GET /clients
   def clients
     render_text(str(Channel.count))
@@ -105,6 +114,35 @@ end
 def lobby(event)
   return {} if event["type"] == "disconnect"
   { "send": "the lobby" }
+end
+
+# The first of a burst takes the longest.
+def echo(event)
+  return {} unless event["type"] == "message"
+
+  sleep(0.2) if event["message"] == "0"
+  { "send": event["message"] }
+end
+
+def burst(event)
+  return { "join": "burst" } if event["type"] == "connect"
+  return {} unless event["type"] == "message"
+
+  50.times { |i| Channel.send(event["connection_id"], "sent #{i}") }
+  50.times { |i| Channel.broadcast_room("burst", "room #{i}") }
+  Channel.send(event["connection_id"], Bytes.from_array([0, 159, 255]))
+  {}
+end
+
+# "+name" joins a room, "-name" leaves it, the rest goes to the last joined.
+def rooms(event)
+  return {} unless event["type"] == "message"
+
+  message = event["message"]
+  return { "join": message.replace("+", "") } if message.starts_with?("+")
+  return { "leave": message.replace("-", "") } if message.starts_with?("-")
+
+  { "broadcast_room": message }
 end
 "#;
 
@@ -390,6 +428,116 @@ fn a_websocket_route_takes_path_parameters() -> Outcome {
     let mut lobby = socket(&server, "/ws/room/lobby")?;
     assert_eq!(lobby.read()?.to_text()?, "the lobby");
     assert!(socket(&server, "/ws/room/7/more").is_err());
+    Ok(())
+}
+
+// ---------- order and bytes, on sockets and in bodies ----------
+
+/// One socket's messages ran on several workers at once, and the replies came
+/// back in whichever order the handlers finished.
+#[test]
+fn the_messages_of_a_socket_are_answered_in_order() -> Outcome {
+    let dir = app()?;
+    let server = serve(dir.path(), &[("SOLI_WS_MAX_MESSAGES_PER_SEC", "0")])?;
+    let mut echo = socket(&server, "/ws/echo")?;
+    let mut other = socket(&server, "/ws/echo")?;
+    for n in 0..200 {
+        echo.send(tungstenite::Message::text(n.to_string()))?;
+    }
+    // The slow message holds up its own socket only.
+    let started = Instant::now();
+    other.send(tungstenite::Message::text("quick"))?;
+    assert_eq!(other.read()?.to_text()?, "quick");
+    assert!(
+        started.elapsed() < Duration::from_millis(150),
+        "waited {:?} behind another socket",
+        started.elapsed()
+    );
+    for n in 0..200 {
+        assert_eq!(echo.read()?.to_text()?, n.to_string());
+    }
+    Ok(())
+}
+
+#[test]
+fn what_a_handler_sends_arrives_in_the_order_it_was_sent() -> Outcome {
+    let dir = app()?;
+    let server = serve(dir.path(), &[])?;
+    let mut burst = socket(&server, "/ws/burst")?;
+    for _ in 0..5 {
+        burst.send(tungstenite::Message::text("go"))?;
+        for n in 0..50 {
+            assert_eq!(burst.read()?.to_text()?, format!("sent {n}"));
+        }
+        for n in 0..50 {
+            assert_eq!(burst.read()?.to_text()?, format!("room {n}"));
+        }
+        assert_eq!(
+            burst.read()?,
+            tungstenite::Message::Binary(vec![0, 159, 255])
+        );
+    }
+
+    // Each message finds the joins and leaves of the ones before it done.
+    let mut rooms = socket(&server, "/ws/rooms")?;
+    for n in 0..50 {
+        for message in [
+            format!("+room {n}"),
+            format!("in {n}"),
+            format!("-room {n}"),
+        ] {
+            rooms.send(tungstenite::Message::text(message))?;
+        }
+        rooms.send(tungstenite::Message::text("to nobody"))?;
+    }
+    for n in 0..50 {
+        assert_eq!(rooms.read()?.to_text()?, format!("in {n}"));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_binary_message_reaches_the_handler_and_comes_back_binary() -> Outcome {
+    let dir = app()?;
+    let server = serve(dir.path(), &[])?;
+    let mut echo = socket(&server, "/ws/echo")?;
+    let every_byte: Vec<u8> = (0..=255).collect();
+    // The last one is valid UTF-8, and a binary message all the same.
+    for sent in [every_byte, Vec::new(), b"plain".to_vec()] {
+        echo.send(tungstenite::Message::Binary(sent.clone()))?;
+        assert_eq!(echo.read()?, tungstenite::Message::Binary(sent));
+    }
+    Ok(())
+}
+
+#[test]
+fn raw_body_gives_the_request_back_byte_for_byte() -> Outcome {
+    let dir = app()?;
+    let server = serve(dir.path(), &[])?;
+    let every_byte: Vec<u8> = (0..=255).cycle().take(100_000).collect();
+    for sent in [&every_byte[..], "déjà".as_bytes(), b"{\"a\": 1}", b""] {
+        let answer = ureq::post(&server.url("/raw"))
+            .set("Content-Type", "application/octet-stream")
+            .send_bytes(sent)?;
+        let content_type = answer.header("content-type").map(str::to_string);
+        let mut got = Vec::new();
+        answer.into_reader().read_to_end(&mut got)?;
+        assert!(
+            got == sent,
+            "{} bytes came back as {}",
+            sent.len(),
+            got.len()
+        );
+        if !sent.is_empty() {
+            assert_eq!(content_type.as_deref(), Some("application/octet-stream"));
+        }
+    }
+
+    let form = "--b\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--b--\r\n";
+    let answer = ureq::post(&server.url("/raw"))
+        .set("Content-Type", "multipart/form-data; boundary=b")
+        .send_string(form)?;
+    assert_eq!(answer.into_string()?, "read as files");
     Ok(())
 }
 

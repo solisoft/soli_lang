@@ -132,7 +132,7 @@ end</code></pre>
             </div>
             <div class="p-4 rounded-xl bg-white/5 border border-white/10">
                 <code class="text-orange-300 font-bold">message</code>
-                <p class="text-sm text-gray-400 mt-2">Text payload sent by the client (only set when <code>type == "message"</code>).</p>
+                <p class="text-sm text-gray-400 mt-2">What the client sent (only set when <code>type == "message"</code>): a <code>String</code>, or a <a href="/docs/builtins/bytes#bytes" class="text-cyan-400 hover:underline"><code>Bytes</code></a> for a binary message.</p>
             </div>
             <div class="p-4 rounded-xl bg-white/5 border border-white/10">
                 <code class="text-orange-300 font-bold">params</code>
@@ -155,6 +155,24 @@ end</code></pre>
                 only need server-side cleanup, or message events you want to silently drop.
             </p>
         </div>
+
+        <p class="text-gray-400 mt-4 mb-4"><strong class="text-white">One connection&rsquo;s events are handled one at a time</strong>, in the order the client sent them, and what the handler sends leaves in that order. Different connections are handled at the same time.</p>
+
+        <h3 id="binary-messages" class="text-xl font-bold text-white mt-8 mb-4 scroll-mt-24">Binary messages</h3>
+        <p class="text-gray-400 mb-4">A binary message (an <code>ArrayBuffer</code> or a <code>Blob</code> sent by the browser) reaches the handler as a <code>Bytes</code>. <code>send</code> and <code>Channel.send</code> take a <code>Bytes</code> too, and the client receives a binary message. The other actions send text only.</p>
+        <div class="rounded-lg bg-[#171412] overflow-hidden mb-4">
+            <div class="p-4 overflow-x-auto">
+<pre><code class="language-soli text-sm">def upload(event)
+  return {} unless event["type"] == "message"
+
+  message = event["message"]
+  return { "send": message } if message.is_a?("Bytes")
+
+  { "send": "#{message.length} characters" }
+end</code></pre>
+            </div>
+        </div>
+        <p class="text-gray-400 mb-4"><code>Channel.send</code> with a <code>Bytes</code> needs a connection of the same process: it raises for one held by another instance.</p>
     </section>
 
     <!-- 3. Response Actions -->

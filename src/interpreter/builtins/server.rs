@@ -17,11 +17,15 @@ use crate::interpreter::value::{
 fn ws_message_to_string(value: &Value, fn_name: &str) -> Result<String, String> {
     match value {
         Value::String(s) => Ok(s.clone().to_string()),
+        other if soli_bytes::contents(other).is_some() => Err(format!(
+            "{fn_name}() sends text; Channel.send() and a handler's \"send\" take a Bytes"
+        )),
         other => stringify_to_string(other)
             .map_err(|e| format!("{}() could not serialize payload to JSON: {}", fn_name, e)),
     }
 }
 use bytes::Bytes;
+use soli_stdlib::bytes as soli_bytes;
 
 /// An OpenAPI document declared in `config/routes.sl` with
 /// `openapi(name, options, block)`. Every route registered inside the block
@@ -1227,6 +1231,32 @@ pub fn take_fast_path_response() -> Option<FastPathResponse> {
     FAST_PATH_RESPONSE.with(|cell| cell.borrow_mut().take())
 }
 
+/// The body of the current request as it came, for `raw_body()`.
+pub enum RawBody {
+    /// Valid UTF-8: the string `req["body"]` shares.
+    Text(SoliStr),
+    /// Anything else. `req["body"]` is its text, with U+FFFD for what is not.
+    Binary(Bytes),
+}
+
+crate::request_local! {
+    static RAW_BODY: RefCell<Option<RawBody>> = const { RefCell::new(None) };
+}
+
+/// Set what `raw_body()` answers. `None` when there is no body to give: outside
+/// a request, or when it was read as files.
+pub fn set_raw_body(body: Option<RawBody>) {
+    RAW_BODY.with(|cell| *cell.borrow_mut() = body);
+}
+
+fn raw_body() -> Result<Value, String> {
+    RAW_BODY.with(|cell| match &*cell.borrow() {
+        None => Ok(Value::Null),
+        Some(RawBody::Text(text)) => soli_bytes::from_slice(text.as_bytes()),
+        Some(RawBody::Binary(bytes)) => soli_bytes::from_slice(bytes),
+    })
+}
+
 /// Parsed request body data.
 #[derive(Default)]
 pub struct ParsedBody {
@@ -1508,6 +1538,14 @@ fn build_unified_params_refs(
 ///   outside that range is clamped via `as u8`.
 /// - Anything else → `format!("{}", v)` as UTF-8 bytes (fallback).
 ///
+/// What a handler gave as its body, and whether it is binary (a `Bytes`).
+fn response_body(value: Value) -> (Bytes, bool) {
+    match soli_bytes::contents(&value) {
+        Some(bytes) => (bytes.into(), true),
+        None => (body_value_to_bytes(value), false),
+    }
+}
+
 /// A string body is shared, not copied: the `Bytes` holds the reference-counted
 /// string, so a page served from the response cache goes out without a copy.
 fn body_value_to_bytes(v: Value) -> Bytes {
@@ -1557,9 +1595,11 @@ pub fn extract_response(response: Value) -> (u16, Vec<(String, String)>, Bytes) 
     let mut status = 200u16;
     let mut headers = Vec::new();
     let mut body = Bytes::new();
-    // A `body_base64` key carries a BINARY body (PDFs, images…) as base64 —
-    // Soli has no bytes type. Decoded after the loop so it deterministically
-    // wins over a plain `body` regardless of hash iteration order.
+    let mut binary = false;
+    // A `body_base64` key carries a BINARY body (PDFs, images…) as base64, as
+    // a `Bytes` under `body` does. Decoded after the loop so it
+    // deterministically wins over a plain `body` regardless of hash iteration
+    // order.
     let mut body_b64: Option<String> = None;
 
     if let Value::Hash(hash) = response {
@@ -1587,7 +1627,7 @@ pub fn extract_response(response: Value) -> (u16, Vec<(String, String)>, Bytes) 
                                 }
                             }
                             "body" => {
-                                body = body_value_to_bytes(v.clone());
+                                (body, binary) = response_body(v.clone());
                             }
                             "body_base64" => {
                                 if let Value::String(s) = v {
@@ -1601,7 +1641,7 @@ pub fn extract_response(response: Value) -> (u16, Vec<(String, String)>, Bytes) 
                 if let Some(b64) = body_b64 {
                     body = decode_body_base64(&b64).into();
                 }
-                default_content_type(&mut headers, &body);
+                default_content_type(&mut headers, &body, binary);
                 return (status, headers, body);
             }
         };
@@ -1635,7 +1675,7 @@ pub fn extract_response(response: Value) -> (u16, Vec<(String, String)>, Bytes) 
                         }
                     }
                     "body" => {
-                        body = body_value_to_bytes(v);
+                        (body, binary) = response_body(v);
                     }
                     "body_base64" => {
                         if let Value::String(s) = v {
@@ -1647,13 +1687,13 @@ pub fn extract_response(response: Value) -> (u16, Vec<(String, String)>, Bytes) 
             }
         }
     } else {
-        body = body_value_to_bytes(response);
+        (body, binary) = response_body(response);
     }
 
     if let Some(b64) = body_b64 {
         body = decode_body_base64(&b64).into();
     }
-    default_content_type(&mut headers, &body);
+    default_content_type(&mut headers, &body, binary);
     (status, headers, body)
 }
 
@@ -1665,7 +1705,9 @@ pub fn extract_response(response: Value) -> (u16, Vec<(String, String)>, Bytes) 
 /// being emitted, a string body starting with user-supplied text could be
 /// sniffed as HTML and executed. Guessing from the body's first byte is enough
 /// here: JSON is the only structured thing these handlers produce.
-fn default_content_type(headers: &mut Vec<(String, String)>, body: &[u8]) {
+///
+/// `binary` is a body given as a `Bytes`: there is no text to look at.
+fn default_content_type(headers: &mut Vec<(String, String)>, body: &[u8], binary: bool) {
     if headers
         .iter()
         .any(|(name, _)| name.eq_ignore_ascii_case("content-type"))
@@ -1673,6 +1715,13 @@ fn default_content_type(headers: &mut Vec<(String, String)>, body: &[u8]) {
         return;
     }
     if body.is_empty() {
+        return;
+    }
+    if binary {
+        headers.push((
+            "Content-Type".to_string(),
+            "application/octet-stream".to_string(),
+        ));
         return;
     }
     let looks_like_json = body
@@ -1706,6 +1755,14 @@ fn decode_body_base64(b64: &str) -> Vec<u8> {
 
 /// Register URL utility functions (url_encode, url_decode) in the given environment.
 pub fn register_server_builtins(env: &mut Environment) {
+    // raw_body() -> Bytes | nil
+    // The request body byte for byte: `req["body"]` is text, and replaces what
+    // is not UTF-8. nil outside a request, and for a body read as files.
+    env.define(
+        "raw_body".to_string(),
+        Value::NativeFunction(NativeFunction::new("raw_body", Some(0), |_args| raw_body())),
+    );
+
     // url_encode(s) -> String
     // Strict RFC 3986 component encoding: percent-encodes every reserved char,
     // including `/`, `?`, `&`, `=`, `#`, space. Use this for query values,
@@ -1960,8 +2017,22 @@ pub fn register_websocket_builtins(env: &mut Environment) {
         "ws_send".to_string(),
         Value::NativeFunction(NativeFunction::new("ws_send", Some(2), |args| {
             let connection_id = string_arg(args, 0, "ws_send", "connection_id")?;
-            let message = ws_message_to_string(&args[1], "ws_send")?;
             let uuid: uuid::Uuid = connection_id.parse().map_err(|_| "Invalid UUID format")?;
+            if let Some(bytes) = soli_bytes::contents(&args[1]) {
+                // The realtime bus carries text.
+                if !connection_is_here(uuid) {
+                    return Err(
+                        "Channel.send() cannot send a Bytes to a connection held by another process"
+                            .to_string(),
+                    );
+                }
+                let registry = crate::serve::websocket::get_ws_registry();
+                crate::serve::websocket::run_in_order(async move {
+                    registry.send_binary(&uuid, bytes).await;
+                });
+                return Ok(Value::Null);
+            }
+            let message = ws_message_to_string(&args[1], "ws_send")?;
 
             if connection_is_here(uuid) {
                 crate::serve::realtime::deliver_local(
@@ -2232,6 +2303,48 @@ mod body_base64_tests {
     }
 
     #[test]
+    fn a_bytes_body_goes_out_as_it_is() -> Result<(), String> {
+        soli_bytes::register_bytes_class(&mut Environment::new());
+        let payload: Vec<u8> = (0..=255).collect();
+        let bytes = soli_bytes::from_slice(&payload)?;
+
+        // Alone, in a hash, and in a hash something else still holds.
+        let shared = hash(vec![("body", bytes.clone())]);
+        for response in [bytes.clone(), hash(vec![("body", bytes)]), shared.clone()] {
+            let (_, headers, body) = extract_response(response);
+            assert_eq!(&body[..], payload);
+            assert_eq!(
+                headers,
+                [(
+                    "Content-Type".to_string(),
+                    "application/octet-stream".to_string()
+                )]
+            );
+        }
+        drop(shared);
+        Ok(())
+    }
+
+    #[test]
+    fn raw_body_is_the_request_byte_for_byte() -> Result<(), String> {
+        soli_bytes::register_bytes_class(&mut Environment::new());
+        let sent = Bytes::from_static(b"\x00\xff\xfe");
+        set_raw_body(Some(RawBody::Binary(sent.clone())));
+        assert_eq!(soli_bytes::contents(&raw_body()?), Some(sent.to_vec()));
+        set_raw_body(Some(RawBody::Text("é".into())));
+        assert_eq!(
+            soli_bytes::contents(&raw_body()?),
+            Some("é".as_bytes().to_vec())
+        );
+        // An empty body is a Bytes of no byte, not nil.
+        set_raw_body(Some(RawBody::Text(SoliStr::new())));
+        assert_eq!(soli_bytes::contents(&raw_body()?), Some(Vec::new()));
+        set_raw_body(None);
+        assert_eq!(raw_body()?, Value::Null);
+        Ok(())
+    }
+
+    #[test]
     fn invalid_base64_yields_empty_body() {
         let response = hash(vec![(
             "body_base64",
@@ -2440,7 +2553,7 @@ mod default_content_type_tests {
     #[test]
     fn a_json_body_gets_a_json_content_type() {
         let mut headers = Vec::new();
-        default_content_type(&mut headers, br#"{"errors":[]}"#);
+        default_content_type(&mut headers, br#"{"errors":[]}"#, false);
         assert_eq!(
             headers,
             vec![(
@@ -2453,7 +2566,7 @@ mod default_content_type_tests {
     #[test]
     fn an_array_body_is_json_too() {
         let mut headers = Vec::new();
-        default_content_type(&mut headers, b"  [1, 2, 3]");
+        default_content_type(&mut headers, b"  [1, 2, 3]", false);
         assert!(headers[0].1.starts_with("application/json"));
     }
 
@@ -2462,7 +2575,7 @@ mod default_content_type_tests {
     #[test]
     fn a_non_json_body_defaults_to_plain_text() {
         let mut headers = Vec::new();
-        default_content_type(&mut headers, b"<script>alert(1)</script>");
+        default_content_type(&mut headers, b"<script>alert(1)</script>", false);
         assert_eq!(headers[0].1, "text/plain; charset=utf-8");
     }
 
@@ -2470,7 +2583,7 @@ mod default_content_type_tests {
     #[test]
     fn an_explicit_content_type_is_never_overridden() {
         let mut headers = vec![("content-type".to_string(), "text/html".to_string())];
-        default_content_type(&mut headers, b"<h1>hi</h1>");
+        default_content_type(&mut headers, b"<h1>hi</h1>", false);
         assert_eq!(headers.len(), 1);
         assert_eq!(headers[0].1, "text/html");
     }
@@ -2479,7 +2592,7 @@ mod default_content_type_tests {
     #[test]
     fn an_empty_body_gets_no_header() {
         let mut headers = Vec::new();
-        default_content_type(&mut headers, b"");
+        default_content_type(&mut headers, b"", false);
         assert!(headers.is_empty());
     }
 }

@@ -242,16 +242,20 @@ pub fn handle(request: EdgeRequest) -> EdgeResponse {
         .iter()
         .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
         .map(|(_, value)| value.clone());
-    let (body, multipart_form, multipart_files) = match content_type.as_deref() {
+    let (body, raw_body, multipart_form, multipart_files) = match content_type.as_deref() {
         Some(ct) if ct.starts_with("multipart/form-data") => {
             let (fields, files) = parse_multipart(request.body, ct);
             (
                 crate::interpreter::value::SoliStr::new(),
+                None,
                 Some(fields),
                 Some(files),
             )
         }
-        _ => (pipeline::body_into_string(request.body), None, None),
+        _ => {
+            let (body, raw_body) = pipeline::decode_body(request.body.into());
+            (body, raw_body, None, None)
+        }
     };
     // `_method=PATCH` in a form, as under `soli serve`.
     let method = apply_form_method_override(
@@ -268,6 +272,7 @@ pub fn handle(request: EdgeRequest) -> EdgeResponse {
         query,
         headers,
         body,
+        raw_body,
         body_reservation: None,
         multipart_form,
         multipart_files,

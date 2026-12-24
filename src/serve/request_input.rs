@@ -20,6 +20,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use crate::interpreter::builtins::server::{set_raw_body, RawBody};
 use crate::interpreter::value::{HashKey, HashPairs};
 use crate::interpreter::{Interpreter, Value};
 
@@ -63,6 +64,14 @@ pub(super) fn build(
     cookie_pairs: HashPairs,
     scheme: &Scheme,
 ) -> Input {
+    // A body read as files is in `req["files"]`: there are no bytes left of it.
+    let in_files = data.multipart_form.is_some() || data.multipart_files.is_some();
+    set_raw_body(match data.raw_body.take() {
+        Some(bytes) => Some(RawBody::Binary(bytes)),
+        None if in_files => None,
+        None => Some(RawBody::Text(data.body.clone())),
+    });
+
     // Skip body parsing for GET/HEAD requests (no body to parse)
     let parsed_body = if data.method == "GET" || data.method == "HEAD" {
         ParsedBody::default()

@@ -5125,6 +5125,20 @@ uid = Cookie.signed("uid")          # 42 — verified, not forgeable
 theme = Cookie.read("theme")        # raw string or nil
 ```
 
+### raw_body()
+
+Returns the body of the current request as it arrived. `req["body"]` is the same
+body as text, where a byte that is not UTF-8 is replaced. See
+[Request parameters](/docs/core-concepts/request-params#raw-body).
+
+**Returns:** Bytes — empty for an empty body; `nil` outside a request and for a
+multipart form, whose files are in `req["files"]`
+
+**Example:**
+```soli
+size = raw_body().length   # bytes, not characters
+```
+
 ### csrf_token()
 
 Returns the per-session CSRF token, creating it (and the session) on first

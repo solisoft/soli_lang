@@ -14891,6 +14891,21 @@
       ]
     },
     {
+      "title": "raw_body",
+      "type": "function",
+      "category": "HTTP",
+      "path": "/docs/core-concepts/request-params#raw-body",
+      "signature": "raw_body() -> Bytes | nil",
+      "description": "The body of the current request as it arrived, for binary uploads and signatures.",
+      "keywords": [
+        "raw_body",
+        "request body",
+        "binary",
+        "bytes",
+        "octet-stream"
+      ]
+    },
+    {
       "title": "csrf_token",
       "type": "function",
       "category": "Session",

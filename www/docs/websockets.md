@@ -55,13 +55,38 @@ end
 |---|---|
 | `type` | `"connect"`, `"message"` or `"disconnect"` |
 | `connection_id` | a UUID identifying this connection |
-| `message` | the client's text payload — set only when `type == "message"` |
+| `message` | what the client sent — set only when `type == "message"`: a `String`, or a [`Bytes`](bytes.md) for a binary message |
 | `params` | the query string's fields, then the dynamic route segments (`:room_id`), which win over a field of the same name |
 | `query` | the parsed query string of the upgrade request |
 | `headers` | HTTP headers from the original upgrade |
 
 **A handler must always return a hash.** `{}` means "no action" — right for a
 disconnect that only needs server-side cleanup, or a message you want to drop.
+
+**One connection's events are handled one at a time**, in the order the client
+sent them, and what the handler sends leaves in that order. Different
+connections are handled at the same time.
+
+<a id="binary-messages"></a>
+### Binary messages
+
+A binary message (an `ArrayBuffer` or a `Blob` sent by the browser) reaches the
+handler as a `Bytes`. `send` and `Channel.send` take a `Bytes` too, and the
+client receives a binary message. The other actions send text only.
+
+```soli
+def upload(event)
+  return {} unless event["type"] == "message"
+
+  message = event["message"]
+  return { "send": message } if message.is_a?("Bytes")
+
+  { "send": "#{message.length} characters" }
+end
+```
+
+`Channel.send` with a `Bytes` needs a connection of the same process: it raises
+for one held by another instance.
 
 ### Response actions
 

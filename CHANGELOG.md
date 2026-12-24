@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+WebSocket handlers answer in order and receive binary messages, and raw SQL on Postgres and MySQL returns every column.
+
+### Server
+
+- **Binary request bodies.** `raw_body()` returns the body as it arrived, in a `Bytes`. `req["body"]` is text, and replaces the bytes that are not UTF-8. A `Bytes` as the `body` of a response is sent as it is. [raw_body()](https://soli.solisoft.net/docs/core-concepts/request-params#raw-body)
+
+### WebSockets
+
+- **Order of messages.** The messages of one connection are handled one at a time, in the order they were sent, and so are the answers, the joins and the broadcasts of its handler. Several workers could take them at once and answer out of order. [How handlers work](https://soli.solisoft.net/docs/core-concepts/websockets#how-it-works)
+- **Binary messages.** They reach the handler as a `Bytes`, and `send` or `Channel.send` with a `Bytes` sends one. They were dropped, or given as text when they happened to be valid UTF-8: a handler that relied on that calls `.to_string`. [Binary messages](https://soli.solisoft.net/docs/core-concepts/websockets#binary-messages)
+
+### Databases
+
+- **Types in `find_by_sql`.** On Postgres, numbers, booleans, `numeric`, JSON, dates, UUIDs and arrays come back with their value; on MySQL, numbers and dates do. They came back as `nil`. On Postgres, a type Soli cannot represent now raises and names the column. [Raw SQL](https://soli.solisoft.net/docs/database/multi-database#raw-sql-types)
+
+### Builtins
+
+- **Control characters in `JSON.parse`.** A raw line break or tab inside a string is refused, as JSON requires, in request bodies too. Write it `\n` or `\t`. [JSON.parse](https://soli.solisoft.net/docs/builtins/json#def-json-parse)
+
 ## [3.8.3] - 2026-12-24
 
 Corrections to 3.8.1 and 3.8.2 found by reviewing them, counters that stay right when transactions run at the same time, and an affected-test selection that no longer leaves out specs. Desktop apps open in a window of their own on macOS and Linux, and a Mac app can be handed out as a `.dmg`. 3.8.1 and 3.8.2 were tagged but never published: their changes, below, reach you with this version.

@@ -687,6 +687,15 @@ impl TypeEnvironment {
             },
         );
 
+        // raw_body() -> Bytes | nil
+        self.functions.insert(
+            "raw_body".to_string(),
+            Type::Function {
+                params: vec![],
+                return_type: Box::new(Type::Any),
+            },
+        );
+
         // csrf_token() -> String
         self.functions.insert(
             "csrf_token".to_string(),
