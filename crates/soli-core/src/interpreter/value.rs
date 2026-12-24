@@ -4412,7 +4412,7 @@ fn parse_object(b: &[u8], pos: &mut usize, depth: usize) -> Result<Value, String
         return Ok(Value::Hash(Rc::new(RefCell::new(HashPairs::default()))));
     }
     // Pre-allocate for typical API objects (id + a handful of fields).
-    let mut pairs = HashPairs::with_capacity_and_hasher(8, AHasher::default());
+    let mut pairs = HashPairs::with_capacity(8);
     loop {
         if peek(b, pos)? != b'"' {
             return Err(format!("Expected string key at position {}", *pos));
@@ -4439,13 +4439,19 @@ fn parse_object(b: &[u8], pos: &mut usize, depth: usize) -> Result<Value, String
 /// For String/Array/Hash class instances, returns the __value field.
 /// For other values, returns the value as-is.
 pub fn unwrap_value(value: &Value) -> Value {
-    match value {
-        Value::Instance(inst) => match inst.borrow().fields.get("__value").cloned() {
-            Some(inner) => unwrap_value(&inner),
-            _ => value.clone(),
-        },
-        _ => value.clone(),
+    const MAX_UNWRAP_DEPTH: usize = 64;
+    let mut current = value.clone();
+    for _ in 0..MAX_UNWRAP_DEPTH {
+        let next = match &current {
+            Value::Instance(inst) => inst.borrow().fields.get("__value").cloned(),
+            _ => None,
+        };
+        match next {
+            Some(inner) => current = inner,
+            None => break,
+        }
     }
+    current
 }
 
 use crate::ast::TypeKind;

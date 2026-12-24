@@ -211,6 +211,7 @@ impl Parser {
     }
 
     pub(crate) fn class_declaration(&mut self) -> ParseResult<Stmt> {
+        self.enter_depth("class")?;
         // `abstract class Shape`: `abstract` is contextual, not a keyword, so
         // a variable or method named `abstract` keeps working.
         let is_abstract = self.at_abstract_before(&TokenKind::Class);
@@ -220,6 +221,7 @@ impl Parser {
         self.class_nesting += 1;
         let parsed = self.class_declaration_body();
         self.class_nesting -= 1;
+        self.exit_depth();
         let mut stmt = parsed?;
         if let StmtKind::Class(decl) = &mut stmt.kind {
             Self::settle_abstract(decl, is_abstract)?;

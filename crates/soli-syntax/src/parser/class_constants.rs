@@ -38,10 +38,15 @@ pub(crate) fn resolve(class: &mut ClassDecl) {
     resolve_with(
         class,
         Expr::new(ExprKind::Variable(class.name.clone()), span),
+        0,
     );
 }
 
-fn resolve_with(class: &mut ClassDecl, qualifier: Expr) {
+fn resolve_with(class: &mut ClassDecl, qualifier: Expr, depth: usize) {
+    const MAX_CLASS_DEPTH: usize = 64;
+    if depth >= MAX_CLASS_DEPTH {
+        return;
+    }
     for nested in &mut class.nested_classes {
         let span = nested.span;
         let nested_qualifier = Expr::new(
@@ -51,7 +56,7 @@ fn resolve_with(class: &mut ClassDecl, qualifier: Expr) {
             },
             span,
         );
-        resolve_with(nested, nested_qualifier);
+        resolve_with(nested, nested_qualifier, depth + 1);
     }
 
     let constants: HashSet<String> = class

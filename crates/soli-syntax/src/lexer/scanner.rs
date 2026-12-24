@@ -995,11 +995,10 @@ impl<'a> Scanner<'a> {
                             // End of interpolation
                             in_hash_brace = false;
                             interpolations.push(crate::lexer::token::SdqlInterpolation {
-                                expr: current_expr.clone(),
+                                expr: std::mem::take(&mut current_expr),
                                 start: expr_start,
                                 end: i,
                             });
-                            current_expr.clear();
                         } else {
                             current_expr.push(c);
                         }

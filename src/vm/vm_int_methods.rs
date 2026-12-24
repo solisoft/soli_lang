@@ -102,6 +102,9 @@ impl Vm {
                     let mut i = n;
                     while i >= limit {
                         self.invoke_in_batch_one(&batch, &cb, Value::Int(i), span)?;
+                        if i == limit {
+                            break;
+                        }
                         i -= 1;
                     }
                     Ok(())

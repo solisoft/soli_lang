@@ -7,8 +7,15 @@
 //! roots, prefix components, or symlink/hardlink entries.
 
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Component, Path};
+
+/// Maximum number of entries allowed in a single package tarball.
+const MAX_ARCHIVE_ENTRIES: usize = 10_000;
+/// Maximum extracted size for any single file in a package tarball (64 MiB).
+const MAX_ENTRY_EXTRACTED_BYTES: u64 = 64 * 1024 * 1024;
+/// Maximum total extracted size across all files in a package tarball (256 MiB).
+const MAX_TOTAL_EXTRACTED_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Extract a tarball into `dest`. When `strip_top_level` is true the
 /// first path component of every entry is dropped before the entry is
@@ -23,11 +30,21 @@ pub(super) fn extract_archive<R: io::Read>(
     dest: &Path,
     strip_top_level: bool,
 ) -> Result<(), String> {
+    let mut entry_count: usize = 0;
+    let mut total_bytes: u64 = 0;
     for entry in archive
         .entries()
         .map_err(|e| format!("Failed to read archive entries: {}", e))?
     {
-        let mut entry = entry.map_err(|e| format!("Failed to read archive entry: {}", e))?;
+        if entry_count >= MAX_ARCHIVE_ENTRIES {
+            return Err(format!(
+                "Refusing to extract package archive with more than {} entries",
+                MAX_ARCHIVE_ENTRIES
+            ));
+        }
+        entry_count += 1;
+
+        let entry = entry.map_err(|e| format!("Failed to read archive entry: {}", e))?;
         let path = entry
             .path()
             .map_err(|e| format!("Failed to read entry path: {}", e))?
@@ -65,6 +82,20 @@ pub(super) fn extract_archive<R: io::Read>(
         }
 
         if entry_type == tar::EntryType::Directory {
+            if let Some(parent) = out_path.parent() {
+                if parent.exists() {
+                    if let (Ok(canon_parent), Ok(canon_root)) =
+                        (fs::canonicalize(parent), fs::canonicalize(dest))
+                    {
+                        if !canon_parent.starts_with(&canon_root) {
+                            return Err(format!(
+                                "Refusing to extract package directory that resolves outside the cache directory: {}",
+                                path.display()
+                            ));
+                        }
+                    }
+                }
+            }
             fs::create_dir_all(&out_path)
                 .map_err(|e| format!("Failed to create directory: {}", e))?;
         } else {
@@ -87,10 +118,21 @@ pub(super) fn extract_archive<R: io::Read>(
                     }
                 }
             }
+            let remaining = MAX_TOTAL_EXTRACTED_BYTES.saturating_sub(total_bytes);
+            let cap = MAX_ENTRY_EXTRACTED_BYTES.min(remaining);
+            let mut limited = entry.take(cap.saturating_add(1));
             let mut out_file =
                 fs::File::create(&out_path).map_err(|e| format!("Failed to create file: {}", e))?;
-            io::copy(&mut entry, &mut out_file)
+            let written = io::copy(&mut limited, &mut out_file)
                 .map_err(|e| format!("Failed to extract file: {}", e))?;
+            if written > cap {
+                let _ = fs::remove_file(&out_path);
+                return Err(format!(
+                    "Refusing to extract package entry exceeding size limit: {}",
+                    path.display()
+                ));
+            }
+            total_bytes = total_bytes.saturating_add(written);
         }
     }
 

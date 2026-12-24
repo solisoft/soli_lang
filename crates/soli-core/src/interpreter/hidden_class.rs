@@ -2,8 +2,7 @@
 
 use crate::interpreter::{HiddenClassId, SymbolId, Value, INLINE_CACHE};
 use std::collections::HashMap;
-use std::sync::LazyLock;
-use std::sync::RwLock;
+use std::sync::{Arc, LazyLock, RwLock};
 
 pub static HIDDEN_CLASS_REGISTRY: LazyLock<HiddenClassRegistry> =
     LazyLock::new(HiddenClassRegistry::new);
@@ -70,7 +69,7 @@ impl HiddenClass {
 
 #[derive(Debug)]
 pub struct HiddenClassRegistry {
-    classes: RwLock<HashMap<HiddenClassId, HiddenClass>>,
+    classes: RwLock<HashMap<HiddenClassId, Arc<HiddenClass>>>,
     transitions: RwLock<HashMap<(HiddenClassId, SymbolId), HiddenClassId>>,
     root_id: HiddenClassId,
 }
@@ -79,7 +78,7 @@ impl HiddenClassRegistry {
     fn new() -> Self {
         let root_id = HiddenClassId(0);
         let mut classes = HashMap::new();
-        classes.insert(root_id, HiddenClass::new(root_id, None));
+        classes.insert(root_id, Arc::new(HiddenClass::new(root_id, None)));
         Self {
             classes: RwLock::new(classes),
             transitions: RwLock::new(HashMap::new()),
@@ -87,7 +86,7 @@ impl HiddenClassRegistry {
         }
     }
 
-    pub fn get(&self, id: HiddenClassId) -> Option<HiddenClass> {
+    pub fn get(&self, id: HiddenClassId) -> Option<Arc<HiddenClass>> {
         self.classes.read().unwrap().get(&id).cloned()
     }
 
@@ -103,25 +102,52 @@ impl HiddenClassRegistry {
         {
             let transitions = self.transitions.read().unwrap();
             if let Some(&new_id) = transitions.get(&(current_id, symbol_id)) {
-                let new_class = self.classes.read().unwrap().get(&new_id).cloned().unwrap();
-                let offset = new_class.property_offsets.get(&symbol_id).copied().unwrap();
-                return (new_id, offset);
+                let classes = self.classes.read().unwrap();
+                if let Some(new_class) = classes.get(&new_id) {
+                    if let Some(&offset) = new_class.property_offsets.get(&symbol_id) {
+                        return (new_id, offset);
+                    }
+                }
             }
         }
 
-        let current_class = self
-            .classes
-            .read()
-            .unwrap()
-            .get(&current_id)
-            .cloned()
-            .unwrap();
+        // Consistent lock order: transitions -> classes (matches read path above).
+        let mut transitions = self.transitions.write().unwrap();
+        let mut classes = self.classes.write().unwrap();
+
+        if let Some(&new_id) = transitions.get(&(current_id, symbol_id)) {
+            if let Some(new_class) = classes.get(&new_id) {
+                if let Some(&offset) = new_class.property_offsets.get(&symbol_id) {
+                    return (new_id, offset);
+                }
+            }
+        }
+
+        let current_class = Arc::clone(classes.get(&current_id).unwrap());
+        let total_props = {
+            let mut count = 0usize;
+            let mut cur = Some(current_id);
+            let mut steps = 0usize;
+            while let Some(cid) = cur {
+                if steps >= 1024 {
+                    break;
+                }
+                steps += 1;
+                if let Some(hc) = classes.get(&cid) {
+                    count += hc.property_count;
+                    cur = hc.parent_id;
+                } else {
+                    break;
+                }
+            }
+            count
+        };
         if current_class.is_sealed {
-            return (current_id, current_class.total_property_count(self));
+            return (current_id, total_props);
         }
 
         let new_id = INLINE_CACHE.new_hidden_class_id();
-        let new_offset = current_class.total_property_count(self);
+        let new_offset = total_props;
 
         let mut new_class = HiddenClass::new(new_id, Some(current_id));
         new_class.property_offsets = current_class.property_offsets.clone();
@@ -129,22 +155,18 @@ impl HiddenClassRegistry {
         new_class.property_count = current_class.property_count + 1;
         new_class.transition_map = current_class.transition_map.clone();
 
-        {
-            let mut classes = self.classes.write().unwrap();
-            classes.insert(new_id, new_class.clone());
-        }
-
-        {
-            let mut transitions = self.transitions.write().unwrap();
-            transitions.insert((current_id, symbol_id), new_id);
-        }
+        classes.insert(new_id, Arc::new(new_class));
+        transitions.insert((current_id, symbol_id), new_id);
 
         (new_id, new_offset)
     }
 
     pub fn seal(&self, id: HiddenClassId) {
-        if let Some(class) = self.classes.write().unwrap().get_mut(&id) {
-            class.is_sealed = true;
+        let mut classes = self.classes.write().unwrap();
+        if let Some(class) = classes.get(&id) {
+            let mut updated = (**class).clone();
+            updated.is_sealed = true;
+            classes.insert(id, Arc::new(updated));
         }
     }
 }

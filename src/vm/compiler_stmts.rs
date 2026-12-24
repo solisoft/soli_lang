@@ -10,13 +10,23 @@ use super::chunk::Constant;
 use super::compiler::{CompileResult, Compiler, FunctionType};
 use super::opcode::Op;
 
+const MAX_COMPILE_DEPTH: usize = 2048;
+
 impl Compiler {
     /// Compile a statement. Its instructions record its column, as
     /// [`Self::compile_expr`]'s record theirs.
     pub fn compile_stmt(&mut self, stmt: &Stmt) -> CompileResult<()> {
+        if self.compile_depth >= MAX_COMPILE_DEPTH {
+            return Err(CompileError::new(
+                "statement nesting too deep for compiler",
+                stmt.span,
+            ));
+        }
+        self.compile_depth += 1;
         let outer = std::mem::replace(&mut self.column, stmt.span.column);
         let result = self.compile_stmt_at(stmt);
         self.column = outer;
+        self.compile_depth -= 1;
         result
     }
 

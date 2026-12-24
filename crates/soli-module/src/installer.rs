@@ -27,53 +27,49 @@ enum GitHost {
     GitLab { owner: String, repo: String },
 }
 
-/// Parse a git URL into a GitHost.
+/// Parse a git URL into a GitHost using strict host and path validation.
 fn parse_git_url(url: &str) -> Result<GitHost, String> {
-    // Normalize: strip trailing .git
-    let url = url.strip_suffix(".git").unwrap_or(url);
-
-    if url.contains("github.com") {
-        let parts = extract_owner_repo(url, "github.com")?;
-        Ok(GitHost::GitHub {
-            owner: parts.0,
-            repo: parts.1,
-        })
-    } else if url.contains("gitlab.com") {
-        let parts = extract_owner_repo(url, "gitlab.com")?;
-        Ok(GitHost::GitLab {
-            owner: parts.0,
-            repo: parts.1,
-        })
+    let trimmed = url.strip_suffix(".git").unwrap_or(url);
+    let with_scheme = if trimmed.contains("://") {
+        trimmed.to_string()
     } else {
-        Err(format!(
-            "Unsupported git host: {}. Only GitHub and GitLab are supported.",
-            url
-        ))
-    }
-}
-
-/// Extract owner/repo from a URL like https://github.com/owner/repo
-fn extract_owner_repo(url: &str, host: &str) -> Result<(String, String), String> {
-    let host_pos = url
-        .find(host)
-        .ok_or_else(|| format!("Could not find {} in URL: {}", host, url))?;
-    let after_host = &url[host_pos + host.len()..];
-    let path = after_host.trim_start_matches('/');
-    let parts: Vec<&str> = path.splitn(3, '/').collect();
-    if parts.len() < 2 {
+        format!("https://{}", trimmed)
+    };
+    let parsed =
+        url::Url::parse(&with_scheme).map_err(|e| format!("Invalid git URL '{}': {}", url, e))?;
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| format!("Git URL is missing host: {}", url))?;
+    let segments: Vec<&str> = parsed
+        .path_segments()
+        .map(|s| s.filter(|seg| !seg.is_empty()).collect())
+        .unwrap_or_default();
+    if segments.len() < 2 {
         return Err(format!("Could not extract owner/repo from URL: {}", url));
     }
-    Ok((parts[0].to_string(), parts[1].to_string()))
+    let owner = segments[0].to_string();
+    let repo = segments[1].to_string();
+    match host {
+        "github.com" | "www.github.com" => Ok(GitHost::GitHub { owner, repo }),
+        "gitlab.com" | "www.gitlab.com" => Ok(GitHost::GitLab { owner, repo }),
+        _ => Err(format!(
+            "Unsupported git host: {}. Only GitHub and GitLab are supported.",
+            url
+        )),
+    }
 }
 
 /// Resolve a git ref (tag, branch, or rev) to a full commit SHA.
 #[cfg(not(target_arch = "wasm32"))]
 fn resolve_ref(host: &GitHost, git_ref: &str) -> Result<String, String> {
+    let encoded_ref = urlencoding::encode(git_ref);
     match host {
         GitHost::GitHub { owner, repo } => {
             let api_url = format!(
                 "https://api.github.com/repos/{}/{}/commits/{}",
-                owner, repo, git_ref
+                urlencoding::encode(owner),
+                urlencoding::encode(repo),
+                encoded_ref
             );
             // CLI-only path: the URL is explicitly trusted (the developer
             // ran `soli install <package>`), and GitHub's API can redirect
@@ -100,7 +96,7 @@ fn resolve_ref(host: &GitHost, git_ref: &str) -> Result<String, String> {
             let encoded_project = urlencoding::encode(&project);
             let api_url = format!(
                 "https://gitlab.com/api/v4/projects/{}/repository/commits/{}",
-                encoded_project, git_ref
+                encoded_project, encoded_ref
             );
             // See note above: CLI-only path, redirects allowed by design.
             let response = ureq::get(&api_url)
@@ -125,11 +121,14 @@ fn resolve_ref(_host: &GitHost, _git_ref: &str) -> Result<String, String> {
 
 /// Get the archive download URL for a given commit SHA.
 fn archive_url(host: &GitHost, sha: &str) -> String {
+    let encoded_sha = urlencoding::encode(sha);
     match host {
         GitHost::GitHub { owner, repo } => {
             format!(
                 "https://github.com/{}/{}/archive/{}.tar.gz",
-                owner, repo, sha
+                urlencoding::encode(owner),
+                urlencoding::encode(repo),
+                encoded_sha
             )
         }
         GitHost::GitLab { owner, repo } => {
@@ -137,16 +136,21 @@ fn archive_url(host: &GitHost, sha: &str) -> String {
             let encoded_project = urlencoding::encode(&project);
             format!(
                 "https://gitlab.com/api/v4/projects/{}/repository/archive.tar.gz?sha={}",
-                encoded_project, sha
+                encoded_project, encoded_sha
             )
         }
     }
 }
 
+/// Maximum compressed package archive download size (64 MiB).
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_DOWNLOAD_BYTES: u64 = 64 * 1024 * 1024;
+
 /// Download and extract a package archive to the cache directory.
 #[cfg(not(target_arch = "wasm32"))]
 fn download_and_extract(url: &str, dest: &Path) -> Result<(), String> {
     use flate2::read::GzDecoder;
+    use std::io::Read;
 
     // GitHub/GitLab archive URLs redirect to a CDN — the redirect-disabled
     // shared agent would fail every package install. CLI-trust context
@@ -157,8 +161,18 @@ fn download_and_extract(url: &str, dest: &Path) -> Result<(), String> {
         .call()
         .map_err(|e| format!("Failed to download archive: {}", e))?;
 
-    let reader = response.into_reader();
-    let decoder = GzDecoder::new(reader);
+    let mut body = Vec::new();
+    response
+        .into_reader()
+        .take(MAX_DOWNLOAD_BYTES.saturating_add(1))
+        .read_to_end(&mut body)
+        .map_err(|e| format!("Failed to download archive: {}", e))?;
+    if body.len() as u64 > MAX_DOWNLOAD_BYTES {
+        return Err(format!(
+            "Package archive exceeds maximum download size ({MAX_DOWNLOAD_BYTES} bytes)"
+        ));
+    }
+    let decoder = GzDecoder::new(std::io::Cursor::new(body));
     let mut archive = tar::Archive::new(decoder);
 
     // Create destination directory
@@ -243,6 +257,30 @@ fn verify_cached_entry(name: &str, lock: &mut LockFile) -> Result<(), String> {
         Some(entry) => (entry.resolved_rev.clone(), entry.cache_path.clone()),
         None => return Ok(()),
     };
+    let root = cache_dir();
+    let canon_root = fs::canonicalize(&root).map_err(|e| {
+        format!(
+            "Refusing to verify lockfile entry '{}': cache directory '{}' is unavailable ({})",
+            name,
+            root.display(),
+            e
+        )
+    })?;
+    let canon_path = fs::canonicalize(&cache_path).map_err(|e| {
+        format!(
+            "Refusing to verify lockfile entry '{}': cache path '{}' is unavailable ({})",
+            name,
+            cache_path.display(),
+            e
+        )
+    })?;
+    if !canon_path.starts_with(&canon_root) {
+        return Err(format!(
+            "Refusing to verify lockfile entry '{}' outside package cache: {}",
+            name,
+            cache_path.display()
+        ));
+    }
     verify_or_record_integrity(name, &resolved_rev, &cache_path, lock, false)
 }
 

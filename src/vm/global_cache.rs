@@ -256,7 +256,10 @@ impl GlobalCache {
         // An epoch change prevents stale reads but leaves the old value alive
         // until this bytecode site (or a collision) runs again. A rarely used
         // route could therefore keep an entire POST body alive on each worker.
-        if matches!(name, "req" | "params" | "cookies") {
+        if matches!(
+            name,
+            "req" | "params" | "cookies" | "session" | "headers" | "flash" | "res" | "response"
+        ) {
             return Some(value);
         }
         let slots = self

@@ -222,6 +222,9 @@ mod enabled_impl {
                 }
             }
 
+            if depth >= i64::MAX as usize {
+                return self.declined(Decline::Depth);
+            }
             let mut ctx = KernelCtx::default();
             let mut out = 0u64;
             // SAFETY: `entry` is a finalized trampoline of this set, which

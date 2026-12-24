@@ -291,7 +291,12 @@ impl std::fmt::Display for TokenKind {
             }
             TokenKind::BacktickString(s) => write!(f, "`{}`", s),
             TokenKind::SdqlBlock { query, .. } => {
-                write!(f, "@sdbql{{{}}}...", &query[..query.len().min(30)])
+                let end = query
+                    .char_indices()
+                    .nth(30)
+                    .map(|(i, _)| i)
+                    .unwrap_or(query.len());
+                write!(f, "@sdbql{{{}}}...", &query[..end])
             }
             TokenKind::BoolLiteral(b) => write!(f, "{}", b),
             TokenKind::SymbolLiteral(s) => write!(f, ":{}", s),

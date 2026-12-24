@@ -199,17 +199,17 @@ impl Type {
             // Class subtyping. `Box<Int>` goes where `Box<Int>` (or a bare
             // `Box`) goes, not where `Box<String>` does.
             (Type::Class(sub), Type::Class(super_)) => {
-                if sub.name == super_.name {
-                    return sub.type_args.is_empty()
-                        || super_.type_args.is_empty()
-                        || sub
-                            .type_args
-                            .iter()
-                            .zip(&super_.type_args)
-                            .all(|(a, b)| a.is_assignable_to(b));
-                }
-                if let Some(ref parent) = sub.superclass {
-                    return Type::Class(*parent.clone()).is_assignable_to(target);
+                let mut current = Some(sub);
+                while let Some(c) = current {
+                    if c.name == super_.name {
+                        return c.type_args.is_empty()
+                            || super_.type_args.is_empty()
+                            || c.type_args
+                                .iter()
+                                .zip(&super_.type_args)
+                                .all(|(a, b)| a.is_assignable_to(b));
+                    }
+                    current = c.superclass.as_deref();
                 }
                 false
             }

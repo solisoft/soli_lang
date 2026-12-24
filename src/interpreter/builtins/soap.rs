@@ -220,7 +220,8 @@ pub fn register_soap_class(env: &mut Environment) {
     {}
   </soap:Body>
 </soap:Envelope>"#,
-                    namespace, safe_body
+                    xml_escape_attribute(&namespace),
+                    safe_body
                 );
 
                 Ok(Value::String(envelope.into()))
@@ -305,7 +306,7 @@ pub fn register_soap_class(env: &mut Environment) {
                 "root".into()
             };
 
-            let xml = value_to_xml(&Value::Hash(hash), &root_element);
+            let xml = value_to_xml(&Value::Hash(hash), &root_element)?;
             Ok(Value::String(xml.into()))
         })),
     );
@@ -338,13 +339,17 @@ fn spawn_soap_future(url: String, headers: Vec<(String, String)>, envelope: Stri
         // (closing the DNS-rebinding TOCTOU `ureq` couldn't cover) while
         // preserving the existing redirect-disabled posture.
         let client = get_user_http_client().clone();
-        let rt = match tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-        {
+        static FALLBACK_RT: std::sync::OnceLock<Result<tokio::runtime::Runtime, String>> =
+            std::sync::OnceLock::new();
+        let rt = match FALLBACK_RT.get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .map_err(|e| format!("Failed to build tokio runtime: {e}"))
+        }) {
             Ok(rt) => rt,
-            Err(e) => {
-                let error = format!("Failed to build tokio runtime: {e}");
+            Err(error) => {
                 // ignored: nobody waits for the reply any more
                 let _ = tx.send(Ok(serde_json::json!({ "error": error }).to_string()));
                 return;
@@ -436,25 +441,53 @@ fn proj_to_value(mut proj: crate::xml::Proj) -> Value {
     }
 }
 
-fn value_to_xml(value: &Value, element_name: &str) -> String {
-    match value {
-        Value::Null => format!("<{} />", xml_escape_element(element_name)),
-        Value::Bool(b) => format!("<{}>{}</{}>", element_name, b, element_name),
-        Value::Int(i) => format!("<{}>{}</{}>", element_name, i, element_name),
-        Value::Float(f) => format!("<{}>{}</{}>", element_name, f, element_name),
-        Value::String(s) => format!(
-            "<{}>{}</{}>",
-            element_name,
-            xml_escape_content(s),
-            element_name
-        ),
+const MAX_SOAP_XML_DEPTH: usize = 64;
+
+fn is_valid_xml_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == '_' || first == ':') {
+        return false;
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':'))
+}
+
+fn validate_xml_name<'a>(name: &'a str, kind: &str) -> Result<&'a str, String> {
+    if is_valid_xml_name(name) {
+        Ok(name)
+    } else {
+        Err(format!("SOAP.to_xml(): invalid XML {kind} name {:?}", name))
+    }
+}
+
+fn value_to_xml(value: &Value, element_name: &str) -> Result<String, String> {
+    value_to_xml_depth(value, element_name, 0)
+}
+
+fn value_to_xml_depth(value: &Value, element_name: &str, depth: usize) -> Result<String, String> {
+    if depth >= MAX_SOAP_XML_DEPTH {
+        return Err(format!(
+            "SOAP.to_xml(): nesting depth exceeds maximum ({MAX_SOAP_XML_DEPTH})"
+        ));
+    }
+    let safe_name = validate_xml_name(element_name, "element")?;
+    Ok(match value {
+        Value::Null => format!("<{} />", safe_name),
+        Value::Bool(b) => format!("<{}>{}</{}>", safe_name, b, safe_name),
+        Value::Int(i) => format!("<{}>{}</{}>", safe_name, i, safe_name),
+        Value::Float(f) => format!("<{}>{}</{}>", safe_name, f, safe_name),
+        Value::String(s) => format!("<{}>{}</{}>", safe_name, xml_escape_content(s), safe_name),
         Value::Array(arr) => {
-            let items: Vec<String> = arr
-                .borrow()
-                .iter()
-                .enumerate()
-                .map(|(i, item)| value_to_xml(item, &format!("{}_{}", element_name, i)))
-                .collect();
+            let mut items = Vec::with_capacity(arr.borrow().len());
+            for (i, item) in arr.borrow().iter().enumerate() {
+                items.push(value_to_xml_depth(
+                    item,
+                    &format!("{}_{}", element_name, i),
+                    depth + 1,
+                )?);
+            }
             if items.len() == 1 {
                 items[0].clone()
             } else {
@@ -480,16 +513,17 @@ fn value_to_xml(value: &Value, element_name: &str) -> String {
                 };
 
                 if let Some(attr_name) = key.strip_prefix('@') {
-                    let attr_value = get_value_string(v);
+                    let safe_attr = validate_xml_name(attr_name, "attribute")?;
+                    let attr_value = get_value_string_depth(v, depth + 1)?;
                     attributes.push_str(&format!(
                         " {}=\"{}\"",
-                        xml_escape_attribute(attr_name),
+                        safe_attr,
                         xml_escape_attribute(&attr_value)
                     ));
                 } else if key == "_text" {
-                    text_content = xml_escape_content(&get_value_string(v));
+                    text_content = xml_escape_content(&get_value_string_depth(v, depth + 1)?);
                 } else {
-                    let child_xml = value_to_xml(v, &key);
+                    let child_xml = value_to_xml_depth(v, &key, depth + 1)?;
                     children.push_str(&child_xml);
                     children.push('\n');
                 }
@@ -497,17 +531,17 @@ fn value_to_xml(value: &Value, element_name: &str) -> String {
 
             if children.trim().is_empty() {
                 if text_content.is_empty() {
-                    format!("<{}{} />", element_name, attributes)
+                    format!("<{}{} />", safe_name, attributes)
                 } else {
                     format!(
                         "<{}{}>{}</{}>",
-                        element_name, attributes, text_content, element_name
+                        safe_name, attributes, text_content, safe_name
                     )
                 }
             } else {
                 format!(
                     "<{}{}>{}{}</{}>",
-                    element_name,
+                    safe_name,
                     attributes,
                     if !text_content.is_empty() {
                         text_content + "\n"
@@ -515,66 +549,62 @@ fn value_to_xml(value: &Value, element_name: &str) -> String {
                         "".to_string()
                     },
                     children.trim_end(),
-                    element_name
+                    safe_name
                 )
             }
         }
-        _ => format!("<{} />", element_name),
-    }
+        _ => format!("<{} />", safe_name),
+    })
 }
 
-fn get_value_string(value: &Value) -> String {
-    match value {
+fn get_value_string_depth(value: &Value, depth: usize) -> Result<String, String> {
+    if depth >= MAX_SOAP_XML_DEPTH {
+        return Err(format!(
+            "SOAP.to_xml(): nesting depth exceeds maximum ({MAX_SOAP_XML_DEPTH})"
+        ));
+    }
+    Ok(match value {
         Value::Null => "null".to_string(),
         Value::Bool(b) => b.to_string(),
         Value::Int(i) => i.to_string(),
         Value::Float(f) => f.to_string(),
         Value::String(s) => s.clone().to_string(),
-        Value::Array(arr) => format!(
-            "[{}]",
-            arr.borrow()
-                .iter()
-                .map(get_value_string)
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
+        Value::Array(arr) => {
+            let mut parts = Vec::with_capacity(arr.borrow().len());
+            for v in arr.borrow().iter() {
+                parts.push(get_value_string_depth(v, depth + 1)?);
+            }
+            format!("[{}]", parts.join(", "))
+        }
         Value::Hash(h) => {
-            let items: Vec<String> = h
-                .borrow()
-                .iter()
-                .map(|(k, v)| {
-                    let key = match k {
-                        HashKey::String(s) => s.clone(),
-                        HashKey::Symbol(s) => s.clone(),
-                        HashKey::Int(i) => i.to_string().into(),
-                        HashKey::FloatBits(bits) => f64::from_bits(*bits).to_string().into(),
-                        HashKey::Decimal(d) => d.to_string().into(),
-                        HashKey::Bool(b) => b.to_string().into(),
-                        HashKey::Null => "null".into(),
-                        HashKey::ValueObject(key) => key.to_value().to_string().into(),
-                    };
-                    format!("{}: {}", key, get_value_string(v))
-                })
-                .collect();
+            let mut items = Vec::with_capacity(h.borrow().len());
+            for (k, v) in h.borrow().iter() {
+                let key = match k {
+                    HashKey::String(s) => s.clone(),
+                    HashKey::Symbol(s) => s.clone(),
+                    HashKey::Int(i) => i.to_string().into(),
+                    HashKey::FloatBits(bits) => f64::from_bits(*bits).to_string().into(),
+                    HashKey::Decimal(d) => d.to_string().into(),
+                    HashKey::Bool(b) => b.to_string().into(),
+                    HashKey::Null => "null".into(),
+                    HashKey::ValueObject(key) => key.to_value().to_string().into(),
+                };
+                items.push(format!(
+                    "{}: {}",
+                    key,
+                    get_value_string_depth(v, depth + 1)?
+                ));
+            }
             format!("{{{}}}", items.join(", "))
         }
         _ => "".to_string(),
-    }
+    })
 }
 
 fn xml_escape_content(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
-}
-
-fn xml_escape_element(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
-        .replace(' ', "_")
 }
 
 fn xml_escape_attribute(s: &str) -> String {

@@ -110,6 +110,9 @@ pub fn register_zip_class(env: &mut Environment) {
     );
 }
 
+const MAX_ARCHIVE_ENTRIES: usize = 10_000;
+const MAX_ARCHIVE_BYTES: usize = 64 * 1024 * 1024;
+
 fn archive_bytes(args: &[Value], method: &str) -> Result<Vec<u8>, String> {
     let encoded = match args.first() {
         Some(Value::String(text)) => text.to_string(),
@@ -121,14 +124,32 @@ fn archive_bytes(args: &[Value], method: &str) -> Result<Vec<u8>, String> {
         }
         None => return Err(format!("{method}() requires a base64 archive")),
     };
-    STANDARD
-        .decode(encoded.trim())
-        .map_err(|error| format!("{method}() is not standard base64: {error}"))
+    let trimmed = encoded.trim();
+    if trimmed.len() > MAX_ARCHIVE_BYTES.saturating_mul(4) / 3 + 4 {
+        return Err(format!(
+            "{method}() archive exceeds maximum allowed size ({MAX_ARCHIVE_BYTES} bytes)"
+        ));
+    }
+    let decoded = STANDARD
+        .decode(trimmed)
+        .map_err(|error| format!("{method}() is not standard base64: {error}"))?;
+    if decoded.len() > MAX_ARCHIVE_BYTES {
+        return Err(format!(
+            "{method}() archive exceeds maximum allowed size ({MAX_ARCHIVE_BYTES} bytes)"
+        ));
+    }
+    Ok(decoded)
 }
 
 fn open(bytes: Vec<u8>, method: &str) -> Result<zip::ZipArchive<Cursor<Vec<u8>>>, String> {
-    zip::ZipArchive::new(Cursor::new(bytes))
-        .map_err(|error| format!("{method}() is not a zip archive: {error}"))
+    let archive = zip::ZipArchive::new(Cursor::new(bytes))
+        .map_err(|error| format!("{method}() is not a zip archive: {error}"))?;
+    if archive.len() > MAX_ARCHIVE_ENTRIES {
+        return Err(format!(
+            "{method}() archive exceeds maximum entry count ({MAX_ARCHIVE_ENTRIES})"
+        ));
+    }
+    Ok(archive)
 }
 
 /// Default cap on one inflated entry: 32 MiB. `{"max_size": n}` moves it.

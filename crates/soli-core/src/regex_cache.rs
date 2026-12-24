@@ -124,7 +124,7 @@ fn get_cached_in(
 
     // Shared cache hit — clone is refcount only, and the lock ends with it.
     let hit = {
-        let mut cache = shared.lock().unwrap();
+        let mut cache = shared.lock().unwrap_or_else(|e| e.into_inner());
         cache.for_pattern(pattern).get(pattern).cloned()
     };
     if let Some(re) = hit {
@@ -140,7 +140,7 @@ fn get_cached_in(
     let arc = Arc::new(re);
 
     let arc = {
-        let mut cache = shared.lock().unwrap();
+        let mut cache = shared.lock().unwrap_or_else(|e| e.into_inner());
         let cache = cache.for_pattern(pattern);
         // Another thread may have inserted while we compiled; prefer the
         // cached entry so we don't thrash the LRU with duplicates.

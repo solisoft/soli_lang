@@ -169,6 +169,8 @@ pub struct Compiler {
     /// The constants this program's top level declared so far, shared by its
     /// functions.
     pub program_consts: Rc<RefCell<HashSet<String>>>,
+    /// Current AST recursion depth in `compile_expr` / `compile_stmt`.
+    pub(super) compile_depth: usize,
     /// Set when compiling a function the tree-walker defined.
     pub def_scope: Option<DefScope>,
     /// Tracked value-stack height (relative to the frame base) at the current
@@ -353,6 +355,7 @@ impl Compiler {
             known_globals: Rc::new(RefCell::new(HashSet::new())),
             base_globals: None,
             program_consts: Rc::new(RefCell::new(HashSet::new())),
+            compile_depth: 0,
             def_scope: None,
             stack_height: 0,
             defer_slot: None,

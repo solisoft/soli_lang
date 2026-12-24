@@ -20,7 +20,8 @@ pub struct InlineCacheRegistry {
 impl InlineCacheRegistry {
     fn new() -> Self {
         Self {
-            next_hidden_class_id: AtomicU32::new(0),
+            // HiddenClassId(0) is reserved for the root hidden class.
+            next_hidden_class_id: AtomicU32::new(1),
         }
     }
 

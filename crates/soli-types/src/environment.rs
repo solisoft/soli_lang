@@ -3836,13 +3836,14 @@ impl TypeEnvironment {
         let mut ancestry: Vec<(String, Vec<String>)> = Vec::new();
         for name in &names {
             let mut seen: Vec<String> = Vec::new();
+            let mut seen_set = HashSet::new();
             let mut queue: Vec<String> = self
                 .interfaces
                 .get(name)
                 .map(|i| i.parents.clone())
                 .unwrap_or_default();
             while let Some(parent) = queue.pop() {
-                if &parent == name || seen.contains(&parent) {
+                if &parent == name || !seen_set.insert(parent.clone()) {
                     continue;
                 }
                 if let Some(iface) = self.interfaces.get(&parent) {

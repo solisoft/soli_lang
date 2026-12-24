@@ -449,10 +449,10 @@ impl Environment {
         if let Some(slot) = self.values.get_mut(name) {
             if let Value::String(text) = slot {
                 text.push_str(extra);
+                return AppendString::Done(slot.clone());
             } else {
                 return AppendString::NotString;
             }
-            return AppendString::Done(self.values.get(name).unwrap().clone());
         }
         // `get` answers from the view's data hash, and then from an include's
         // inherited fields, before the enclosing scope; appending further up

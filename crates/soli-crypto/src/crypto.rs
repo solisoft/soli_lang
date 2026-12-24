@@ -179,6 +179,17 @@ fn hashkey_to_canonical_string(key: &HashKey) -> String {
 /// therefore the same hash). Only JSON-shaped values are supported; opaque
 /// runtime values (functions, instances, futures, …) are rejected.
 pub fn canonical_json_into(value: &Value, out: &mut String) -> Result<(), String> {
+    canonical_json_into_depth(value, out, 0)
+}
+
+const MAX_CANONICAL_JSON_DEPTH: usize = 512;
+
+fn canonical_json_into_depth(value: &Value, out: &mut String, depth: usize) -> Result<(), String> {
+    if depth > MAX_CANONICAL_JSON_DEPTH {
+        return Err(format!(
+            "Crypto.canonical_json(): nesting depth exceeds maximum ({MAX_CANONICAL_JSON_DEPTH})"
+        ));
+    }
     match value {
         Value::Null => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
@@ -199,7 +210,7 @@ pub fn canonical_json_into(value: &Value, out: &mut String) -> Result<(), String
                 if i > 0 {
                     out.push(',');
                 }
-                canonical_json_into(item, out)?;
+                canonical_json_into_depth(item, out, depth + 1)?;
             }
             out.push(']');
         }
@@ -226,7 +237,7 @@ pub fn canonical_json_into(value: &Value, out: &mut String) -> Result<(), String
                 }
                 out.push_str(&serde_json::to_string(k.as_str()).map_err(|e| e.to_string())?);
                 out.push(':');
-                canonical_json_into(v, out)?;
+                canonical_json_into_depth(v, out, depth + 1)?;
             }
             out.push('}');
         }

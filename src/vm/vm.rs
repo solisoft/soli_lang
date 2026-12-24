@@ -4657,6 +4657,17 @@ impl Vm {
                     };
                     let arr_idx = self.stack.len() - 1;
                     if let Some(Value::Array(arr)) = self.stack.get(arr_idx) {
+                        let max_len = crate::interpreter::limits::max_range_len() as usize;
+                        let current_len = arr.borrow().len();
+                        let extra_len = items.borrow().len();
+                        if current_len.saturating_add(extra_len) > max_len {
+                            return Err(RuntimeError::General {
+                                message: format!(
+                                    "array spread exceeds maximum allowed length ({max_len})"
+                                ),
+                                span: self.current_span(),
+                            });
+                        }
                         arr.borrow_mut().extend(items.borrow().iter().cloned());
                     }
                 }

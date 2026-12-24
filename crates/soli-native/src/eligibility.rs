@@ -64,23 +64,16 @@ pub fn analyze<'p>(program: &'p Program, is_builtin: &dyn Fn(&str) -> bool) -> A
     // two definitions.
     let mut def_counts: HashMap<&str, usize> = HashMap::new();
     let mut globals: HashSet<String> = HashSet::new();
+    let mut other_bindings: HashSet<String> = HashSet::new();
     for stmt in &top_level {
         if let StmtKind::Function(decl) = &stmt.kind {
             *def_counts.entry(decl.name.as_str()).or_default() += 1;
             globals.insert(decl.name.clone());
         } else {
-            collect_bound_names(stmt, &mut globals);
+            collect_bound_names(stmt, &mut other_bindings);
         }
     }
-    let other_bindings: HashSet<String> = {
-        let mut names = HashSet::new();
-        for stmt in &top_level {
-            if !matches!(stmt.kind, StmtKind::Function(_)) {
-                collect_bound_names(stmt, &mut names);
-            }
-        }
-        names
-    };
+    globals.extend(other_bindings.iter().cloned());
 
     let mut refusals = Vec::new();
     let mut candidates: Vec<Candidate<'p>> = Vec::new();
@@ -107,8 +100,10 @@ pub fn analyze<'p>(program: &'p Program, is_builtin: &dyn Fn(&str) -> bool) -> A
     }
 
     // A candidate is out when its body cannot be typed, or when it calls one
-    // that is out. Repeat until nothing changes.
+    // that is out. Repeat until nothing changes, reusing the final pass's
+    // typed `KFunc`s instead of re-typing everything once more.
     let mut alive = vec![true; candidates.len()];
+    let mut typed_funcs: Vec<Option<KFunc>> = vec![None; candidates.len()];
     loop {
         let index = alive_index(&candidates, &alive);
         let mut changed = false;
@@ -116,10 +111,14 @@ pub fn analyze<'p>(program: &'p Program, is_builtin: &dyn Fn(&str) -> bool) -> A
             if !alive[i] {
                 continue;
             }
-            if let Err(reason) = type_function(candidate, &index, &globals, is_builtin) {
-                alive[i] = false;
-                changed = true;
-                refusals.push(refusal(candidate.decl, reason));
+            match type_function(candidate, &index, &globals, is_builtin) {
+                Ok(func) => typed_funcs[i] = Some(func),
+                Err(reason) => {
+                    alive[i] = false;
+                    typed_funcs[i] = None;
+                    changed = true;
+                    refusals.push(refusal(candidate.decl, reason));
+                }
             }
         }
         if !changed {
@@ -127,17 +126,14 @@ pub fn analyze<'p>(program: &'p Program, is_builtin: &dyn Fn(&str) -> bool) -> A
         }
     }
 
-    let index = alive_index(&candidates, &alive);
     let mut funcs = Vec::new();
     let mut decls = Vec::new();
-    for (i, candidate) in candidates.iter().enumerate() {
-        if !alive[i] {
-            continue;
-        }
-        // Typed once already in the loop above, with the same alive set.
-        if let Ok(func) = type_function(candidate, &index, &globals, is_builtin) {
-            funcs.push(func);
-            decls.push(candidate.decl);
+    for (i, (candidate, func)) in candidates.iter().zip(typed_funcs).enumerate() {
+        if alive[i] {
+            if let Some(func) = func {
+                funcs.push(func);
+                decls.push(candidate.decl);
+            }
         }
     }
 

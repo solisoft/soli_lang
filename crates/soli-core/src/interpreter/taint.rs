@@ -65,10 +65,9 @@ type MarkTable = HashMap<usize, Value, ahash::RandomState>;
 
 use crate::interpreter::value::Value;
 
-/// How deep request marking descends. Inbound bodies are already depth-capped
-/// by the JSON parser and the Rack-style param nester (32), so this only has to
-/// be a backstop against a pathological shape.
-const MAX_MARK_DEPTH: usize = 64;
+/// How deep request marking descends. Matches `MAX_JSON_PARSE_DEPTH` (512)
+/// plus headroom for the `req` / `params` wrapper levels around JSON bodies.
+const MAX_MARK_DEPTH: usize = 512 + 32;
 
 crate::request_local! {
     /// Container allocations that arrived with the current request, keyed by

@@ -122,10 +122,11 @@ impl Vm {
                 if args.len() > 1 {
                     return Err(RuntimeError::wrong_arity(1, args.len(), span));
                 }
-                let chars_to_squeeze: Option<Vec<char>> = args.first().map(|v| match v {
-                    Value::String(s) => s.chars().collect(),
-                    _ => vec![],
-                });
+                let chars_to_squeeze: Option<std::collections::HashSet<char>> =
+                    args.first().map(|v| match v {
+                        Value::String(s) => s.chars().collect(),
+                        _ => std::collections::HashSet::new(),
+                    });
                 let mut result = String::with_capacity(s.len());
                 let mut last_char: Option<char> = None;
                 for c in s.chars() {
@@ -429,13 +430,16 @@ impl Vm {
                 check_arity(2, args.len(), span)?;
                 let from_chars = expect_string(&args[0], "tr from", span)?;
                 let to_chars = expect_string(&args[1], "tr to", span)?;
-                let from_vec: Vec<char> = from_chars.chars().collect();
                 let to_vec: Vec<char> = to_chars.chars().collect();
+                let mut map = std::collections::HashMap::with_capacity(from_chars.len());
+                for (i, fc) in from_chars.chars().enumerate() {
+                    map.entry(fc).or_insert_with(|| to_vec.get(i).copied());
+                }
                 let mut result = String::with_capacity(s.len());
                 for c in s.chars() {
-                    if let Some(pos) = from_vec.iter().position(|&fc| fc == c) {
-                        if let Some(&replacement) = to_vec.get(pos) {
-                            result.push(replacement);
+                    if let Some(replacement) = map.get(&c) {
+                        if let Some(rc) = replacement {
+                            result.push(*rc);
                         }
                     } else {
                         result.push(c);
@@ -702,35 +706,43 @@ impl Vm {
                 check_arity(1, args.len(), span)?;
                 let other = expect_string(&args[0], "casecmp", span)?;
                 use std::cmp::Ordering;
-                Ok(Value::Int(
-                    match text
-                        .to_lowercase()
-                        .as_str()
-                        .cmp(other.to_lowercase().as_str())
-                    {
-                        Ordering::Less => -1,
-                        Ordering::Equal => 0,
-                        Ordering::Greater => 1,
-                    },
-                ))
+                let ord = if text.is_ascii() && other.is_ascii() {
+                    text.bytes()
+                        .map(|b| b.to_ascii_lowercase())
+                        .cmp(other.bytes().map(|b| b.to_ascii_lowercase()))
+                } else {
+                    text.to_lowercase().cmp(&other.to_lowercase())
+                };
+                Ok(Value::Int(match ord {
+                    Ordering::Less => -1,
+                    Ordering::Equal => 0,
+                    Ordering::Greater => 1,
+                }))
             }
             "casecmp?" => {
                 check_arity(1, args.len(), span)?;
                 let other = expect_string(&args[0], "casecmp?", span)?;
-                Ok(Value::Bool(text.to_lowercase() == other.to_lowercase()))
+                let eq = if text.is_ascii() && other.is_ascii() {
+                    text.eq_ignore_ascii_case(other)
+                } else {
+                    text.to_lowercase() == other.to_lowercase()
+                };
+                Ok(Value::Bool(eq))
             }
             "prepend" => {
                 check_arity(1, args.len(), span)?;
                 let other = expect_string(&args[0], "prepend", span)?;
-                let mut result = other.to_string();
+                let mut result = String::with_capacity(other.len().saturating_add(text.len()));
+                result.push_str(other);
                 result.push_str(text);
                 Ok(Value::String(result.into()))
             }
             "chop" => {
                 check_arity(0, args.len(), span)?;
-                let mut chars: Vec<char> = s.chars().collect();
-                chars.pop();
-                let out: String = chars.into_iter().collect();
+                let out = match s.char_indices().next_back() {
+                    Some((idx, _)) => &s[..idx],
+                    None => "",
+                };
                 Ok(Value::String(out.into()))
             }
             "ascii_only?" => {

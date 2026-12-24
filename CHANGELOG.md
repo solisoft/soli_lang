@@ -2,12 +2,30 @@
 
 ## [Unreleased]
 
-String replacements are held to the limit that `"x" * n` already had, and very long regular expressions no longer fill the pattern cache.
+## [3.8.1] - 2026-12-24
+
+Security and performance hardening across the runtime, bytecode VM, compiler frontend, JIT, crypto, package installer, regex cache, and built-in XML/SOAP/Zip helpers.
 
 ### Language
 
 - **Size of a replacement.** `replace`, `gsub`, `replace_all`, `sub`, `Regex.replace` and `Regex.replace_all` raise an error you can catch when their result would pass `SOLI_MAX_STRING_ALLOC_BYTES`, 64 MiB by default. `text.gsub("a", params["by"])` could ask for more memory than the machine has, which ends the process. Raise the variable if you build larger strings this way. [Hardening](https://soli.solisoft.net/docs/getting-started/configuration#hardening)
 - **Long regular expressions.** Compiled patterns over 4096 bytes have a cache of their own, of 8 entries. Up to 128 of them stayed in memory, and they pushed out the short ones. [Regex](https://soli.solisoft.net/docs/builtins/regex#def-regex-replace)
+
+### Security
+
+- **Hidden classes (`HiddenClassId(0)` collision).** Start dynamically allocated hidden class IDs at `1` so the first property transition no longer overwrites the root class and causes infinite recursion.
+- **VM integer & spread safety.** Prevent `Int#downto` underflow at `i64::MIN` and enforce `max_range_len()` on `Op::Spread`.
+- **Escaping closure snapshots.** Recursively detect and clone closures nested inside arrays and hashes using memoized traversal (`O(V+E)`) without mutating caller-owned containers.
+- **Parser, compiler & runtime depth limits.** Guard nested `class`/`module` declarations (`enter_depth`/`exit_depth`) and `class_constants::resolve_with`; add `MAX_COMPILE_DEPTH = 2048` in the bytecode compiler; make `unwrap_value` iterative with a 64-step limit; guard JIT call depth against `i64::MAX`; align `taint::MAX_MARK_DEPTH` (`512 + 32`) and `Crypto.canonical_json` (`512`) with `MAX_JSON_PARSE_DEPTH`.
+- **UTF-8 & cache hardening.** Avoid byte-boundary panics when formatting `TokenKind::SdqlBlock`; recover from poisoned locks in `regex_cache`; exclude additional request-scoped globals (`session`, `headers`, `flash`, `res`, `response`) from `GlobalCache`.
+- **Package installer & archive limits.** Enforce strict URL parsing and URL-encoding in `installer.rs` (keeping schemeless and `www.` URLs working); cap downloads (64 MiB), archive entries (10,000), per-file extracted bytes (64 MiB), and total extracted bytes (256 MiB); re-canonicalize directories before creation; fail closed when `soli.lock` cache path or cache root cannot be canonicalized.
+- **SOAP & Zip hardening.** Validate XML element and attribute names in `SOAP.to_xml`, escape `namespace` in `SOAP.wrap`, propagate depth-limit errors instead of dropping XML content, and cap `Zip` archive bytes and entry counts inside `open()`.
+
+### Performance
+
+- **Core runtime.** Replace `AHasher::default()` with `HashPairs::with_capacity(8)` in JSON object parsing; wrap `HiddenClass` in `Arc` with consistent lock ordering (`transitions` → `classes`) to eliminate map cloning and TOCTOU races; drop a redundant lookup in `Environment::append_string_from`.
+- **VM & builtins.** Use `HashSet`/`HashMap` in `String#squeeze` and `String#tr`; add ASCII fast-paths for `casecmp`/`casecmp?` (preserving whole-string Unicode lowercasing); pre-size `prepend`; slice from `char_indices().next_back()` in `chop`; reuse a shared Tokio runtime for `SOAP.call` outside an active runtime.
+- **Frontend & JIT.** Walk superclasses iteratively by reference in `Type::is_assignable_to`; use `HashSet` in `resolve_interfaces` and `assigned_instance_variables`; use `std::mem::take` in `scanner.rs`; avoid duplicate `collect_bound_names` and retain final-pass `KFunc`s in `soli-native::eligibility::analyze`.
 
 ## [3.8.0] - 2026-12-23
 

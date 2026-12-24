@@ -16,6 +16,7 @@ use super::opcode::Op;
 /// so 70,000 elements made an array of 4,464 and left the others on the
 /// stack, under the locals of the code that followed.
 const LITERAL_PIECE: usize = u16::MAX as usize;
+const MAX_COMPILE_DEPTH: usize = 2048;
 
 impl Compiler {
     /// Compile an expression — the result is left on the stack.
@@ -24,6 +25,19 @@ impl Compiler {
     /// error raised by one of them points where the tree-walker's would. A
     /// sub-expression sets its own and this one's comes back after it.
     pub fn compile_expr(&mut self, expr: &Expr) -> CompileResult<()> {
+        if self.compile_depth >= MAX_COMPILE_DEPTH {
+            return Err(CompileError::new(
+                "expression nesting too deep for compiler",
+                expr.span,
+            ));
+        }
+        self.compile_depth += 1;
+        let result = self.compile_expr_inner(expr);
+        self.compile_depth -= 1;
+        result
+    }
+
+    fn compile_expr_inner(&mut self, expr: &Expr) -> CompileResult<()> {
         if self.template_mode {
             if let Some(local) = self.view_local(expr) {
                 return self.compile_expr(&local);

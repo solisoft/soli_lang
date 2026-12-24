@@ -362,13 +362,14 @@ const JOB_FACADE: [&str; 5] = [
 /// instance methods and constructor of `decl`.
 fn assigned_instance_variables(decl: &ClassDecl) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut on_expr = |expr: &Expr| {
         let target = match &expr.kind {
             ExprKind::Assign { target, .. } | ExprKind::CompoundAssign { target, .. } => target,
             _ => return,
         };
         if let ExprKind::Member { object, name } = &target.kind {
-            if matches!(object.kind, ExprKind::This) && !names.contains(name) {
+            if matches!(object.kind, ExprKind::This) && seen.insert(name.clone()) {
                 names.push(name.clone());
             }
         }
