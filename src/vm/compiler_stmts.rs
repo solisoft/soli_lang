@@ -22,11 +22,14 @@ impl Compiler {
                 stmt.span,
             ));
         }
-        self.compile_depth += 1;
+        // Put back, not counted down: an error raised inside a function leaves
+        // that function's compiler here, whose own count starts at zero.
+        let depth = self.compile_depth;
+        self.compile_depth = depth + 1;
         let outer = std::mem::replace(&mut self.column, stmt.span.column);
         let result = self.compile_stmt_at(stmt);
         self.column = outer;
-        self.compile_depth -= 1;
+        self.compile_depth = depth;
         result
     }
 

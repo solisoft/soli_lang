@@ -796,8 +796,8 @@ fn deadline_shard_rx() -> tokio::sync::watch::Receiver<u64> {
 async fn wait_worker_deadline(timeout: Duration) {
     let deadline = Instant::now() + timeout;
     let mut rx = deadline_shard_rx();
-    // Mark current value seen before looping.
-    let _ = rx.borrow_and_update();
+    // Only a tick after this one counts.
+    rx.mark_unchanged();
     loop {
         if Instant::now() >= deadline {
             return;

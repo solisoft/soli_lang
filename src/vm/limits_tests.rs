@@ -118,6 +118,27 @@ fn compiling_many_strings_takes_time_in_proportion() -> Done {
     Ok(())
 }
 
+/// The depth is counted per function: a refusal inside one, shallower than
+/// where it is declared, took the count below zero (a panic in a debug build;
+/// found by the `template_parse_render` fuzzer).
+#[test]
+fn a_refusal_inside_nested_functions_is_a_compile_error() -> Done {
+    for source in [
+        "xs = [[fn(x) { y = next }]]\n",
+        "def f\n  [1].each { |i| if i\n    y = fn() { z = next }\n  end }\nend\n",
+    ] {
+        let error = match result_of(source) {
+            Ok(value) => return Err(format!("{source:?} compiled, and answered {value}")),
+            Err(error) => error,
+        };
+        assert!(
+            error.contains("not supported in compiled mode"),
+            "{source:?}: {error}"
+        );
+    }
+    Ok(())
+}
+
 /// What is not a literal cannot be split: it is refused, by name.
 #[test]
 fn past_a_limit_is_a_compile_error() -> Done {

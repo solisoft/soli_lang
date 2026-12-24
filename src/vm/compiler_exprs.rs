@@ -31,9 +31,11 @@ impl Compiler {
                 expr.span,
             ));
         }
-        self.compile_depth += 1;
+        // Put back, not counted down: see `compile_stmt`.
+        let depth = self.compile_depth;
+        self.compile_depth = depth + 1;
         let result = self.compile_expr_inner(expr);
-        self.compile_depth -= 1;
+        self.compile_depth = depth;
         result
     }
 

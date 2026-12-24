@@ -250,7 +250,8 @@ pub fn get(
                 && k.finished == finished
                 && k.layout.as_deref() == layout
                 && k.locale == locale
-                && (Arc::ptr_eq(&k.template_path, &template_path) || k.template_path == template_path)
+                && (Arc::ptr_eq(&k.template_path, &template_path)
+                    || k.template_path == template_path)
         })?;
         if pos != 0 {
             let entry = cache.remove(pos);
@@ -286,7 +287,8 @@ pub fn put(
                 && k.finished == finished
                 && k.layout.as_deref() == layout
                 && k.locale == locale
-                && (Arc::ptr_eq(&k.template_path, &template_path) || k.template_path == template_path)
+                && (Arc::ptr_eq(&k.template_path, &template_path)
+                    || k.template_path == template_path)
         }) {
             cache[pos].1 = value;
             if pos != 0 {

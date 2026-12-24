@@ -30,19 +30,17 @@ pub(super) fn extract_archive<R: io::Read>(
     dest: &Path,
     strip_top_level: bool,
 ) -> Result<(), String> {
-    let mut entry_count: usize = 0;
     let mut total_bytes: u64 = 0;
-    for entry in archive
+    let entries = archive
         .entries()
-        .map_err(|e| format!("Failed to read archive entries: {}", e))?
-    {
-        if entry_count >= MAX_ARCHIVE_ENTRIES {
+        .map_err(|e| format!("Failed to read archive entries: {}", e))?;
+    for (read, entry) in entries.enumerate() {
+        if read >= MAX_ARCHIVE_ENTRIES {
             return Err(format!(
                 "Refusing to extract package archive with more than {} entries",
                 MAX_ARCHIVE_ENTRIES
             ));
         }
-        entry_count += 1;
 
         let entry = entry.map_err(|e| format!("Failed to read archive entry: {}", e))?;
         let path = entry
@@ -126,6 +124,7 @@ pub(super) fn extract_archive<R: io::Read>(
             let written = io::copy(&mut limited, &mut out_file)
                 .map_err(|e| format!("Failed to extract file: {}", e))?;
             if written > cap {
+                // ignored: the refusal below is the error to report
                 let _ = fs::remove_file(&out_path);
                 return Err(format!(
                     "Refusing to extract package entry exceeding size limit: {}",
