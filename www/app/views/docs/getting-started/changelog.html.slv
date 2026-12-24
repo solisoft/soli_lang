@@ -53,6 +53,7 @@
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Specs selected by <code>soli ci</code> and <code>soli test --affected</code>.</strong> They now include the specs that call the changed code directly (a service, a helper, a job) and those whose request path is only known at run time, such as <code>get(post_path(post))</code>. Both were left out, and a failing one could pass CI. Routes declared with <code>resources</code> or <code>namespace</code> run the full suite. <a class="text-cyan-400 hover:underline" href="/docs/testing#affected-tests">Affected tests →</a></li>
             <li><strong class="text-white">Comments and <code>soli fmt</code>.</strong> After a call written without parentheses, a comment stays where it is. It moved into the arguments of the call: <code>belongs_to :user</code>, a comment, then a method. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/formatting#coverage-and-fallback">Coverage and fallback →</a></li>
+            <li><strong class="text-white">SoliDB guidance for new apps.</strong> The agent skill that <code>soli new</code> installs covers the functions added in SoliDB 3.11, such as <code>MASK_EMAIL</code> and <code>NORMALIZE_URL</code>, building an index while the collection is written to, and checking what a purge deleted. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/ai-agents#bundled-skills">Bundled skills →</a></li>
         </ul>
     </section>
 

@@ -35,6 +35,7 @@ Corrections to 3.8.1 and 3.8.2 found by reviewing them, counters that stay right
 
 - **Specs selected by `soli ci` and `soli test --affected`.** They now include the specs that call the changed code directly (a service, a helper, a job) and those whose request path is only known at run time, such as `get(post_path(post))`. Both were left out, and a failing one could pass CI. Routes declared with `resources` or `namespace` run the full suite. [Affected tests](https://soli.solisoft.net/docs/testing#affected-tests)
 - **Comments and `soli fmt`.** After a call written without parentheses, a comment stays where it is. It moved into the arguments of the call: `belongs_to :user`, a comment, then a method. [Coverage and fallback](https://soli.solisoft.net/docs/development-tools/formatting#coverage-and-fallback)
+- **SoliDB guidance for new apps.** The agent skill that `soli new` installs covers the functions added in SoliDB 3.11, such as `MASK_EMAIL` and `NORMALIZE_URL`, building an index while the collection is written to, and checking what a purge deleted. [Bundled skills](https://soli.solisoft.net/docs/development-tools/ai-agents#bundled-skills)
 
 ## [3.8.2] - 2026-12-24
 
