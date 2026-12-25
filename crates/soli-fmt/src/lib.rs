@@ -21,6 +21,7 @@ use crate::parser::Parser;
 
 mod comments;
 mod expressions;
+mod layout;
 mod migrate;
 mod printer;
 mod same_program;
@@ -64,9 +65,36 @@ impl std::error::Error for FmtError {}
 /// caller can write it over a file.
 pub fn format_source(source: &str) -> Result<String, FmtError> {
     let program = parse(source)?;
-    let formatted = print(source, &program);
+    if let Some(formatted) = print_within_line_limit(source, &program) {
+        return Ok(formatted);
+    }
+    let (formatted, _) = print(source, &program, false);
     same_program::check(source, &program, &formatted).map_err(FmtError::Changed)?;
     Ok(formatted)
+}
+
+/// How many times a text whose long lines were broken is formatted again to
+/// stop moving.
+const MAX_PASSES: usize = 4;
+
+/// The formatted text with the lines that were too long broken, when it is the
+/// same program and formatting it again gives it back.
+fn print_within_line_limit(source: &str, program: &ast::Program) -> Option<String> {
+    let (mut formatted, relaid) = print(source, program, true);
+    same_program::check(source, program, &formatted).ok()?;
+    if !relaid {
+        return Some(formatted);
+    }
+    for _ in 0..MAX_PASSES {
+        let program = parse(&formatted).ok()?;
+        let (again, _) = print(&formatted, &program, true);
+        if again == formatted {
+            return Some(formatted);
+        }
+        same_program::check(&formatted, &program, &again).ok()?;
+        formatted = again;
+    }
+    None
 }
 
 fn parse(source: &str) -> Result<ast::Program, FmtError> {
@@ -78,9 +106,13 @@ fn parse(source: &str) -> Result<ast::Program, FmtError> {
         .map_err(|e| FmtError::Parse(format!("{:?}", e)))
 }
 
-fn print(source: &str, program: &ast::Program) -> String {
+/// The text of `program`, and whether a statement was laid out again because
+/// a line was too long, which `break_long_lines` lets it.
+fn print(source: &str, program: &ast::Program, break_long_lines: bool) -> (String, bool) {
     let comments = comments::extract_comments(source);
     let mut printer = Printer::new(source, comments);
+    printer.fit.allowed = break_long_lines;
     printer.print_program(program);
-    printer.finish()
+    let relaid = printer.fit.relaid;
+    (printer.finish(), relaid)
 }

@@ -11,6 +11,7 @@
 use crate::ast::stmt::{Program, Stmt};
 
 use super::comments::{Comment, CommentKind};
+use super::layout::Fit;
 
 const INDENT_WIDTH: usize = 2;
 
@@ -47,18 +48,23 @@ pub struct Printer<'a> {
     pub(super) suppress_do_block: bool,
     /// Set while a statement is printed again because a kept one-line
     /// `{ |x| … }` block left a line over the limit: every block is then
-    /// `do … end` (see `print_stmt_within_line_limit`).
+    /// `do … end` (see [`super::layout`]).
     pub(super) no_brace_blocks: bool,
-    /// How many one-line brace blocks have been kept so far.
-    pub(super) brace_blocks_kept: usize,
+    /// How the lines that are too long are laid out.
+    pub(crate) fit: Fit,
     /// Set while the expression of a `#{…}` is printed: its spans count from
     /// the start of its own text, so no comment's offset compares with them.
     pub(super) in_interpolation: bool,
 }
 
-/// Where the printer stood before a statement, to print it again from there.
-pub(super) struct Snapshot {
-    out_len: usize,
+/// Where the printer stood, to take back what was printed since. The comments
+/// themselves are not kept: a nested statement may rewrite one, and is only
+/// printed for good.
+pub(super) struct Position {
+    /// The output without the spaces it ended with, and how many: a new line
+    /// strips them.
+    written: usize,
+    spaces: usize,
     indent: usize,
     at_line_start: bool,
     column: usize,
@@ -66,10 +72,6 @@ pub(super) struct Snapshot {
     last_emitted_line: usize,
     last_stmt_rewrote_to_postfix: bool,
     suppress_do_block: bool,
-    brace_blocks_kept: usize,
-    /// The comments the statement can reach, from the cursor through its
-    /// last line: printing one may rewrite it (`soli-lint-disable-line`).
-    comments: Vec<Comment>,
 }
 
 impl<'a> Printer<'a> {
@@ -86,26 +88,16 @@ impl<'a> Printer<'a> {
             last_stmt_rewrote_to_postfix: false,
             suppress_do_block: false,
             no_brace_blocks: false,
-            brace_blocks_kept: 0,
+            fit: Fit::default(),
             in_interpolation: false,
         }
     }
 
-    /// The source text of `span`.
-    pub(super) fn source_of(&self, span: crate::span::Span) -> &'a str {
-        self.source
-            .get(span.start_usize()..span.end_usize())
-            .unwrap_or("")
-    }
-
-    pub(super) fn snapshot(&self, through_line: usize) -> Snapshot {
-        let reachable = self.comments[self.comment_cursor..]
-            .iter()
-            .take_while(|c| c.line <= through_line)
-            .cloned()
-            .collect();
-        Snapshot {
-            out_len: self.out.len(),
+    pub(super) fn position(&self) -> Position {
+        let written = self.out.trim_end_matches(' ').len();
+        Position {
+            written,
+            spaces: self.out.len() - written,
             indent: self.indent,
             at_line_start: self.at_line_start,
             column: self.column,
@@ -113,36 +105,60 @@ impl<'a> Printer<'a> {
             last_emitted_line: self.last_emitted_line,
             last_stmt_rewrote_to_postfix: self.last_stmt_rewrote_to_postfix,
             suppress_do_block: self.suppress_do_block,
-            brace_blocks_kept: self.brace_blocks_kept,
-            comments: reachable,
         }
     }
 
-    pub(super) fn restore(&mut self, snapshot: Snapshot) {
-        self.out.truncate(snapshot.out_len);
-        self.indent = snapshot.indent;
-        self.at_line_start = snapshot.at_line_start;
-        self.column = snapshot.column;
-        self.comment_cursor = snapshot.comment_cursor;
-        self.last_emitted_line = snapshot.last_emitted_line;
-        self.last_stmt_rewrote_to_postfix = snapshot.last_stmt_rewrote_to_postfix;
-        self.suppress_do_block = snapshot.suppress_do_block;
-        self.brace_blocks_kept = snapshot.brace_blocks_kept;
-        let start = snapshot.comment_cursor;
-        for (offset, comment) in snapshot.comments.into_iter().enumerate() {
-            self.comments[start + offset] = comment;
-        }
+    pub(super) fn go_back_to(&mut self, position: Position) {
+        self.out.truncate(position.written);
+        self.out.extend(std::iter::repeat_n(' ', position.spaces));
+        self.indent = position.indent;
+        self.at_line_start = position.at_line_start;
+        self.column = position.column;
+        self.comment_cursor = position.comment_cursor;
+        self.last_emitted_line = position.last_emitted_line;
+        self.last_stmt_rewrote_to_postfix = position.last_stmt_rewrote_to_postfix;
+        self.suppress_do_block = position.suppress_do_block;
     }
 
-    /// Whether a line printed since `snapshot` — counting the start of the
-    /// line it began on — is longer than [`MAX_LINE_LENGTH`].
-    pub(super) fn overflows_since(&self, snapshot: &Snapshot) -> bool {
-        let line_start = self.out[..snapshot.out_len]
+    /// How many lines printed since `position` — counting the start of the
+    /// line it is on — are longer than [`MAX_LINE_LENGTH`], when `tail` more
+    /// characters follow on the last one.
+    pub(super) fn long_lines_since(&self, position: &Position, tail: usize) -> usize {
+        let line_start = self.out[..position.written]
             .rfind('\n')
             .map_or(0, |at| at + 1);
-        self.out[line_start..]
-            .lines()
-            .any(|line| line.chars().count() > MAX_LINE_LENGTH)
+        let lines = &self.out[line_start..];
+        let last = lines.matches('\n').count();
+        lines
+            .split('\n')
+            .enumerate()
+            .filter(|(i, line)| {
+                let more = if *i == last { tail } else { 0 };
+                line.chars().count() + more > MAX_LINE_LENGTH
+            })
+            .count()
+    }
+
+    /// Whether the line above the one to print holds `directive`.
+    pub(super) fn follows(&self, directive: &str) -> bool {
+        self.at_line_start
+            && self
+                .out
+                .lines()
+                .next_back()
+                .is_some_and(|line| line.contains(directive))
+    }
+
+    /// The width of the comment that ends the source line `line`, spaces
+    /// before it included, when it is still to print.
+    pub(super) fn trailing_comment_width(&self, line: usize) -> usize {
+        self.comments[self.comment_cursor..]
+            .iter()
+            .skip_while(|c| c.line < line)
+            .take_while(|c| c.line == line)
+            .filter(|c| !c.text.is_empty())
+            .map(|c| 2 + c.text.chars().count())
+            .sum()
     }
 
     /// Print with `f`, and keep the output only if it stays on one line;
@@ -165,30 +181,13 @@ impl<'a> Printer<'a> {
         max_width: usize,
         f: impl FnOnce(&mut Self),
     ) -> bool {
-        let out_len = self.out.len();
-        let saved = (
-            self.indent,
-            self.at_line_start,
-            self.column,
-            self.comment_cursor,
-            self.last_emitted_line,
-            self.last_stmt_rewrote_to_postfix,
-            self.suppress_do_block,
-        );
+        let start = self.position();
+        let line = self.out.len();
         f(self);
-        if !self.out[out_len..].contains('\n') && self.column <= max_width {
+        if !self.out[line..].contains('\n') && self.column <= max_width {
             return true;
         }
-        self.out.truncate(out_len);
-        (
-            self.indent,
-            self.at_line_start,
-            self.column,
-            self.comment_cursor,
-            self.last_emitted_line,
-            self.last_stmt_rewrote_to_postfix,
-            self.suppress_do_block,
-        ) = saved;
+        self.go_back_to(start);
         false
     }
 
@@ -225,6 +224,11 @@ impl<'a> Printer<'a> {
         self.comments
             .iter()
             .any(|c| c.line > start && c.line < end && !c.text.is_empty())
+    }
+
+    /// The indentation of the lines being printed, in levels.
+    pub(super) fn indent_level(&self) -> usize {
+        self.indent
     }
 
     pub fn finish(mut self) -> String {
@@ -495,8 +499,9 @@ impl<'a> Printer<'a> {
                 if !p.at_line_start {
                     p.newline();
                 }
-                print_item(p, i);
-                if i + 1 < items.len() {
+                let more = usize::from(i + 1 < items.len());
+                p.with_tail(more, |p| print_item(p, i));
+                if more > 0 {
                     p.write(",");
                 }
                 line = p.source_line_at(*end);
@@ -644,6 +649,15 @@ impl<'a> Printer<'a> {
     /// delimiter (`}` or `end`) so trailing in-body comments don't escape
     /// the block and re-attach to outer code on the next fmt pass.
     pub(super) fn print_block_body_through(&mut self, stmts: &[Stmt], close_line: Option<usize>) {
+        if self.fit.rehearsing {
+            // The statements of the body choose their own layout, when they
+            // are printed: here, only their comments are behind.
+            let last = stmts.last().map(|s| source_end_line(self.source, s.span));
+            if let Some(line) = close_line.map(|line| line.saturating_sub(1)).or(last) {
+                self.skip_comments_through(line);
+            }
+            return;
+        }
         self.with_indent(|p| {
             // Same source-end-line tracking as in `print_program` — see
             // there for why this matters for idempotency.

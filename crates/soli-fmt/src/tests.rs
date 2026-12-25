@@ -778,16 +778,16 @@ xs.each(|x| print(x))
 // ---------------------------------------------------------------------------
 
 /// Asserts no line of the formatted output exceeds the limit `style/line-length`
-/// enforces. The lint rule measures bytes (`str::len`), so this does too.
+/// enforces, in characters as the lint rule counts them.
 fn assert_within_line_limit(input: &str) {
     let out = format_source(input).expect("format failed");
     let long: Vec<_> = out
         .lines()
-        .filter(|l| l.len() > super::printer::MAX_LINE_LENGTH)
+        .filter(|l| l.chars().count() > super::printer::MAX_LINE_LENGTH)
         .collect();
     assert!(
         long.is_empty(),
-        "formatter emitted lines over {} bytes (style/line-length would reject):\n{}\n--- full output ---\n{}",
+        "formatter emitted lines over {} characters (style/line-length would reject):\n{}\n--- full output ---\n{}",
         super::printer::MAX_LINE_LENGTH,
         long.join("\n"),
         out
@@ -1686,4 +1686,260 @@ fn a_brace_after_an_interpolation_round_trips() {
     let source = "x = 1\nputs(\"#{x} { \\\"a\\\"\")\nputs(\"#{x} } {#{x}}\")\n";
     assert_round_trip(source);
     assert_idempotent(source);
+}
+
+// ---- lines `soli lint` refuses: the statement is laid out again ----
+
+/// `source` comes out as `expected`, which is stable, the same program, and
+/// has no line too long.
+fn assert_laid_out(source: &str, expected: &str) {
+    assert_fmt(source, expected);
+    assert_fmt(expected, expected);
+    assert_within_line_limit(source);
+}
+
+#[test]
+fn a_long_chain_breaks_before_its_calls() {
+    assert_laid_out(
+        "@comments = Comment.where({\"commentable_type\": \"wiki\", \"commentable_id\": @page._key}).order(\"_created_at\", \"asc\").limit(50).all\n",
+        "@comments = Comment.where({\"commentable_type\": \"wiki\", \"commentable_id\": @page._key})
+  .order(\"_created_at\", \"asc\")
+  .limit(50).all\n",
+    );
+    // `rescue` stays on the last line: opening one, it would be the `catch` of
+    // the block around.
+    assert_laid_out(
+        "attachments = DiscussionAttachment.where(\"doc.message_id IN @ids\", {\"ids\": [key]}).order(\"_created_at\", \"asc\").all rescue []\n",
+        "attachments = DiscussionAttachment.where(\"doc.message_id IN @ids\", {\"ids\": [key]})
+  .order(\"_created_at\", \"asc\").all rescue []\n",
+    );
+    // The body of a lambda is under the call that takes it.
+    assert_laid_out(
+        "next_owner = Member.where({\"company_id\": company._key, \"role\": \"owner\"}).order(\"_created_at\", \"asc\").all.find(fn(member) {
+  log(member)
+  member.active?
+})\n",
+        "next_owner = Member.where({\"company_id\": company._key, \"role\": \"owner\"})
+  .order(\"_created_at\", \"asc\").all
+  .find(fn(member) {
+    log(member)
+    member.active?
+  })\n",
+    );
+}
+
+#[test]
+fn a_chain_of_brace_blocks_keeps_them() {
+    // It used to be written `end.filter do |group|`.
+    assert_laid_out(
+        "groups = Scim.where({\"user_id\": user._key}).all.map { |membership| Group.find_by(\"_key\", membership.group_id) }.filter { |group| !group.nil? && group.visible }\n",
+        "groups = Scim.where({\"user_id\": user._key}).all
+  .map { |membership| Group.find_by(\"_key\", membership.group_id) }
+  .filter { |group| !group.nil? && group.visible }\n",
+    );
+}
+
+#[test]
+fn a_long_ternary_breaks_at_its_operators() {
+    assert_laid_out(
+        "return Settings.mode() == \"production\" ? \"https://payments.example.com/api/v2\" : \"https://payments.example.com/api/v2/sandbox\"\n",
+        "return Settings.mode() == \"production\"
+  ? \"https://payments.example.com/api/v2\"
+  : \"https://payments.example.com/api/v2/sandbox\"\n",
+    );
+}
+
+#[test]
+fn the_brackets_at_the_end_of_a_long_line_open() {
+    assert_laid_out(
+        "  return render_json({\"ok\": false, \"message\": \"This is not the expected export: it has to hold a table of all the customers.\"})\n"
+            .trim_start(),
+        "return render_json({
+  \"ok\": false,
+  \"message\": \"This is not the expected export: it has to hold a table of all the customers.\"
+})\n",
+    );
+    assert_laid_out(
+        "User.find_by(\"email\", \"acct-dash-invitee@example.com\").update({\"email_verified_at\": EmailVerification.preverified_stamp()})\n",
+        "User.find_by(\"email\", \"acct-dash-invitee@example.com\").update({
+  \"email_verified_at\": EmailVerification.preverified_stamp()
+})\n",
+    );
+    assert_laid_out(
+        "db.create_index(\"account_throttle_counters\", \"idx_account_throttle_expires\", [\"expires_at\"], {\"type\": \"persistent\"}) rescue nil\n",
+        "db.create_index(
+  \"account_throttle_counters\",
+  \"idx_account_throttle_expires\",
+  [\"expires_at\"],
+  {\"type\": \"persistent\"}
+) rescue nil\n",
+    );
+    // A short index after the call counts on its line.
+    assert_laid_out(
+        "result = UserCreation.create(\"Refused\", email, buildings[0]._key, [], nil, [\"co_owner\"], caller, \"\", [extra_role])[\"outcome\"]\n",
+        "result = UserCreation.create(
+  \"Refused\",
+  email,
+  buildings[0]._key,
+  [],
+  nil,
+  [\"co_owner\"],
+  caller,
+  \"\",
+  [extra_role]
+)[\"outcome\"]\n",
+    );
+}
+
+#[test]
+fn a_long_hook_list_breaks_and_stays_an_assignment() {
+    let names =
+        ":index, :create, :show, :update, :destroy, :add_comment, :toggle_guest, :toggle_share";
+    let source = format!(
+        "this.before_action({names}, :archive) = fn(req) {{\n  @project = nil\n  req\n}}\n"
+    );
+    let lines = names.replace(", ", ",\n  ");
+    assert_laid_out(
+        &source,
+        &format!("this.before_action(\n  {lines},\n  :archive\n) = fn(req) {{\n  @project = nil\n  req\n}}\n"),
+    );
+}
+
+#[test]
+fn a_long_postfix_condition_becomes_a_block() {
+    assert_laid_out(
+        "def refusal(rows)
+  return \"At most \" + str(Quote.free_line_limit()) + \" free lines on a quote.\" if rows.length() > Quote.free_line_limit()
+
+  nil
+end\n",
+        "def refusal(rows)
+  if rows.length() > Quote.free_line_limit()
+    return \"At most \" + str(Quote.free_line_limit()) + \" free lines on a quote.\"
+  end
+
+  nil
+end\n",
+    );
+    assert_laid_out(
+        "errors.push(ProductApi.error(\"INVALID_CODE\", \"The code holds letters and digits only.\", \"code\")) unless ProductApi.code_ok?(code)\n",
+        "unless ProductApi.code_ok?(code)
+  errors.push(ProductApi.error(\"INVALID_CODE\", \"The code holds letters and digits only.\", \"code\"))
+end\n",
+    );
+}
+
+#[test]
+fn a_condition_never_opens_a_line_with_its_operator() {
+    // A line of a condition starting with `.`, `?` or `+` does not parse.
+    let source = "if Building.for_syndics(keys).all.filter(fn(building) { AdminRoles.in?(within, building._key) }).map(fn(building) { building.name }).length() > 0
+  go()
+end\n";
+    assert_within_line_limit(source);
+    assert_round_trip(source);
+    assert_idempotent(source);
+    let glued = format!(
+        "if name == \"{}\" + prefix + \"{}\"\n  go()\nend\n",
+        "a".repeat(50),
+        "b".repeat(50)
+    );
+    assert_within_line_limit(&glued);
+    assert_round_trip(&glued);
+    assert_idempotent(&glued);
+}
+
+#[test]
+fn a_long_value_goes_under_its_name() {
+    let text = "x".repeat(100);
+    assert_laid_out(
+        &format!("messages = {{\n  # Shown on the board.\n  \"messages.save_failed\": \"{text}\",\n  \"b\": 2\n}}\n"),
+        &format!("messages = {{\n  # Shown on the board.\n  \"messages.save_failed\":\n    \"{text}\",\n  \"b\": 2\n}}\n"),
+    );
+    assert_laid_out(
+        &format!("class Help\n  static WHAT_TO_DO_NOW: String = \"{text}\"\nend\n"),
+        &format!("class Help\n  static WHAT_TO_DO_NOW: String =\n    \"{text}\"\nend\n"),
+    );
+}
+
+#[test]
+fn a_long_signature_counts_its_return_type() {
+    let source = "def list_rows(viewer: Viewer, building_id: String, query: String, page: Int = 1) -> HashMap<String, Any>[]
+  []
+end\n";
+    assert_within_line_limit(source);
+    assert_idempotent(source);
+    let longer = source.replace("query: String", "search_query: String, other: Bool");
+    assert_laid_out(
+        &longer,
+        "def list_rows(
+  viewer: Viewer,
+  building_id: String,
+  search_query: String,
+  other: Bool,
+  page: Int = 1
+) -> HashMap<String, Any>[]
+  []
+end\n",
+    );
+}
+
+#[test]
+fn what_nothing_can_shorten_moves_nothing() {
+    let text = "x".repeat(130);
+    for source in [
+        format!("x = \"{text}\"\n"),
+        format!("log(\"{text}\")\n"),
+        format!("rows.map {{ |row| row.name }}.push(\"{text}\")\n"),
+        format!("return \"{text}\" if short\n"),
+    ] {
+        assert_fmt(&source, &source);
+    }
+    // One long string used to turn every one-line block of its class into
+    // `do … end`.
+    let class = format!(
+        "class Notice\n  TEXT = \"{text}\"\n\n  def names(rows)\n    rows.map {{ |row| row.name }}\n  end\nend\n"
+    );
+    assert_fmt(&class, &class);
+    // Only a comment is too long.
+    let commented = format!("total = add(first, second)  # {text}\n");
+    assert_fmt(&commented, &commented);
+}
+
+#[test]
+fn a_line_under_a_lint_directive_is_left_alone() {
+    let source = format!(
+        "# soli-lint-disable-next-line smell/deep-nesting\nrows = Post.where({{\"kind\": \"{}\"}}).order(\"_created_at\").limit(20).all\n",
+        "k".repeat(70)
+    );
+    assert_fmt(&source, &source);
+}
+
+#[test]
+fn accented_letters_count_as_one_character_each() {
+    // 118 characters, 121 bytes: `soli lint` counts what the reader sees.
+    let source = format!("notice = \"{}ééé\"\n", "n".repeat(105));
+    let line = source.trim_end();
+    assert_eq!((line.chars().count(), line.len()), (119, 122));
+    assert_fmt(&source, &source);
+}
+
+#[test]
+fn nested_calls_too_long_are_laid_out_in_reasonable_time() {
+    // Sixteen levels around a string nothing shortens: every bracket is tried,
+    // but not every combination of them.
+    let mut code = format!("text(\"{}\")", "x".repeat(130));
+    for level in 0..16 {
+        code = format!("column([row({{\"gap\": {level}}}, {code}), text(\"after {level}\")])");
+    }
+    let started = std::time::Instant::now();
+    assert_idempotent(&format!("{code}\n"));
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+}
+
+#[test]
+fn a_guard_over_an_sdbql_block_with_a_value_is_stable() {
+    // `#{key}` was read as a comment, hiding the `if` after the block.
+    assert_unchanged_and_idempotent(
+        "@sdbql{ UPDATE #{key} WITH #{changes} IN products } if changes.any?\n",
+    );
 }

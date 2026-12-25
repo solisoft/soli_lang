@@ -10,20 +10,20 @@ pub fn check_empty_block(span: Span, diagnostics: &mut Vec<LintDiagnostic>) {
     });
 }
 
-/// The longest line `style/line-length` accepts, in bytes. `soli fmt` reads
+/// The longest line `style/line-length` accepts, in characters. `soli fmt` reads
 /// the same constant (`fmt::printer::MAX_LINE_LENGTH`) so it never produces
 /// a line this rule then flags.
 pub const MAX_LINE_LENGTH: usize = soli_fmt::MAX_LINE_LENGTH;
 
 pub fn check_line_lengths(source: &str, diagnostics: &mut Vec<LintDiagnostic>) {
     for (i, line) in source.lines().enumerate() {
-        if line.len() > MAX_LINE_LENGTH {
+        let width = line.chars().count();
+        if width > MAX_LINE_LENGTH {
             diagnostics.push(LintDiagnostic {
                 rule: "style/line-length",
                 message: format!(
                     "line exceeds {} characters ({} chars)",
-                    MAX_LINE_LENGTH,
-                    line.len()
+                    MAX_LINE_LENGTH, width
                 ),
                 span: Span::new(0, 0, i + 1, 1),
                 severity: Severity::Warning,
@@ -188,6 +188,20 @@ mod tests {
             &mut d,
         );
         assert!(d.is_empty());
+    }
+
+    #[test]
+    fn a_line_is_measured_in_characters() {
+        let long_lines = |width: usize| {
+            let mut found = Vec::new();
+            check_line_lengths(&"é".repeat(width), &mut found);
+            found.into_iter().map(|d| d.message).collect::<Vec<_>>()
+        };
+        assert!(long_lines(MAX_LINE_LENGTH).is_empty());
+        assert_eq!(
+            long_lines(MAX_LINE_LENGTH + 1),
+            ["line exceeds 120 characters (121 chars)"]
+        );
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 use crate::ast::expr::{Argument, Expr, ExprKind, InterpolatedPart};
 
+use super::layout::{Layout, Part};
 use super::printer::MAX_LINE_LENGTH;
 
 #[derive(Clone, Copy)]
@@ -47,8 +48,9 @@ pub(super) fn detect_postfix_if_kind(source: &str, start: usize) -> Option<Postf
             b'"' | b'\'' | b'`' => quote = Some(c),
             b'(' | b'[' | b'{' => depth += 1,
             b')' | b']' | b'}' => depth -= 1,
-            // A comment can say "if" without meaning it.
-            b'#' => {
+            // A comment can say "if" without meaning it. `#{` between braces
+            // is a value of an `@sdbql{ … }` block, not a comment.
+            b'#' if depth <= 0 || bytes.get(j + 1) != Some(&b'{') => {
                 while j < len && bytes[j] != b'\n' {
                     j += 1;
                 }
@@ -132,38 +134,17 @@ impl Printer<'_> {
         // otherwise a comment adjacent to the opener spuriously gains a blank
         // line above it. The end line is still recorded after the body prints.
         self.record_emitted_line(stmt.span.line_usize());
-        self.print_stmt_within_line_limit(stmt);
+        self.print_stmt_kind(stmt);
+        self.flush_trailing_comments_on(stmt.span.line_usize());
         let end_line = super::printer::source_end_line(self.source, stmt.span);
         self.record_emitted_line(end_line);
     }
 
-    /// Print the statement; if a line it produced is over the limit and a
-    /// one-line `{ |x| … }` block was kept in it, print it again with every
-    /// block as `do … end`.
-    ///
-    /// A kept brace block is measured only up to its `}`, and the line can go
-    /// on after it — `.map { |m| … }.filter do |g|`, once a chain written
-    /// over several lines is joined — past the limit `soli lint` enforces.
-    /// `do … end` breaks the line, as every block did before brace blocks
-    /// were kept.
-    fn print_stmt_within_line_limit(&mut self, stmt: &Stmt) {
-        if self.no_brace_blocks || !self.source_of(stmt.span).contains('{') {
-            self.print_stmt_kind(stmt);
-            return;
-        }
-        let end_line = super::printer::source_end_line(self.source, stmt.span);
-        let snapshot = self.snapshot(end_line);
-        let kept_before = self.brace_blocks_kept;
-        self.print_stmt_kind(stmt);
-        if self.brace_blocks_kept > kept_before && self.overflows_since(&snapshot) {
-            self.restore(snapshot);
-            self.no_brace_blocks = true;
-            self.print_stmt_kind(stmt);
-            self.no_brace_blocks = false;
-        }
-    }
-
+    /// Print the statement without the comment at the end of its line. One of
+    /// its lines too long is laid out again, see [`super::layout`]: the whole
+    /// of a simple statement, the header of one that has a body.
     fn print_stmt_kind(&mut self, stmt: &Stmt) {
+        let comment = self.trailing_comment_width(stmt.span.line_usize());
         match &stmt.kind {
             StmtKind::Expression(expr) => {
                 // At statement position, `fn` is a function declaration and
@@ -172,13 +153,15 @@ impl Printer<'_> {
                 // it an expression. (Common case: implicit-return of an inner
                 // lambda from the last statement of an outer lambda body.)
                 let wrap = matches!(expr.kind, ExprKind::Lambda { .. });
-                if wrap {
-                    self.write("(");
-                }
-                self.print_expr(expr);
-                if wrap {
-                    self.write(")");
-                }
+                self.fit_lines(comment, &mut |p| {
+                    if wrap {
+                        p.write("(");
+                    }
+                    p.print_expr(expr);
+                    if wrap {
+                        p.write(")");
+                    }
+                });
                 self.newline();
             }
             StmtKind::Let {
@@ -186,16 +169,18 @@ impl Printer<'_> {
                 type_annotation,
                 initializer,
             } => {
-                self.write("let ");
-                self.write(name);
-                if let Some(ty) = type_annotation {
-                    self.write(": ");
-                    self.write(&format_type(ty));
-                }
-                if let Some(init) = initializer {
-                    self.write(" = ");
-                    self.print_expr(init);
-                }
+                self.fit_lines(comment, &mut |p| {
+                    p.write("let ");
+                    p.write(name);
+                    if let Some(ty) = type_annotation {
+                        p.write(": ");
+                        p.write(&format_type(ty));
+                    }
+                    if let Some(init) = initializer {
+                        p.write(" =");
+                        p.print_value(init);
+                    }
+                });
                 self.newline();
             }
             StmtKind::Const {
@@ -203,14 +188,16 @@ impl Printer<'_> {
                 type_annotation,
                 initializer,
             } => {
-                self.write("const ");
-                self.write(name);
-                if let Some(ty) = type_annotation {
-                    self.write(": ");
-                    self.write(&format_type(ty));
-                }
-                self.write(" = ");
-                self.print_expr(initializer);
+                self.fit_lines(comment, &mut |p| {
+                    p.write("const ");
+                    p.write(name);
+                    if let Some(ty) = type_annotation {
+                        p.write(": ");
+                        p.write(&format_type(ty));
+                    }
+                    p.write(" =");
+                    p.print_value(initializer);
+                });
                 self.newline();
             }
             StmtKind::Block(stmts) => {
@@ -239,6 +226,7 @@ impl Printer<'_> {
                     // *next* pass would produce anyway. See
                     // `postfix_payload_breaks`.
                     if !postfix_payload_breaks(then_branch)
+                        && !self.fits_as_a_block_only(condition, then_branch, kw)
                         && self.try_single_line(|p| {
                             p.print_postfix_if(condition, then_branch, kw, true)
                         })
@@ -250,15 +238,7 @@ impl Printer<'_> {
                                 self.print_if(condition, then_branch, None);
                             }
                             PostfixIfKind::Unless => {
-                                // Postfix `unless` desugars to `If { !cond }`;
-                                // recover the raw condition for the block form.
-                                let cond = match &condition.kind {
-                                    ExprKind::Unary {
-                                        operator: crate::ast::expr::UnaryOp::Not,
-                                        operand,
-                                    } => operand.as_ref(),
-                                    _ => condition,
-                                };
+                                let cond = without_desugared_not(condition);
                                 self.print_unless(cond, then_branch, None);
                             }
                         }
@@ -313,9 +293,7 @@ impl Printer<'_> {
                 self.print_case(subject.as_ref(), whens, else_branch.as_deref());
             }
             StmtKind::While { condition, body } => {
-                self.write("while ");
-                self.without_do_blocks(|p| p.print_expr(condition));
-                self.newline();
+                self.print_condition("while", condition);
                 self.print_block_or_stmt(body);
                 self.write("end");
                 self.newline();
@@ -326,25 +304,29 @@ impl Printer<'_> {
                 iterable,
                 body,
             } => {
-                self.write("for ");
-                self.write(variable);
-                if let Some(idx) = index_variable {
-                    self.write(", ");
-                    self.write(idx);
-                }
-                self.write(" in ");
-                self.without_do_blocks(|p| p.print_expr(iterable));
+                self.fit_lines(0, &mut |p| {
+                    p.write("for ");
+                    p.write(variable);
+                    if let Some(idx) = index_variable {
+                        p.write(", ");
+                        p.write(idx);
+                    }
+                    p.write(" in ");
+                    p.without_do_blocks(|p| p.print_expr(iterable));
+                });
                 self.newline();
                 self.print_block_or_stmt(body);
                 self.write("end");
                 self.newline();
             }
             StmtKind::Return(expr) => {
-                self.write("return");
-                if let Some(e) = expr {
-                    self.write(" ");
-                    self.print_expr(e);
-                }
+                self.fit_lines(comment, &mut |p| {
+                    p.write("return");
+                    if let Some(e) = expr {
+                        p.write(" ");
+                        p.print_expr(e);
+                    }
+                });
                 self.newline();
             }
             StmtKind::Break => {
@@ -352,8 +334,10 @@ impl Printer<'_> {
                 self.newline();
             }
             StmtKind::Throw(expr) => {
-                self.write("throw ");
-                self.print_expr(expr);
+                self.fit_lines(comment, &mut |p| {
+                    p.write("throw ");
+                    p.print_expr(expr);
+                });
                 self.newline();
             }
             StmtKind::Defer { action, block } => {
@@ -366,8 +350,10 @@ impl Printer<'_> {
                         self.print_block_body_through(body, Some(end));
                         self.write("end");
                     } else if let StmtKind::Expression(expr) = &body[0].kind {
-                        self.write("defer ");
-                        self.print_expr(expr);
+                        self.fit_lines(comment, &mut |p| {
+                            p.write("defer ");
+                            p.print_expr(expr);
+                        });
                     }
                     self.newline();
                 }
@@ -401,7 +387,50 @@ impl Printer<'_> {
                 self.print_stmt(inner);
             }
         }
-        self.flush_trailing_comments_on(stmt.span.line_usize());
+    }
+
+    /// `if cond`, `unless cond`, `while cond`, and the end of its line.
+    fn print_condition(&mut self, keyword: &str, condition: &Expr) {
+        self.fit_lines(0, &mut |p| {
+            p.write(keyword);
+            p.write(" ");
+            p.in_condition(|p| p.without_do_blocks(|p| p.print_expr(condition)));
+        });
+        self.newline();
+    }
+
+    fn print_elsif(&mut self, condition: &Expr) {
+        self.fit_lines(0, &mut |p| {
+            p.write("elsif ");
+            p.in_condition(|p| p.print_expr(condition));
+        });
+        self.newline();
+    }
+
+    /// Whether `expr if cond` is too long for a line, and `if cond … end` has
+    /// no line that is.
+    fn fits_as_a_block_only(
+        &mut self,
+        condition: &Expr,
+        then_branch: &Stmt,
+        kind: PostfixIfKind,
+    ) -> bool {
+        if !self.fit.allowed || self.follows("soli-lint-disable-next-line") {
+            return false;
+        }
+        let (keyword, header) = match kind {
+            PostfixIfKind::If => ("if", condition),
+            PostfixIfKind::Unless => ("unless", without_desugared_not(condition)),
+        };
+        let moves = self.rehearse(0, |p| {
+            p.print_postfix_if(condition, then_branch, kind, true)
+        }) > 0
+            && self.rehearse(0, |p| {
+                p.print_condition(keyword, header);
+                p.with_indent(|p| p.print_stmt_kind(then_branch));
+            }) == 0;
+        self.fit.relaid |= moves;
+        moves
     }
 
     /// Decide whether a block-form `if cond ... end` should be rewritten as
@@ -525,15 +554,7 @@ impl Printer<'_> {
                 // Postfix `expr unless cond` desugars to `If { !cond }`.
                 // Block `unless` stores the raw condition — do not strip.
                 let cond = if strip_desugared_not {
-                    if let ExprKind::Unary {
-                        operator: crate::ast::expr::UnaryOp::Not,
-                        operand,
-                    } = &condition.kind
-                    {
-                        operand.as_ref()
-                    } else {
-                        condition
-                    }
+                    without_desugared_not(condition)
                 } else {
                     condition
                 };
@@ -553,11 +574,13 @@ impl Printer<'_> {
         whens: &[WhenClause],
         else_branch: Option<&Stmt>,
     ) {
-        self.write("case");
-        if let Some(subject) = subject {
-            self.write(" ");
-            self.without_do_blocks(|p| p.print_expr(subject));
-        }
+        self.fit_lines(0, &mut |p| {
+            p.write("case");
+            if let Some(subject) = subject {
+                p.write(" ");
+                p.without_do_blocks(|p| p.print_expr(subject));
+            }
+        });
         self.newline();
         for when in whens {
             let source = self.source;
@@ -573,7 +596,7 @@ impl Printer<'_> {
             }) {
                 self.newline();
             } else {
-                self.print_when_head(&when.patterns);
+                self.fit_lines(0, &mut |p| p.print_when_head(&when.patterns));
                 self.newline();
                 self.print_block_or_stmt(&when.body);
             }
@@ -612,9 +635,7 @@ impl Printer<'_> {
     }
 
     fn print_unless(&mut self, condition: &Expr, then_branch: &Stmt, else_branch: Option<&Stmt>) {
-        self.write("unless ");
-        self.without_do_blocks(|p| p.print_expr(condition));
-        self.newline();
+        self.print_condition("unless", condition);
         self.print_block_or_stmt(then_branch);
         match else_branch {
             None => {
@@ -639,9 +660,7 @@ impl Printer<'_> {
         // ends a condition with its line, so the wrapping is unnecessary — and it
         // was the reason `fmt` was not idempotent: the added parens parsed back as
         // a grouping node, which printed as parens, which got wrapped again.
-        self.write("if ");
-        self.without_do_blocks(|p| p.print_expr(condition));
-        self.newline();
+        self.print_condition("if", condition);
         self.print_block_or_stmt(then_branch);
         match else_branch {
             None => {
@@ -656,9 +675,7 @@ impl Printer<'_> {
                     else_branch: e2,
                 } = &else_stmt.kind
                 {
-                    self.write("elsif ");
-                    self.print_expr(c2);
-                    self.newline();
+                    self.print_elsif(c2);
                     self.print_block_or_stmt(t2);
                     self.print_if_tail(e2.as_deref());
                 } else {
@@ -685,9 +702,7 @@ impl Printer<'_> {
                     else_branch: e2,
                 } = &else_stmt.kind
                 {
-                    self.write("elsif ");
-                    self.print_expr(c2);
-                    self.newline();
+                    self.print_elsif(c2);
                     self.print_block_or_stmt(t2);
                     self.print_if_tail(e2.as_deref());
                 } else {
@@ -773,22 +788,15 @@ impl Printer<'_> {
         // hundreds of `def`s in real apps. Interface members are the one
         // exception and the parser insists on `fn` there — see
         // `print_interface_decl`.
-        self.write("def ");
-        self.write(&decl.name);
-        self.write(&type_params(&decl.type_params));
+        let name = format!("def {}{}", decl.name, type_params(&decl.type_params));
         // Free-standing declarations may omit empty parens (Soli convention:
         // "Optional parentheses for no-param functions"). Methods keep
         // their parens to match the project's `def name() ... end` style.
         // Also keep empty parens when the body's first statement starts
         // with `(` — otherwise the parser would consume that `(` as the
         // parameter list (e.g. `def f` followed by `(x ?? "") == "y"`).
-        if !decl.params.is_empty() || is_method || body_starts_with_paren(&decl.body) {
-            self.print_param_list(&decl.params);
-        }
-        if let Some(ret) = &decl.return_type {
-            self.write(" -> ");
-            self.write(&format_type(ret));
-        }
+        let parens = !decl.params.is_empty() || is_method || body_starts_with_paren(&decl.body);
+        self.print_signature(&name, &decl.params, parens, decl.return_type.as_ref());
         self.newline();
         let close_line = super::printer::source_end_line(self.source, decl.span);
         self.print_block_body_through(&decl.body, Some(close_line));
@@ -797,24 +805,14 @@ impl Printer<'_> {
     }
 
     fn print_method_decl(&mut self, decl: &MethodDecl) {
-        if decl.is_static {
-            self.write("static def ");
-        } else {
-            self.write("def ");
-        }
-        self.write(&decl.name);
-        self.write(&type_params(&decl.type_params));
+        let keyword = if decl.is_static { "static def" } else { "def" };
+        let name = format!("{keyword} {}{}", decl.name, type_params(&decl.type_params));
         // Drop empty parens (`def run()` -> `def run`), matching Soli's
         // optional-parens convention for no-arg definitions. Keep them when
         // the body's first statement starts with `(`, or the parser would
         // consume that `(` as the parameter list.
-        if !decl.params.is_empty() || body_starts_with_paren(&decl.body) {
-            self.print_param_list(&decl.params);
-        }
-        if let Some(ret) = &decl.return_type {
-            self.write(" -> ");
-            self.write(&format_type(ret));
-        }
+        let parens = !decl.params.is_empty() || body_starts_with_paren(&decl.body);
+        self.print_signature(&name, &decl.params, parens, decl.return_type.as_ref());
         self.newline();
         let close_line = super::printer::source_end_line(self.source, decl.span);
         self.print_block_body_through(&decl.body, Some(close_line));
@@ -825,21 +823,32 @@ impl Printer<'_> {
     /// `abstract def area -> Float`: the signature only — its body is the
     /// parser's `throw`, not source.
     fn print_abstract_method(&mut self, decl: &MethodDecl) {
-        self.write("abstract def ");
-        self.write(&decl.name);
-        if !decl.params.is_empty() {
-            self.print_param_list(&decl.params);
-        }
-        if let Some(ret) = &decl.return_type {
-            self.write(" -> ");
-            self.write(&format_type(ret));
-        }
+        let name = format!("abstract def {}", decl.name);
+        let parens = !decl.params.is_empty();
+        self.print_signature(&name, &decl.params, parens, decl.return_type.as_ref());
         self.newline();
     }
 
+    /// `name(params) -> Type`, the parameters a line each when it is too long.
+    fn print_signature(
+        &mut self,
+        name: &str,
+        params: &[Parameter],
+        parens: bool,
+        return_type: Option<&crate::ast::types::TypeAnnotation>,
+    ) {
+        let returns = return_type.map_or(String::new(), |ty| format!(" -> {}", format_type(ty)));
+        self.fit_lines(0, &mut |p| {
+            p.write(name);
+            if parens {
+                p.with_tail(returns.chars().count(), |p| p.print_param_list(params));
+            }
+            p.write(&returns);
+        });
+    }
+
     fn print_constructor_decl(&mut self, decl: &ConstructorDecl) {
-        self.write("new");
-        self.print_param_list(&decl.params);
+        self.print_signature("new", &decl.params, true, None);
         self.newline();
         let close_line = super::printer::source_end_line(self.source, decl.span);
         self.print_block_body_through(&decl.body, Some(close_line));
@@ -848,6 +857,25 @@ impl Printer<'_> {
     }
 
     pub(super) fn print_param_list(&mut self, params: &[Parameter]) {
+        if !self.choosing() || params.is_empty() {
+            self.print_params_plain(params);
+            return;
+        }
+        let node = params.as_ptr() as usize;
+        let layouts = [Layout::Plain, Layout::List];
+        self.choose((node, Part::Parameters), &layouts, &mut |p, layout| {
+            if layout == Layout::Plain {
+                p.plainly(|p| p.print_params_plain(params));
+            } else {
+                p.print_items(("(", ")"), params.len(), |p, i| {
+                    let more = usize::from(i + 1 < params.len());
+                    p.with_tail(more, |p| p.write_param(&params[i]))
+                });
+            }
+        });
+    }
+
+    fn print_params_plain(&mut self, params: &[Parameter]) {
         // Estimate inline width and break to multi-line if it would exceed.
         // Mirror `write_param`'s output width — name, `: <Type>` annotation,
         // and ` = <default>` — so long typed signatures actually break instead
@@ -868,19 +896,7 @@ impl Printer<'_> {
             .sum::<usize>()
             + 2;
         if params.len() > 1 && self.current_column() + est > MAX_LINE_LENGTH {
-            self.write("(");
-            self.newline();
-            self.with_indent(|p| {
-                for (i, param) in params.iter().enumerate() {
-                    if i > 0 {
-                        p.write(",");
-                        p.newline();
-                    }
-                    p.write_param(param);
-                }
-            });
-            self.newline();
-            self.write(")");
+            self.print_items(("(", ")"), params.len(), |p, i| p.write_param(&params[i]));
         } else {
             self.write("(");
             for (i, p) in params.iter().enumerate() {
@@ -1167,6 +1183,12 @@ impl Printer<'_> {
     }
 
     fn print_field_decl(&mut self, field: &FieldDecl) {
+        let comment = self.trailing_comment_width(field.span.line_usize());
+        self.fit_lines(comment, &mut |p| p.print_field(field));
+        self.newline();
+    }
+
+    fn print_field(&mut self, field: &FieldDecl) {
         match field.visibility {
             Visibility::Public => {}
             Visibility::Private => self.write("private "),
@@ -1197,10 +1219,9 @@ impl Printer<'_> {
             self.write(": Any");
         }
         if let Some(init) = &field.initializer {
-            self.write(" = ");
-            self.print_expr(init);
+            self.write(" =");
+            self.print_value(init);
         }
-        self.newline();
     }
 
     fn print_interface_decl(&mut self, decl: &InterfaceDecl) {
@@ -1216,15 +1237,9 @@ impl Printer<'_> {
         self.newline();
         self.with_indent(|p| {
             for m in &decl.methods {
-                p.write("def ");
-                p.write(&m.name);
-                if !m.params.is_empty() {
-                    p.print_param_list(&m.params);
-                }
-                if let Some(ret) = &m.return_type {
-                    p.write(" -> ");
-                    p.write(&format_type(ret));
-                }
+                let name = format!("def {}", m.name);
+                let parens = !m.params.is_empty();
+                p.print_signature(&name, &m.params, parens, m.return_type.as_ref());
                 p.newline();
             }
         });
@@ -1287,6 +1302,17 @@ fn type_params(names: &[String]) -> String {
 
 fn format_type(ty: &crate::ast::types::TypeAnnotation) -> String {
     ty.to_string()
+}
+
+/// The condition of a postfix `unless`, which desugars to `if !cond`.
+fn without_desugared_not(condition: &Expr) -> &Expr {
+    match &condition.kind {
+        ExprKind::Unary {
+            operator: crate::ast::expr::UnaryOp::Not,
+            operand,
+        } => operand,
+        _ => condition,
+    }
 }
 
 /// Printed width of `e` from the AST, not from source spans.

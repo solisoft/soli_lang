@@ -5,6 +5,7 @@ use crate::ast::expr::{
     UnaryOp,
 };
 
+use super::layout::{block_opening_width, opening_width, Layout, Part};
 use super::printer::{Printer, MAX_LINE_LENGTH};
 
 /// Return the source text for a span (used for width estimation).
@@ -115,10 +116,6 @@ pub(super) fn ast_inline_width(source: &str, e: &Expr) -> usize {
     }
 }
 
-/// Byte width of `s` once the printer's string escaping is applied, matching
-/// `print_expr`'s `StringLiteral` arm. Bytes, not chars: the printer tracks
-/// its column in bytes and `style/line-length` measures in bytes too, so an
-/// accented line must be counted the way both of those count it.
 /// The original source text of a *raw* string literal, when `expr` is one and
 /// those bytes provably denote `value`. Raw forms carry their content
 /// uninterpreted, so the source slice can be re-emitted as-is — which is the
@@ -251,6 +248,10 @@ fn escape_literal_char(c: char) -> Option<std::borrow::Cow<'static, str>> {
     })
 }
 
+/// Byte width of `s` once the printer's string escaping is applied, matching
+/// `print_plain`'s `StringLiteral` arm. Bytes, as the printer's column is:
+/// never less than the characters `style/line-length` counts, so an estimate
+/// may break an accented line early but never leaves one too long.
 fn escaped_literal_width(s: &str) -> usize {
     s.bytes()
         .map(|b| match b {
@@ -302,7 +303,7 @@ fn symbol_to_proc_name(e: &Expr) -> Option<&str> {
 /// lambda only adds `fn() {` to the call's first line). Used by the
 /// arg-list break heuristic so a multi-line lambda doesn't push the call
 /// over MAX_LINE_LENGTH and force the args to break too.
-fn arg_opening_width(e: &Expr) -> usize {
+pub(super) fn arg_opening_width(e: &Expr) -> usize {
     match &e.kind {
         ExprKind::Lambda { params, .. } => {
             // `fn(` + params + `) {`
@@ -377,6 +378,44 @@ fn should_logical_break(p: &Printer, left: &Expr, right: &Expr, op: &str) -> boo
 
 impl Printer<'_> {
     pub(super) fn print_expr(&mut self, expr: &Expr) {
+        if self.choosing() {
+            self.fit_expr(expr);
+        } else {
+            self.print_plain(expr);
+        }
+    }
+
+    /// Whether `expr` is copied from the source, line breaks and all:
+    /// `x = try … end` / `x = if … end`, which reach us as a lambda called on
+    /// the spot (parser `statement_as_value`).
+    pub(super) fn is_copied(&self, expr: &Expr) -> bool {
+        matches!(&expr.kind, ExprKind::Call { callee, arguments }
+            if is_try_expression(self.source, expr.span, callee, arguments))
+    }
+
+    /// Whether `expr` was written `callee(args) = value`.
+    pub(super) fn is_assignment_call(&self, expr: &Expr) -> bool {
+        matches!(&expr.kind, ExprKind::Call { callee, arguments }
+            if self.call_written_as_assignment(callee, arguments).is_some())
+    }
+
+    /// Whether `object` is the `@` of an `@name`: `@title` desugars to
+    /// `Member { This, "title" }` in the AST, the same node as `this.title`,
+    /// so the form the user wrote is read at the object's start byte.
+    pub(super) fn is_at_name(&self, object: &Expr) -> bool {
+        matches!(object.kind, ExprKind::This)
+            && source_starts_with_at(self.source, object.span.start_usize())
+    }
+
+    /// Whether a comment sits between the items of the array or hash `expr`.
+    pub(super) fn has_comment_in(&self, expr: &Expr) -> bool {
+        let bounds = (expr.span.start_usize(), expr.span.end_usize());
+        self.has_comment_between(bounds, &item_bounds(expr))
+    }
+
+    /// The layout made from the widths estimated here. What it leaves too
+    /// long is laid out again by [`super::layout`].
+    pub(super) fn print_plain(&mut self, expr: &Expr) {
         match &expr.kind {
             ExprKind::IntLiteral(n) => self.write(&n.to_string()),
             ExprKind::FloatLiteral(n) => {
@@ -524,10 +563,7 @@ impl Printer<'_> {
                 // source that was written as an assignment silently
                 // deregisters the hook. Recover the original spelling from the
                 // source and print it back.
-                // `x = try … end` / `x = if … end` reaches us as a lambda
-                // called on the spot (parser `statement_as_value`); print it
-                // as it was written.
-                if is_try_expression(self.source, expr.span, callee, arguments) {
+                if self.is_copied(expr) {
                     self.write_source_span(expr.span.start_usize(), expr.span.end_usize());
                     // Its comments were copied with it; a trailing one on the
                     // `end` line is not part of the span and stays pending.
@@ -536,76 +572,40 @@ impl Printer<'_> {
                     return;
                 }
                 if let Some(rest) = self.call_written_as_assignment(callee, arguments) {
-                    self.print_expr(callee);
-                    self.print_arg_list_inner(rest, callee.span.end_usize());
-                    self.write(" = ");
                     let Some(Argument::Positional(value)) = arguments.last() else {
                         unreachable!("call_written_as_assignment checked the last argument")
                     };
+                    self.print_expr(callee);
+                    let after = " = ".len() + opening_width(self.source, value);
+                    self.with_tail(after, |p| {
+                        p.print_arg_list_inner(rest, callee.span.end_usize())
+                    });
+                    self.write(" = ");
                     self.print_expr(value);
                     return;
                 }
                 self.print_expr(callee);
-                // `obj.method do … end` needs no empty parens — the parser
-                // takes a trailing `do` straight off a member access. Only for
-                // a `Member` callee: a bare-identifier callee followed by `do`
-                // is DSL-only grammar, so those keep their `()` — except the
-                // block-only builtins the parser reads bare (`after_commit do`).
-                let bare_do_ok = match &callee.kind {
-                    ExprKind::Member { .. } => true,
-                    ExprKind::Variable(name) => {
-                        crate::parser::expressions::BARE_BLOCK_CALLS.contains(&name.as_str())
-                    }
-                    _ => false,
-                };
-                // Preserve () for zero-arg calls so the linter can distinguish
-                // function calls (.all(), .keys()) from variable reads (.all).
-                // But don't ADD parens to bare DSL forms like `soft_delete`
-                // that were written without them in the source.
-                if arguments.is_empty()
-                    && !source_has_parens_after(self.source, callee.span.end_usize())
-                {
-                    // bare call, no source parens — skip "()"
-                } else {
-                    self.print_arg_list_with_callee(arguments, bare_do_ok, callee.span.end_usize());
-                }
+                self.print_link(expr);
             }
             ExprKind::Pipeline { left, right } => {
                 self.print_expr(left);
                 self.write(" |> ");
                 self.print_expr(right);
             }
-            ExprKind::Member { object, name } => {
-                // `@title` desugars to `Member { This, "title" }` in the
-                // AST — same node as `this.title`. Preserve whichever form
-                // the user wrote by peeking at the source at the object's
-                // start byte.
-                if matches!(object.kind, ExprKind::This)
-                    && source_starts_with_at(self.source, object.span.start_usize())
-                {
-                    self.write("@");
-                    self.write(name);
-                } else {
-                    self.print_expr(object);
-                    self.write(".");
-                    self.write(name);
-                }
-            }
-            ExprKind::SafeMember { object, name } => {
-                self.print_expr(object);
-                self.write("&.");
+            ExprKind::Member { object, name } if self.is_at_name(object) => {
+                self.write("@");
                 self.write(name);
+            }
+            ExprKind::Member { object, .. }
+            | ExprKind::SafeMember { object, .. }
+            | ExprKind::Index { object, .. } => {
+                self.print_expr(object);
+                self.print_link(expr);
             }
             ExprKind::QualifiedName { qualifier, name } => {
                 self.print_expr(qualifier);
                 self.write("::");
                 self.write(name);
-            }
-            ExprKind::Index { object, index } => {
-                self.print_expr(object);
-                self.write("[");
-                self.print_expr(index);
-                self.write("]");
             }
             ExprKind::New {
                 class_expr,
@@ -617,10 +617,7 @@ impl Printer<'_> {
             }
             ExprKind::Array(elements) => {
                 let bounds = (expr.span.start_usize(), expr.span.end_usize());
-                let items: Vec<_> = elements
-                    .iter()
-                    .map(|e| (e.span.start_usize(), e.span.end_usize()))
-                    .collect();
+                let items = item_bounds(expr);
                 if self.has_comment_between(bounds, &items) {
                     self.print_list_with_comments(("[", "]"), bounds, &items, |p, i| {
                         p.print_expr(&elements[i])
@@ -651,19 +648,9 @@ impl Printer<'_> {
                     || ((elements.len() > 3 || (elements.len() > 2 && self.current_column() > 20))
                         && (overflows || self.current_column() > 20))
                 {
-                    self.write("[");
-                    self.newline();
-                    self.with_indent(|p| {
-                        for (i, e) in elements.iter().enumerate() {
-                            if i > 0 {
-                                p.write(",");
-                                p.newline();
-                            }
-                            p.print_expr(e);
-                        }
+                    self.print_items(("[", "]"), elements.len(), |p, i| {
+                        p.print_expr(&elements[i])
                     });
-                    self.newline();
-                    self.write("]");
                 } else {
                     self.write("[");
                     for (i, e) in elements.iter().enumerate() {
@@ -677,16 +664,13 @@ impl Printer<'_> {
             }
             ExprKind::Hash(pairs) => {
                 let bounds = (expr.span.start_usize(), expr.span.end_usize());
-                let items: Vec<_> = pairs
-                    .iter()
-                    .map(|(k, v)| (k.span.start_usize(), v.span.end_usize()))
-                    .collect();
+                let items = item_bounds(expr);
                 if self.has_comment_between(bounds, &items) {
                     self.print_list_with_comments(("{", "}"), bounds, &items, |p, i| {
                         let (key, value) = &pairs[i];
                         p.print_expr(key);
-                        p.write(": ");
-                        p.print_expr(value);
+                        p.write(":");
+                        p.print_value(value);
                     });
                     return;
                 }
@@ -704,21 +688,12 @@ impl Printer<'_> {
                 {
                     // Multi-line for hashes with more than 2 entries, or
                     // 2 entries when already past 30 chars.
-                    self.write("{");
-                    self.newline();
-                    self.with_indent(|p| {
-                        for (i, (k, v)) in pairs.iter().enumerate() {
-                            if i > 0 {
-                                p.write(",");
-                                p.newline();
-                            }
-                            p.print_expr(k);
-                            p.write(": ");
-                            p.print_expr(v);
-                        }
+                    self.print_items(("{", "}"), pairs.len(), |p, i| {
+                        let (key, value) = &pairs[i];
+                        p.print_expr(key);
+                        p.write(": ");
+                        p.print_expr(value);
                     });
-                    self.newline();
-                    self.write("}");
                 } else {
                     self.write("{");
                     for (i, (k, v)) in pairs.iter().enumerate() {
@@ -740,8 +715,8 @@ impl Printer<'_> {
             }
             ExprKind::Assign { target, value } => {
                 self.print_expr(target);
-                self.write(" = ");
-                self.print_expr(value);
+                self.write(" =");
+                self.print_value(value);
             }
             ExprKind::CompoundAssign {
                 target,
@@ -751,8 +726,7 @@ impl Printer<'_> {
                 self.print_expr(target);
                 self.write(" ");
                 self.write(&compound_op_str(*operator));
-                self.write(" ");
-                self.print_expr(value);
+                self.print_value(value);
             }
             ExprKind::PostfixIncrement(inner) => {
                 self.print_expr(inner);
@@ -785,92 +759,7 @@ impl Printer<'_> {
                 self.write(" ?? ");
                 self.print_expr(right);
             }
-            ExprKind::Lambda {
-                params,
-                return_type,
-                body,
-            } => {
-                // Prefer `fn(params) { body }` for non-block-param lambdas.
-                self.write("fn");
-                self.print_param_list(params);
-                if let Some(ret) = return_type {
-                    self.write(" -> ");
-                    self.write(&ret.to_string());
-                }
-                self.write(" {");
-                if body.len() == 1 {
-                    // Inline single-expression bodies: `fn(x) { x * 2 }`. We
-                    // skip the inline form when the inner expression is
-                    // itself a Lambda — at statement position inside the
-                    // outer body, an implicit `fn(...)` would be parsed as a
-                    // function declaration (which needs a name) and fail.
-                    // Fall through to the multi-line form, which keeps the
-                    // `return` keyword and prints via `print_block_body`.
-                    // Also skip inline when it would exceed MAX_LINE_LENGTH.
-                    let inner_is_lambda = match &body[0].kind {
-                        crate::ast::stmt::StmtKind::Expression(e)
-                        | crate::ast::stmt::StmtKind::Return(Some(e)) => {
-                            // Through parentheses too: the multi-line form
-                            // prints the inner lambda as `(fn(b) { … })`,
-                            // and the next pass must keep that form.
-                            matches!(e.without_parens().kind, ExprKind::Lambda { .. })
-                        }
-                        _ => false,
-                    };
-                    let block_end_line = super::printer::source_end_line(self.source, expr.span);
-                    let has_inside_comment =
-                        self.has_comments_in_lines(expr.span.line_usize(), block_end_line + 1);
-                    if !inner_is_lambda && !has_inside_comment {
-                        // Width estimate must be source-layout independent (use
-                        // `span_inline_width`, not raw `.len()` on the source
-                        // span — the latter includes newlines+continuation
-                        // indent and so disagrees with the second-pass span,
-                        // breaking idempotency). The `+9` slack covers the
-                        // emitted `" { " + " }"` envelope (5 chars) plus enough
-                        // headroom to ensure any inner Call body the lambda
-                        // promises to inline can ALSO fit inline at its own
-                        // print_arg_list check — otherwise the call breaks
-                        // mid-args and we get an ugly `fn() { f(\n  a,\n  b\n) }`
-                        // hybrid that the next pass keeps reformatting.
-                        if let crate::ast::stmt::StmtKind::Expression(e) = &body[0].kind {
-                            let body_w = ast_inline_width(self.source, e);
-                            let est = self.current_column() + 9 + body_w;
-                            if est <= MAX_LINE_LENGTH {
-                                self.write(" ");
-                                self.print_expr(e);
-                                self.write(" }");
-                                return;
-                            }
-                        }
-                        let returned = match &body[0].kind {
-                            // `return begin … end` keeps its `return`: a bare
-                            // `begin … end` is a statement, not this value.
-                            crate::ast::stmt::StmtKind::Return(Some(e))
-                                if !is_statement_value(self.source, e) =>
-                            {
-                                Some(e)
-                            }
-                            _ => None,
-                        };
-                        if let Some(e) = returned {
-                            // `return` is stripped on inline emission, so the
-                            // envelope size matches the Expression case.
-                            let body_w = ast_inline_width(self.source, e);
-                            let est = self.current_column() + 9 + body_w;
-                            if est <= MAX_LINE_LENGTH {
-                                self.write(" ");
-                                self.print_expr(e);
-                                self.write(" }");
-                                return;
-                            }
-                        }
-                    }
-                }
-                self.newline();
-                let close_line = super::printer::source_end_line(self.source, expr.span);
-                self.print_block_body_through(body, Some(close_line));
-                self.write("}");
-            }
+            ExprKind::Lambda { .. } => self.print_lambda(expr, true),
             ExprKind::If {
                 condition,
                 then_branch,
@@ -921,6 +810,149 @@ impl Printer<'_> {
                 self.write(" rescue ");
                 self.print_expr(fallback);
             }
+        }
+    }
+
+    /// `fn(x) { … }`, on one line when `inline` lets it and its body is one
+    /// expression that fits.
+    pub(super) fn print_lambda(&mut self, expr: &Expr, inline: bool) {
+        let ExprKind::Lambda {
+            params,
+            return_type,
+            body,
+        } = &expr.kind
+        else {
+            return;
+        };
+        // Prefer `fn(params) { body }` for non-block-param lambdas.
+        self.write("fn");
+        let opening = return_type
+            .as_ref()
+            .map_or(0, |ret| 4 + ret.to_string().len())
+            + " {".len();
+        self.with_tail(opening, |p| p.print_param_list(params));
+        if let Some(ret) = return_type {
+            self.write(" -> ");
+            self.write(&ret.to_string());
+        }
+        self.write(" {");
+        if inline && body.len() == 1 {
+            // Inline single-expression bodies: `fn(x) { x * 2 }`. We
+            // skip the inline form when the inner expression is
+            // itself a Lambda — at statement position inside the
+            // outer body, an implicit `fn(...)` would be parsed as a
+            // function declaration (which needs a name) and fail.
+            // Fall through to the multi-line form, which keeps the
+            // `return` keyword and prints via `print_block_body`.
+            // Also skip inline when it would exceed MAX_LINE_LENGTH.
+            let inner_is_lambda = match &body[0].kind {
+                crate::ast::stmt::StmtKind::Expression(e)
+                | crate::ast::stmt::StmtKind::Return(Some(e)) => {
+                    // Through parentheses too: the multi-line form
+                    // prints the inner lambda as `(fn(b) { … })`,
+                    // and the next pass must keep that form.
+                    matches!(e.without_parens().kind, ExprKind::Lambda { .. })
+                }
+                _ => false,
+            };
+            let block_end_line = super::printer::source_end_line(self.source, expr.span);
+            let has_inside_comment =
+                self.has_comments_in_lines(expr.span.line_usize(), block_end_line + 1);
+            if !inner_is_lambda && !has_inside_comment {
+                // Width estimate must be source-layout independent (use
+                // `span_inline_width`, not raw `.len()` on the source
+                // span — the latter includes newlines+continuation
+                // indent and so disagrees with the second-pass span,
+                // breaking idempotency). The `+9` slack covers the
+                // emitted `" { " + " }"` envelope (5 chars) plus enough
+                // headroom to ensure any inner Call body the lambda
+                // promises to inline can ALSO fit inline at its own
+                // print_arg_list check — otherwise the call breaks
+                // mid-args and we get an ugly `fn() { f(\n  a,\n  b\n) }`
+                // hybrid that the next pass keeps reformatting.
+                if let crate::ast::stmt::StmtKind::Expression(e) = &body[0].kind {
+                    let body_w = ast_inline_width(self.source, e);
+                    let est = self.current_column() + 9 + body_w;
+                    if est <= MAX_LINE_LENGTH {
+                        self.write(" ");
+                        self.print_expr(e);
+                        self.write(" }");
+                        return;
+                    }
+                }
+                let returned = match &body[0].kind {
+                    // `return begin … end` keeps its `return`: a bare
+                    // `begin … end` is a statement, not this value.
+                    crate::ast::stmt::StmtKind::Return(Some(e))
+                        if !is_statement_value(self.source, e) =>
+                    {
+                        Some(e)
+                    }
+                    _ => None,
+                };
+                if let Some(e) = returned {
+                    // `return` is stripped on inline emission, so the
+                    // envelope size matches the Expression case.
+                    let body_w = ast_inline_width(self.source, e);
+                    let est = self.current_column() + 9 + body_w;
+                    if est <= MAX_LINE_LENGTH {
+                        self.write(" ");
+                        self.print_expr(e);
+                        self.write(" }");
+                        return;
+                    }
+                }
+            }
+        }
+        self.newline();
+        let close_line = super::printer::source_end_line(self.source, expr.span);
+        self.print_block_body_through(body, Some(close_line));
+        self.write("}");
+    }
+
+    /// What `expr` adds to the expression it continues: `.name`, `&.name`,
+    /// `[index]`, or the arguments of a call.
+    pub(super) fn print_link(&mut self, expr: &Expr) {
+        match &expr.kind {
+            ExprKind::Member { name, .. } => {
+                self.write(".");
+                self.write(name);
+            }
+            ExprKind::SafeMember { name, .. } => {
+                self.write("&.");
+                self.write(name);
+            }
+            ExprKind::Index { index, .. } => {
+                self.write("[");
+                self.with_more_tail(1, |p| p.print_expr(index));
+                self.write("]");
+            }
+            ExprKind::Call { callee, arguments } => self.print_call_arguments(callee, arguments),
+            _ => {}
+        }
+    }
+
+    fn print_call_arguments(&mut self, callee: &Expr, arguments: &[Argument]) {
+        // `obj.method do … end` needs no empty parens — the parser
+        // takes a trailing `do` straight off a member access. Only for
+        // a `Member` callee: a bare-identifier callee followed by `do`
+        // is DSL-only grammar, so those keep their `()` — except the
+        // block-only builtins the parser reads bare (`after_commit do`).
+        let bare_do_ok = match &callee.kind {
+            ExprKind::Member { .. } => true,
+            ExprKind::Variable(name) => {
+                crate::parser::expressions::BARE_BLOCK_CALLS.contains(&name.as_str())
+            }
+            _ => false,
+        };
+        // Preserve () for zero-arg calls so the linter can distinguish
+        // function calls (.all(), .keys()) from variable reads (.all).
+        // But don't ADD parens to bare DSL forms like `soft_delete`
+        // that were written without them in the source.
+        if arguments.is_empty() && !source_has_parens_after(self.source, callee.span.end_usize()) {
+            // bare call, no source parens — skip "()"
+        } else {
+            self.print_arg_list_with_callee(arguments, bare_do_ok, callee.span.end_usize());
         }
     }
 
@@ -1006,7 +1038,9 @@ impl Printer<'_> {
                     && !rest.iter().any(|a| matches!(a, Argument::Block(_)))
                 {
                     if !(rest.is_empty() && bare_do_ok) {
-                        self.print_arg_list_inner(rest, open);
+                        self.with_tail(block_opening_width(block), |p| {
+                            p.print_arg_list_inner(rest, open)
+                        });
                     }
                     // The block opens on the line of the closing paren: a
                     // comment that starts its body follows that line, not the
@@ -1082,7 +1116,7 @@ impl Printer<'_> {
         if !written.starts_with('{') || written.contains('\n') {
             return false;
         }
-        let kept = self.try_single_line_within(MAX_LINE_LENGTH, |p| {
+        self.try_single_line_within(self.room(), |p| {
             p.write(" {");
             if !params.is_empty() {
                 p.write(" |");
@@ -1098,13 +1132,9 @@ impl Printer<'_> {
                 p.write("|");
             }
             p.write(" ");
-            p.print_expr(expr);
+            p.plainly(|p| p.print_expr(expr));
             p.write(" }");
-        });
-        if kept {
-            self.brace_blocks_kept += 1;
-        }
-        kept
+        })
     }
 
     /// Where the `)` of the list opened at `open` is. `None` for a call written
@@ -1132,6 +1162,64 @@ impl Printer<'_> {
                 return;
             }
         }
+        if !self.choosing() || args.is_empty() {
+            self.print_args_plain(args);
+            return;
+        }
+        // What the last brackets hold may open alone, `f(a, fn(x) {` … `})`:
+        // worth it for a body or a long list, not for a word or two.
+        let (opens, large) = match args.last() {
+            Some(Argument::Positional(e) | Argument::Block(e)) => self.opening(e),
+            Some(Argument::Named(named)) => self.opening(&named.value),
+            None => (false, false),
+        };
+        let layouts: &[Layout] = if arg_count == 1 {
+            &[Layout::Plain, Layout::Hug, Layout::List]
+        } else if !opens {
+            &[Layout::Plain, Layout::List]
+        } else if large && !has_pair_with_hash(args) {
+            &[Layout::Plain, Layout::Hug, Layout::List]
+        } else {
+            &[Layout::Plain, Layout::List, Layout::Hug]
+        };
+        let node = args.as_ptr() as usize;
+        self.choose(
+            (node, Part::Arguments),
+            layouts,
+            &mut |p, layout| match layout {
+                Layout::Plain => p.plainly(|p| p.print_args_plain(args)),
+                Layout::Hug => {
+                    p.write("(");
+                    for (i, arg) in args.iter().enumerate() {
+                        if i + 1 < arg_count {
+                            p.plainly(|p| p.print_arg(arg));
+                            p.write(", ");
+                        } else {
+                            p.with_more_tail(1, |p| p.print_arg(arg));
+                        }
+                    }
+                    p.write(")");
+                }
+                _ => p.print_items(("(", ")"), arg_count, |p, i| {
+                    p.with_tail(usize::from(i + 1 < arg_count), |p| p.print_arg(&args[i]))
+                }),
+            },
+        );
+    }
+
+    /// Whether `expr` has brackets to open, and enough in them.
+    fn opening(&self, expr: &Expr) -> (bool, bool) {
+        match &expr.kind {
+            ExprKind::Lambda { .. } => (true, true),
+            ExprKind::Hash(_) | ExprKind::Array(_) => {
+                (true, ast_inline_width(self.source, expr) > 40)
+            }
+            _ => (false, false),
+        }
+    }
+
+    fn print_args_plain(&mut self, args: &[Argument]) {
+        let arg_count = args.len();
         // If the estimated inline width exceeds MAX_LINE_LENGTH, break
         // arguments across multiple lines so the formatter doesn't produce
         // lines the linter will flag as style/line-length violations.
@@ -1141,18 +1229,8 @@ impl Printer<'_> {
             }
             // For 2-arg calls: break if the total would exceed the limit,
             // or if any argument is a hash with more than 1 pair.
-            if arg_count == 2 {
-                let has_multi_hash = args.iter().any(|a| {
-                    if let Argument::Positional(e) = a {
-                        if let ExprKind::Hash(pairs) = &e.kind {
-                            return pairs.len() > 1;
-                        }
-                    }
-                    false
-                });
-                if has_multi_hash {
-                    return true;
-                }
+            if has_pair_with_hash(args) {
+                return true;
             }
             // For args that are themselves multi-line-prone (lambdas with
             // statement-blocks, 2+ pair hashes, 3+ element arrays), only
@@ -1194,19 +1272,7 @@ impl Printer<'_> {
         })();
 
         if multi_line {
-            self.write("(");
-            self.newline();
-            self.with_indent(|p| {
-                for (i, a) in args.iter().enumerate() {
-                    if i > 0 {
-                        p.write(",");
-                        p.newline();
-                    }
-                    p.print_arg(a);
-                }
-            });
-            self.newline();
-            self.write(")");
+            self.print_items(("(", ")"), arg_count, |p, i| p.print_arg(&args[i]));
         } else {
             self.write("(");
             for (i, a) in args.iter().enumerate() {
@@ -1229,8 +1295,8 @@ impl Printer<'_> {
             Argument::Positional(e) => self.without_do_blocks(|p| p.print_expr(e)),
             Argument::Named(na) => {
                 self.write(&na.name);
-                self.write(": ");
-                self.without_do_blocks(|p| p.print_expr(&na.value));
+                self.write(":");
+                self.without_do_blocks(|p| p.print_value(&na.value));
             }
             Argument::Block(e) => {
                 if let Some(name) = symbol_to_proc_name(e) {
@@ -1293,9 +1359,16 @@ impl Printer<'_> {
                 // Recursive multi-line: print left inline (which may itself
                 // trigger this check at inner levels), then break right.
                 self.print_expr(left);
-                self.newline();
-                self.write("+ ");
-                self.print_expr(right);
+                if self.fit.in_condition {
+                    // A line of a condition may not start with `+`.
+                    self.write(" +");
+                    self.newline();
+                    self.with_indent(|p| p.with_indent(|p| p.print_expr(right)));
+                } else {
+                    self.newline();
+                    self.write("+ ");
+                    self.print_expr(right);
+                }
                 return;
             }
         }
@@ -1314,7 +1387,7 @@ impl Printer<'_> {
             self.print_expr(g);
         }
         self.write(" => ");
-        self.print_expr(&arm.body);
+        self.with_tail(1, |p| p.print_expr(&arm.body));
         self.write(",");
         self.newline();
     }
@@ -1483,13 +1556,37 @@ fn compound_op_str(op: CompoundOp) -> String {
 /// source spelled the call with parens. Used to preserve paren-less DSL forms
 /// like `class TestSoft < Model\n  soft_delete\nend` that the parser rejects
 /// when surrounded by parens.
-fn source_has_parens_after(source: &str, at: usize) -> bool {
+pub(super) fn source_has_parens_after(source: &str, at: usize) -> bool {
     let bytes = source.as_bytes();
     let mut i = at.min(bytes.len());
     while i < bytes.len() && (bytes[i] == b' ' || bytes[i] == b'\t') {
         i += 1;
     }
     bytes.get(i) == Some(&b'(')
+}
+
+/// Whether `args` is two arguments, one of them a hash of several pairs.
+fn has_pair_with_hash(args: &[Argument]) -> bool {
+    args.len() == 2
+        && args.iter().any(|a| {
+            matches!(a, Argument::Positional(e)
+                if matches!(&e.kind, ExprKind::Hash(pairs) if pairs.len() > 1))
+        })
+}
+
+/// Where each item of an array or a hash starts and ends in the source.
+fn item_bounds(expr: &Expr) -> Vec<(usize, usize)> {
+    match &expr.kind {
+        ExprKind::Array(items) => items
+            .iter()
+            .map(|e| (e.span.start_usize(), e.span.end_usize()))
+            .collect(),
+        ExprKind::Hash(pairs) => pairs
+            .iter()
+            .map(|(k, v)| (k.span.start_usize(), v.span.end_usize()))
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// Byte offset of an argument's first character in the source.
