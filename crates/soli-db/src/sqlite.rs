@@ -32,6 +32,7 @@ use super::sql_compile::{
 use rusqlite::functions::{Aggregate, Context, FunctionFlags};
 use rusqlite::types::{Value as SqlValue, ValueRef};
 use rusqlite::{params_from_iter, OptionalExtension};
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -753,17 +754,8 @@ fn to_sqlite_params(params: &[SqlBind]) -> Vec<SqlValue> {
 
 /// Convert one column of a result row to JSON, driven by the stored value's own
 /// type. SQLite is dynamically typed, so this reads what is actually there.
-fn value_to_json(v: ValueRef<'_>) -> serde_json::Value {
-    match v {
-        ValueRef::Null => serde_json::Value::Null,
-        ValueRef::Integer(n) => serde_json::json!(n),
-        ValueRef::Real(f) => serde_json::json!(f),
-        ValueRef::Text(bytes) => {
-            serde_json::Value::String(String::from_utf8_lossy(bytes).into_owned())
-        }
-        // A blob has no JSON form; report its size rather than mangled bytes.
-        ValueRef::Blob(b) => serde_json::json!(format!("<blob {} bytes>", b.len())),
-    }
+fn value_to_json(raw: ValueRef<'_>) -> serde_json::Value {
+    stored_cell(raw).into()
 }
 
 // ---------- CRUD ----------
@@ -1632,102 +1624,145 @@ pub fn execute_raw(sql: &str) -> Result<(), String> {
 
 // ---------- column-aware model execution ----------
 
-use super::introspect::{ColType, TableSchema};
+use super::columns::{ColumnRows, ColumnValue};
+use super::introspect::{ColType, ColumnDef, TableSchema};
 use super::sql_columns_compile as cols;
 
-/// Read one row into a JSON object keyed by column name, so downstream
-/// hydration is identical to the document path.
-fn row_to_json(schema: &TableSchema, columns: &[String], row: &rusqlite::Row) -> serde_json::Value {
-    let mut out = serde_json::Map::new();
-    let mut idx = 0usize;
-    // Walk the columns the SELECT actually returned, in that order — the schema's
-    // own order would misalign a projected row.
-    for name in columns {
-        let Some(col) = schema.column(name) else {
-            continue;
-        };
-        let raw = row.get_ref(idx).unwrap_or(ValueRef::Null);
-        let value = match col.ty {
-            ColType::Int => match raw {
-                ValueRef::Null => serde_json::Value::Null,
-                ValueRef::Real(f) => serde_json::json!(f as i64),
-                other => match value_to_json(other) {
-                    serde_json::Value::String(s) => s
-                        .trim()
-                        .parse::<i64>()
-                        .map(|n| serde_json::json!(n))
-                        .unwrap_or(serde_json::Value::Null),
-                    v => v,
-                },
-            },
-            ColType::Float => match raw {
-                ValueRef::Null => serde_json::Value::Null,
-                ValueRef::Integer(n) => serde_json::json!(n as f64),
-                other => match value_to_json(other) {
-                    serde_json::Value::String(s) => s
-                        .trim()
-                        .parse::<f64>()
-                        .map(|f| serde_json::json!(f))
-                        .unwrap_or(serde_json::Value::Null),
-                    v => v,
-                },
-            },
-            // SQLite stores booleans as 0/1 integers.
-            ColType::Bool => match raw {
-                ValueRef::Null => serde_json::Value::Null,
-                ValueRef::Integer(n) => serde_json::json!(n != 0),
-                ValueRef::Real(f) => serde_json::json!(f != 0.0),
-                other => match value_to_json(other) {
-                    serde_json::Value::String(s) => {
-                        serde_json::json!(matches!(
-                            s.trim().to_ascii_lowercase().as_str(),
-                            "1" | "true" | "t" | "yes"
-                        ))
-                    }
-                    v => v,
-                },
-            },
-            ColType::Json => match raw {
-                ValueRef::Text(bytes) => serde_json::from_slice(bytes).unwrap_or_default(),
-                other => value_to_json(other),
-            },
-            // A temporal column may hold text OR a unix timestamp — both are
-            // common in SQLite, which enforces neither. Convert a number so
-            // `DateTime` fields behave as they do on the other adapters instead
-            // of surfacing a bare integer. The select list casts to TEXT, so the
-            // digits arrive as a string.
-            ColType::Date | ColType::DateTime => match value_to_json(raw) {
-                serde_json::Value::String(s) => {
-                    let digits = s.trim();
-                    match digits.parse::<i64>() {
-                        Ok(unix) => serde_json::json!(unix_to_iso(unix)),
-                        Err(_) => serde_json::json!(normalize_temporal(col.ty, &s)),
-                    }
-                }
-                serde_json::Value::Number(n) => n
-                    .as_i64()
-                    .map(|unix| serde_json::json!(unix_to_iso(unix)))
-                    .unwrap_or(serde_json::Value::Null),
-                v => v,
-            },
-            // Text, Uuid, and Decimal come through as stored.
-            _ => value_to_json(raw),
-        };
-        out.insert(col.name.clone(), value);
-        idx += 1;
+/// Read the value of one column, as the type the schema gives it.
+fn read_cell<'a>(col: &ColumnDef, raw: ValueRef<'a>) -> ColumnValue<'a> {
+    match col.ty {
+        ColType::Int => match raw {
+            ValueRef::Integer(n) => ColumnValue::Int(n),
+            ValueRef::Real(f) => ColumnValue::Int(f as i64),
+            ValueRef::Text(digits) => {
+                parse_digits(digits).map_or(ColumnValue::Null, ColumnValue::Int)
+            }
+            ValueRef::Null | ValueRef::Blob(_) => ColumnValue::Null,
+        },
+        ColType::Float => match raw {
+            ValueRef::Integer(n) => ColumnValue::Float(n as f64),
+            ValueRef::Real(f) => ColumnValue::float(f),
+            ValueRef::Text(digits) => {
+                parse_digits(digits).map_or(ColumnValue::Null, ColumnValue::float)
+            }
+            ValueRef::Null | ValueRef::Blob(_) => ColumnValue::Null,
+        },
+        // SQLite stores booleans as 0/1 integers.
+        ColType::Bool => match raw {
+            ValueRef::Null => ColumnValue::Null,
+            ValueRef::Integer(n) => ColumnValue::Bool(n != 0),
+            ValueRef::Real(f) => ColumnValue::Bool(f != 0.0),
+            ValueRef::Blob(_) => ColumnValue::Bool(false),
+            ValueRef::Text(word) => {
+                let word = String::from_utf8_lossy(word).trim().to_ascii_lowercase();
+                ColumnValue::Bool(matches!(word.as_str(), "1" | "true" | "t" | "yes"))
+            }
+        },
+        ColType::Json => match raw {
+            ValueRef::Text(bytes) => {
+                ColumnValue::Json(serde_json::from_slice(bytes).unwrap_or_default())
+            }
+            other => stored_cell(other),
+        },
+        // A temporal column may hold text OR a unix timestamp — both are
+        // common in SQLite, which enforces neither. Convert a number so
+        // `DateTime` fields behave as they do on the other adapters instead
+        // of surfacing a bare integer. The select list casts to TEXT, so the
+        // digits arrive as a string.
+        ColType::Date | ColType::DateTime => match stored_cell(raw) {
+            ColumnValue::Text(text) => {
+                ColumnValue::Text(Cow::Owned(match text.trim().parse::<i64>() {
+                    Ok(unix) => unix_to_iso(unix),
+                    // ignored: not a number, so it is a date written out
+                    Err(_) => normalize_temporal(col.ty, &text),
+                }))
+            }
+            ColumnValue::Int(unix) => ColumnValue::Text(Cow::Owned(unix_to_iso(unix))),
+            _ => ColumnValue::Null,
+        },
+        // Text, Uuid, and Decimal come through as stored.
+        _ => stored_cell(raw),
     }
-    // Mirror the key under `_key` when the table has no such column, so the
-    // instance plumbing (dirty tracking, delete) keeps working unchanged.
-    if !schema.has_column("_key") {
-        if let Some(pk) = out.get(&schema.pk) {
-            let key = match pk {
-                serde_json::Value::String(s) => s.clone(),
-                other => other.to_string(),
-            };
-            out.insert("_key".to_string(), serde_json::json!(key));
+}
+
+/// A number the select list turned into text.
+fn parse_digits<T: std::str::FromStr>(digits: &[u8]) -> Option<T> {
+    std::str::from_utf8(digits).ok()?.trim().parse().ok()
+}
+
+/// A value as SQLite stored it, whatever the schema says.
+fn stored_cell(raw: ValueRef<'_>) -> ColumnValue<'_> {
+    match raw {
+        ValueRef::Null => ColumnValue::Null,
+        ValueRef::Integer(n) => ColumnValue::Int(n),
+        ValueRef::Real(f) => ColumnValue::float(f),
+        ValueRef::Text(bytes) => ColumnValue::Text(match std::str::from_utf8(bytes) {
+            Ok(text) => Cow::Borrowed(text),
+            // ignored: the bytes that are not UTF-8 are replaced
+            Err(_) => String::from_utf8_lossy(bytes),
+        }),
+        // A blob has no JSON form; report its size rather than mangled bytes.
+        ValueRef::Blob(b) => ColumnValue::Text(Cow::Owned(format!("<blob {} bytes>", b.len()))),
+    }
+}
+
+/// The columns a `SELECT` returned, in its order: the schema's own order would
+/// misalign a projected row. Worked out once for all the rows of a result.
+struct RowReader<'a> {
+    columns: Vec<&'a ColumnDef>,
+    /// Where the key is, when the table has no `_key` of its own. It is
+    /// mirrored under that name, so the instance plumbing (dirty tracking,
+    /// delete) keeps working unchanged.
+    key: Option<usize>,
+}
+
+impl<'a> RowReader<'a> {
+    fn new(schema: &'a TableSchema, columns: &[String]) -> Self {
+        let columns: Vec<&ColumnDef> = columns.iter().filter_map(|c| schema.column(c)).collect();
+        let key = columns.iter().position(|col| col.name == schema.pk);
+        Self {
+            columns,
+            key: key.filter(|_| !schema.has_column("_key")),
         }
     }
-    serde_json::Value::Object(out)
+
+    fn cell<'row>(&self, index: usize, row: &'row rusqlite::Row) -> ColumnValue<'row> {
+        read_cell(
+            self.columns[index],
+            row.get_ref(index).unwrap_or(ValueRef::Null),
+        )
+    }
+
+    fn mirrored_key(value: ColumnValue) -> ColumnValue {
+        ColumnValue::Text(match value {
+            ColumnValue::Text(text) => text,
+            other => Cow::Owned(serde_json::Value::from(other).to_string()),
+        })
+    }
+
+    /// One row as a JSON object keyed by column name, so downstream hydration
+    /// is identical to the document path.
+    fn object(&self, row: &rusqlite::Row) -> serde_json::Value {
+        let mut out = serde_json::Map::new();
+        for (index, col) in self.columns.iter().enumerate() {
+            if self.key == Some(index) {
+                let key = Self::mirrored_key(self.cell(index, row));
+                out.insert("_key".to_string(), key.into());
+            }
+            out.insert(col.name.clone(), self.cell(index, row).into());
+        }
+        serde_json::Value::Object(out)
+    }
+
+    /// The names [`RowReader::object`] would use, in the order it gives them.
+    fn names(&self) -> Vec<(&'a str, usize)> {
+        let mut names: Vec<(&str, usize)> = Vec::with_capacity(self.columns.len() + 1);
+        names.extend(self.key.map(|index| ("_key", index)));
+        let columns = self.columns.iter().enumerate();
+        names.extend(columns.map(|(index, col)| (col.name.as_str(), index)));
+        names.sort_unstable();
+        names
+    }
 }
 
 /// SQLite's `CURRENT_TIMESTAMP` writes `2026-08-12 10:00:00` (UTC, no offset);
@@ -1756,6 +1791,30 @@ fn unix_to_iso(value: i64) -> String {
     crate::iso_from_unix(secs)
 }
 
+/// Run a compiled column query and give each of its rows to `each`.
+fn each_col_row(
+    conn: &mut SqConn,
+    sql: &str,
+    params: &[SqlBind],
+    what: &str,
+    mut each: impl FnMut(&rusqlite::Row),
+) -> Result<(), String> {
+    let params = to_sqlite_params(params);
+    let mut stmt = conn
+        .prepare_cached(sql)
+        .map_err(|e| lite_error(&format!("sqlite column {what} prepare"), &e))?;
+    let mut rows = stmt
+        .query(params_from_iter(params.iter()))
+        .map_err(|e| lite_error(&format!("sqlite column {what}"), &e))?;
+    while let Some(row) = rows
+        .next()
+        .map_err(|e| lite_error(&format!("sqlite column {what} row"), &e))?
+    {
+        each(row);
+    }
+    Ok(())
+}
+
 /// Run a compiled column query and map its rows.
 fn col_rows(
     conn: &mut SqConn,
@@ -1765,21 +1824,39 @@ fn col_rows(
     params: &[SqlBind],
     what: &str,
 ) -> Result<Vec<serde_json::Value>, String> {
-    let params = to_sqlite_params(params);
-    let mut stmt = conn
-        .prepare_cached(sql)
-        .map_err(|e| lite_error(&format!("sqlite column {what} prepare"), &e))?;
-    let mut rows = stmt
-        .query(params_from_iter(params.iter()))
-        .map_err(|e| lite_error(&format!("sqlite column {what}"), &e))?;
+    let reader = RowReader::new(schema, columns);
     let mut out = Vec::new();
-    while let Some(row) = rows
-        .next()
-        .map_err(|e| lite_error(&format!("sqlite column {what} row"), &e))?
-    {
-        out.push(row_to_json(schema, columns, row));
-    }
+    each_col_row(conn, sql, params, what, |row| out.push(reader.object(row)))?;
     Ok(out)
+}
+
+/// [`col_select`], each value at the place of its column.
+pub fn col_select_cells<T>(
+    q: &cols::ColumnQuery,
+    make: impl Fn(ColumnValue) -> T,
+) -> Result<ColumnRows<T>, String> {
+    let compiled = cols::compile_select_cols(Dialect::Sqlite, q)?;
+    let _trace = super::trace::start(&compiled.sql, &compiled.params);
+    let columns = cols::selected_columns(&q.schema, &q.select_fields)?;
+    let reader = RowReader::new(&q.schema, &columns);
+    let names = reader.names();
+    let mut rows = Vec::new();
+    with_conn(|conn| {
+        each_col_row(conn, &compiled.sql, &compiled.params, "select", |row| {
+            let cells = names.iter().map(|(name, index)| {
+                let value = reader.cell(*index, row);
+                make(match reader.key == Some(*index) && *name == "_key" {
+                    true => RowReader::mirrored_key(value),
+                    false => value,
+                })
+            });
+            rows.push(cells.collect());
+        })
+    })?;
+    Ok(ColumnRows {
+        names: names.iter().map(|(name, _)| name.to_string()).collect(),
+        rows,
+    })
 }
 
 pub fn col_get(
@@ -2972,6 +3049,72 @@ mod tests {
             // An aggregate over a text column is a named error, not SQL noise.
             let err = col_aggregate(&paid_query, SqlAgg::Avg, "code").expect_err("text avg");
             assert!(err.contains("code"), "{err}");
+        });
+    }
+
+    /// Records are built from cells, everything else from objects: both must
+    /// read a row alike.
+    #[test]
+    fn cells_and_objects_hold_the_same_values() {
+        with_sqlite("column-cells", || {
+            execute_ddl(ORDERS_DDL).expect("ddl");
+            let schema = orders_schema();
+            for (code, paid, note) in [("A", true, Some("first")), ("B", false, None)] {
+                let doc = serde_json::json!({"code": code, "paid": paid, "note": note,
+                    "qty": 3, "amount": "1.50", "meta": {"gift": paid},
+                    "shipped_at": "2026-08-12T10:00:00Z"});
+                col_insert(&schema, &doc).expect("insert");
+            }
+            let every_column = cols::ColumnQuery::new(schema.clone());
+            let mut some_columns = every_column.clone();
+            some_columns.select_fields = Some(vec!["note".into(), "code".into()]);
+            for q in [every_column, some_columns] {
+                let objects = col_select(&q).expect("objects");
+                assert_eq!(objects.len(), 2);
+                let found =
+                    col_select_cells(&q, |value| serde_json::Value::from(value)).expect("cells");
+                assert!(
+                    found.names.contains(&"_key".to_string()),
+                    "{:?}",
+                    found.names
+                );
+                let rebuilt: Vec<serde_json::Value> = found
+                    .rows
+                    .into_iter()
+                    .map(|cells| found.names.iter().cloned().zip(cells).collect())
+                    .collect();
+                assert_eq!(rebuilt, objects);
+            }
+        });
+    }
+
+    /// A bound `LIMIT` made SQLite prepare a cached statement again each time.
+    /// So does a bound value compared with a column that is not the key, which
+    /// this does not claim to change.
+    #[test]
+    fn a_page_and_a_lookup_by_key_are_prepared_once() {
+        with_sqlite("limit-once", || {
+            execute_ddl(ORDERS_DDL).expect("ddl");
+            let mut page = cols::ColumnQuery::new(orders_schema());
+            let mut by_key = page.clone();
+            by_key.eq_filters.insert("id".into(), serde_json::json!(3));
+            by_key.limit = Some(1);
+            page.order_field = Some("qty".into());
+            page.limit = Some(5);
+            page.offset = Some(1);
+            for q in [page, by_key] {
+                let compiled = cols::compile_select_cols(Dialect::Sqlite, &q).expect("sql");
+                let again = with_conn(|conn| {
+                    for _ in 0..3 {
+                        each_col_row(conn, &compiled.sql, &compiled.params, "select", |_| ())?;
+                    }
+                    let stmt = conn
+                        .prepare_cached(&compiled.sql)
+                        .map_err(|e| e.to_string())?;
+                    Ok(stmt.get_status(rusqlite::StatementStatus::RePrepare))
+                });
+                assert_eq!(again, Ok(0), "{}", compiled.sql);
+            }
         });
     }
 

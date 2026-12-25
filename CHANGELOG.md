@@ -2,14 +2,20 @@
 
 ## [Unreleased]
 
-Models on real tables get their batches, their filtered relations and, on MySQL, their timestamps.
+Models on real tables get their batches, their filtered relations and, on MySQL, their timestamps. Lists on SQLite tables answer faster.
 
 ### Fixes
 
 - **A MySQL table with timestamps takes its rows.** On a `table "…"` model, every `create` on a table with a `created_at` or an `updated_at` failed with `Incorrect datetime value`: MySQL refuses the `Z` that ends the time. Any time written to a `datetime` or `timestamp` column failed too. Times are now sent in UTC, and one with an offset is converted first. [Column-aware models](https://soli.solisoft.net/docs/database/multi-database#columns)
 - **`find_each` and `in_batches` end on real tables.** On a `table "…"` model that held as many rows as the batch size or more, `find_each`, `in_batches` and `find_in_batches` ran over the first batch again and again. [Batches](https://soli.solisoft.net/docs/database/query-builder#batch-iteration)
 - **`join` and `includes` take a filter on real tables.** `Author.join("posts", { "kind": "news" })` and `Author.includes("posts", { "price": { "gt": 5 } })` failed with `unknown field` on a `table "…"` model. [Column-aware models](https://soli.solisoft.net/docs/database/multi-database#columns)
+- **A record with a date is unchanged when it has just been read.** On a `table "…"` model with a date or time column, `changed?` was `true` right after a list, a `.first` or a `create`, and `changes` named the date. [Dirty tracking](https://soli.solisoft.net/docs/database/models#dirty-tracking)
 - **A stored `nil` is no value on MySQL documents.** `nil` was read as the text `"null"`, and as `0` in a comparison with a number: `where` with `gt`, `lt`, `ne` or `like` returned those rows, `avg` counted them, sorts put them among the texts, and `update_all` could fail. [Where the adapters answer differently](https://soli.solisoft.net/docs/database/multi-database#differences)
+
+### Performance
+
+- **Lists on SQLite tables answer faster.** On a `table "…"` model, `Post.order("id", "desc").limit(50)` answers 1.6 times as many requests per second as JSON, and 1.4 times as many in an HTML page (one core, 50 rows of six columns). Records are built straight from the row, and what `changed?` compares them with is a cheaper copy, which the other adapters gain from too. Nothing to change in the app. [SQLite specifics](https://soli.solisoft.net/docs/database/multi-database#sqlite)
+- **SQLite prepares a limited query once.** A query with a `limit` was prepared again each time it ran, though its statement was cached. Lists, `.first` and lookups by key now keep it. A query that filters on another column is still prepared each time. [SQLite specifics](https://soli.solisoft.net/docs/database/multi-database#sqlite)
 
 ## [3.10.1] - 2026-12-25
 

@@ -494,8 +494,7 @@ fn append_limit_offset_cols(
     q: &ColumnQuery,
 ) -> Result<(), String> {
     if let Some(limit) = q.limit {
-        params.push(SqlBind::I64(limit as i64));
-        let lim = placeholder(d, params.len(), ColType::Int);
+        let lim = d.limit_value(limit, params);
         sql.push_str(&format!(" LIMIT {lim}"));
         if let Some(offset) = q.offset {
             params.push(SqlBind::I64(offset as i64));

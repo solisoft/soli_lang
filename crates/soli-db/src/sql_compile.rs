@@ -523,6 +523,22 @@ impl Dialect {
         }
     }
 
+    /// The value after `LIMIT`, bound where that is free. SQLite plans with the
+    /// value of a bound `LIMIT`, and so prepares the statement again each time
+    /// one is bound: the statement cache saved nothing. It is a number of ours,
+    /// written out there.
+    pub(crate) fn limit_value(self, limit: usize, params: &mut Vec<SqlBind>) -> String {
+        if self == Dialect::Sqlite {
+            return limit.to_string();
+        }
+        params.push(SqlBind::I64(limit as i64));
+        match self {
+            // The driver's type must match the bind, whatever the plan infers.
+            Dialect::Postgres => format!("{}::bigint", self.ph(params.len())),
+            _ => self.ph(params.len()),
+        }
+    }
+
     fn soft_delete_null(self) -> String {
         self.json_is_null("doc", "deleted_at")
     }
@@ -1252,9 +1268,7 @@ fn append_limit_offset(
     offset: Option<usize>,
 ) {
     if let Some(limit) = limit {
-        params.push(SqlBind::I64(limit as i64));
-        let n = params.len();
-        let lim = d.ph(n);
+        let lim = d.limit_value(limit, params);
         if let Some(offset) = offset {
             params.push(SqlBind::I64(offset as i64));
             let o = params.len();
@@ -1264,9 +1278,7 @@ fn append_limit_offset(
             sql.push_str(&format!(" LIMIT {lim}"));
         }
     } else if let Some(offset) = offset {
-        params.push(SqlBind::I64(1_000_000_i64));
-        let n = params.len();
-        let lim = d.ph(n);
+        let lim = d.limit_value(1_000_000, params);
         params.push(SqlBind::I64(offset as i64));
         let o = params.len();
         let off = d.ph(o);

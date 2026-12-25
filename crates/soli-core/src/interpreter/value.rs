@@ -3478,6 +3478,20 @@ impl FieldMap {
         self.set_slot_grow(slot, value);
     }
 
+    /// Where the class keeps the field `name`, for [`FieldMap::set_slot`]. The
+    /// same for every record of the class, once one of them has the field.
+    pub fn slot_of(&self, name: &str) -> Option<usize> {
+        self.shape.index.get(name).copied()
+    }
+
+    /// Make room for every field the class knows, to be filled by slot.
+    pub fn open_slots(&mut self) {
+        let known = self.shape.names.len();
+        if self.slots.len() < known {
+            self.slots.resize_with(known, || None);
+        }
+    }
+
     #[cold]
     #[inline(never)]
     fn set_slot_grow(&mut self, slot: usize, value: Value) {
@@ -3615,7 +3629,7 @@ impl FieldMap {
             .chain(self.overflow.iter().flat_map(|m| m.values()))
     }
 
-    /// Snapshot as a plain `HashMap` (e.g., for model dirty-tracking baselines).
+    /// Snapshot as a plain `HashMap`.
     pub fn to_hash_map(&self) -> HashMap<SoliStr, Value, AHasher> {
         let mut map = HashMap::with_capacity_and_hasher(self.len, map_hasher());
         for (k, v) in self.iter() {
@@ -3672,8 +3686,9 @@ pub struct Instance {
     pub class: Rc<Class>,
     pub fields: FieldMap,
     /// Dirty-tracking baseline: the non-`_` fields as last loaded from or
-    /// persisted to the database. `None` = new (never-loaded) record.
-    pub original_fields: Option<Box<HashMap<SoliStr, Value, AHasher>>>,
+    /// persisted to the database. `None` = new (never-loaded) record. A copy
+    /// of `fields`: what starts with `_` is in it too, and is no attribute.
+    pub original_fields: Option<Box<FieldMap>>,
     /// Changes applied by the last successful create/save/update, as
     /// `(name, old, new)` sorted by name. `None` = never persisted.
     pub previous_changes: Option<Box<Vec<(SoliStr, Value, Value)>>>,

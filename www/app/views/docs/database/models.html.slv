@@ -507,7 +507,7 @@ user.delete</code></pre>
         </table>
     </div>
 
-    <h3 class="text-lg font-semibold text-white mb-3">Dirty Tracking</h3>
+    <h3 id="dirty-tracking" class="scroll-mt-24 text-lg font-semibold text-white mb-3">Dirty Tracking</h3>
     <p class="text-gray-400 mb-4">
         The baseline resets on load (<code>find</code>/<code>where</code>), successful persist, and <code>reload()</code>; atomic <code>increment</code>/<code>decrement</code> and soft <code>delete()</code>/<code>restore()</code> keep their written field clean. Tracking is <strong>value-based</strong>: reassigning an equal value is not a change, and mutating a nested Hash/Array <em>in place</em> is invisible &mdash; reassign the attribute to record it.
     </p>

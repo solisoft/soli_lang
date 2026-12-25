@@ -985,6 +985,7 @@ pub(super) fn register(native_methods: &mut HashMap<String, Rc<NativeFunction>>)
                 let value = inst_ref
                     .original_fields
                     .as_deref()
+                    .filter(|_| !name.starts_with('_'))
                     .and_then(|original| original.get(name.as_str()).cloned())
                     .unwrap_or(Value::Null);
                 Ok(value)
