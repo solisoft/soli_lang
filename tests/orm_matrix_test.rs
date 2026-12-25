@@ -20,6 +20,7 @@
 //! To see what the adapters answer: `cargo test --test orm_matrix_test`; each
 //! difference prints the row it wanted and the answer it got.
 mod orm_matrix;
+#[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
 #[path = "orm_matrix/tables.rs"]
 mod tables;
 
@@ -27,6 +28,7 @@ use std::fs::File;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+#[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
 use solilang::db::Adapter;
 use solilang::platform::test_skip::skip;
 
@@ -158,6 +160,7 @@ fn agree(adapter: &str, reported: &str) -> Result<(), String> {
 }
 
 /// The cases on real tables, then the oracle on documents and on tables.
+#[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
 fn tables_conform(adapter: Adapter, name: &str, url: &str) -> Result<(), String> {
     if let Err(error) = tables::create(adapter, url) {
         if not_there(&error) {
