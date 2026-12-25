@@ -1,6 +1,10 @@
 # What every adapter answers to each case of cases.soli:
 # name <TAB> adapters (* = all, sql = all but SoliDB, or a list) <TAB> result
 # (JSON, or !text an error must contain) <TAB> why adapters differ.
+# On real tables (`table "…"`) the SQL servers are sqlite_columns, postgres_columns
+# and mysql_columns (columns = the three). They answer as the server does for its
+# documents, unless a row names them. "bug:" marks an answer to correct, not a
+# choice: the fix changes the row.
 Model.create	*	["four", null, 4]
 Model.create invalid	*	[1, 2]
 Model.find	*	"one"
@@ -9,8 +13,10 @@ Model.find_by	*	["i2", null]
 Model.first_by	*	["i3", null]
 Model.find_in	*	[1, 1]
 Model.find_or_create_by	*	["i1", 5, true, 4]
+Model.find_or_create_by	columns	!find_or_create_by create failed	a text key is the application's to give, and this method runs no callback
 Model.upsert	*	[11, "one", "nine", 4]
 Model.create_many	*	[2, 5]
+Model.create_many	columns	[0,3]	a text key is the application's to give, and this method runs no callback
 Model.update	*	12
 Model.update missing	*	true
 Model.delete	*	2
@@ -22,6 +28,7 @@ Model.where or	*	["one", "three"]
 Model.where nil	*	[]
 Model.where string	solidb	["one", "two"]	SoliDB only
 Model.where string	sql	!String/raw SDBQL `.where("…")` is SoliDB-only.	SoliDB only
+Model.where string	columns	!is not supported on column-aware models	SDBQL has no meaning on columns
 Model.all	*	["one", "three", "two"]
 Model.all_json	solidb	"hash"	SoliDB answers the whole cursor envelope (decided: kept, documented)
 Model.all_json	sql	"array"	SoliDB answers the whole cursor envelope (decided: kept, documented)
@@ -40,14 +47,17 @@ Model.fields	*	["one", null]
 Model.join	*	["Ada", "Bob"]
 Model.join filter	solidb	["Bob"]	SoliDB only
 Model.join filter	sql	!`.join("mx_items", …)`	SoliDB only
+Model.join filter	columns	!unknown field "k"	bug: a string filter is refused for the wrong reason: its bind is taken for a column
 Model.includes	*	[2, 1]
 Model.includes belongs_to	*	["Ada", "Ada", "Bob"]
 Model.includes filter	solidb	2	SoliDB only
 Model.includes filter	sql	!`.includes("mx_items", "…")` 	SoliDB only
+Model.includes filter	columns	!unknown field "k"	bug: a string filter is refused for the wrong reason: its bind is taken for a column
 Model.includes fields	*	[2, 1]
 Model.includes_count	*	[2, 1]
 Model.sum	solidb,sqlite,d1	60	SoliDB, SQLite and D1 keep whole sums whole; PostgreSQL and MySQL aggregates are floats
 Model.sum	postgres,mysql	60.0	SoliDB, SQLite and D1 keep whole sums whole; PostgreSQL and MySQL aggregates are floats
+Model.sum	postgres_columns,mysql_columns	60	a whole sum of a column stays whole
 Model.avg	*	20.0
 Model.min	*	10
 Model.max	*	30
@@ -62,8 +72,10 @@ Model.count_distinct	sql	!Aggregate CountDistinct is SoliDB-only on SQL adapters
 Model.group_by	*	[{"kind": "a", "n": 2}, {"kind": "b", "n": 1}]
 Model.group_by legacy	solidb,sqlite,d1	[{"group": "a", "result": 30}, {"group": "b", "result": 30}]	SoliDB, SQLite and D1 keep whole sums whole; PostgreSQL and MySQL aggregates are floats
 Model.group_by legacy	postgres,mysql	[{"group": "a", "result": 30.0}, {"group": "b", "result": 30.0}]	SoliDB, SQLite and D1 keep whole sums whole; PostgreSQL and MySQL aggregates are floats
+Model.group_by legacy	postgres_columns,mysql_columns	[{"group":"a","result":30},{"group":"b","result":30}]	a whole sum of a column stays whole
 Model.aggregate	solidb,sqlite,d1	{"n": 3, "total": 60}	SoliDB, SQLite and D1 keep whole sums whole; PostgreSQL and MySQL aggregates are floats
 Model.aggregate	postgres,mysql	{"n": 3, "total": 60.0}	SoliDB, SQLite and D1 keep whole sums whole; PostgreSQL and MySQL aggregates are floats
+Model.aggregate	postgres_columns,mysql_columns	{"n":3,"total":60}	a whole sum of a column stays whole
 Model.transaction commit	sqlite,postgres,mysql,solidb	4	D1 has no interactive transactions
 Model.transaction commit	d1	!Cloudflare D1 has no interactive transactions	D1 has no interactive transactions
 Model.transaction rollback	*	3
@@ -75,10 +87,14 @@ Model.only_deleted	*	[2]
 Model.scope	*	["one", "two"]
 Model.across_tenants	*	3
 Model.find_each	*	["i1", "i2", "i3"]
+Model.find_each	columns	!the batches never end	bug: every batch is the first one again
 Model.in_batches	*	[2, 1]
+Model.in_batches	columns	!the batches never end	bug: every batch is the first one again
 Model.find_in_batches	*	[2, 1]
+Model.find_in_batches	columns	!the batches never end	bug: every batch is the first one again
 Model.find_by_sql	solidb	!Model.find_by_sql is only available on a SQL connection	SQL only
 Model.find_by_sql	sql	["i1"]	SQL only
+Model.find_by_sql	columns	[null]	a row of columns is a hash of them: its key is `id`
 Model.where_translated	solidb	1	SoliDB only
 Model.where_translated	sql	!String/raw SDBQL `.where("…")` is SoliDB-only.	SoliDB only
 Model.order_translated	solidb	["a", "b"]	SoliDB only
@@ -90,6 +106,7 @@ Model.missing_translations	sql	!String/raw SDBQL `.where("…")` is SoliDB-only.
 Model.live_where	*	["one", "two"]
 Model.live_where string	solidb	2	SoliDB only
 Model.live_where string	sql	!String/raw SDBQL `.where("…")` is SoliDB-only.	SoliDB only
+Model.live_where string	columns	!is not supported on column-aware models	SDBQL has no meaning on columns
 Model.broadcast	*	0
 Model.similar	solidb	0	SoliDB only
 Model.similar	sql	!Vector `.similar()` is SoliDB-only	SoliDB only
@@ -128,15 +145,18 @@ Model.events	*	"Function"
 Model.uniqueness	*	1
 Model.typed	solidb,sqlite,d1	[3, true, "9.90", 0]	a number and its text: equal on Postgres and MySQL documents (documented)
 Model.typed	postgres,mysql	[3, true, "9.90", 1]	a number and its text: equal on Postgres and MySQL documents (documented)
+Model.typed	sqlite_columns	[3,true,"9.9",1]	a filter value takes the type of its column, and SQLite has no exact decimal
 Model.typed find_or_create_by	*	1
 Model.missing method	*	!Cannot access property 'no_such_method' on MxItem
 #to_h	*	{"kind": "a", "mx_owner_id": "ada", "price": 10, "title": "one"}
+#to_h	columns	{"title":"one","price":10,"kind":"a","mx_owner_id":"ada","id":"i1","a":null,"b":null,"big":null,"d":null,"f":null,"h":null,"hits":null,"i":null,"labels":null,"m":null,"n":null,"s":null,"t":null,"z":null}	every column of the table, the empty ones too
 #save	*	[true, 15]
 #save hash	*	[true, 16]
 #save new	*	[true, 4]
 #update	*	[17, "one"]
 #update merge	solidb	[3, null, null]	SoliDB merges one level and stores nil; SQL is RFC 7396 (decided: kept, documented)
 #update merge	sql	[3, 2, null]	SoliDB merges one level and stores nil; SQL is RFC 7396 (decided: kept, documented)
+#update merge	columns	[3,null,null]	a hash replaces what a JSON column holds, it is not merged
 #delete	*	2
 #delete gone	*	true
 #delete gone counter	*	1
@@ -147,18 +167,28 @@ Model.missing method	*	!Cannot access property 'no_such_method' on MxItem
 #increment	*	[15, 1]
 #decrement	*	9
 #push_to	*	[["a", "b"], ["a", "b"]]
+#push_to	columns	!push_to() changes a list in a document table	lists are changed in documents only
 #add_to_set	*	[["a", "b"], ["a", "b"]]
+#add_to_set	columns	!add_to_set() changes a list in a document table	lists are changed in documents only
 #pull_from	*	[[], ["b"], ["b"]]
+#pull_from	columns	!pull_from() changes a list in a document table	lists are changed in documents only
 #push_to value kinds	*	[1, {"k": [1, 2]}, [1, 2]]
+#push_to value kinds	columns	!push_to() changes a list in a document table	lists are changed in documents only
 #push_to not a list	*	!push_to failed: MxItem.title holds something other than a list
+#push_to not a list	columns	!push_to() changes a list in a document table	lists are changed in documents only
 #push_to gone	solidb	!push_to failed: HTTP 404 Not Found	the missing row is worded by the database
 #push_to gone	sql	!push_to failed: Document 'mx_items/i1' not found	the missing row is worded by the database
+#push_to gone	columns	!push_to() changes a list in a document table	lists are changed in documents only
 #push_to keeps other fields	*	["one", 10, ["a"]]
+#push_to keeps other fields	columns	!push_to() changes a list in a document table	lists are changed in documents only
 #increment gone	solidb	!increment failed: HTTP 404 Not Found	the missing row is worded by the database
 #increment gone	sql	!increment failed: Document 'mx_items/i1' not found	the missing row is worded by the database
+#increment gone	columns	!no row in "mx_items" with key i1	the same refusal, in other words
 #touch	*	true
+#touch	columns	!unknown field "_updated_at"	bug: touch() writes `_updated_at`, a table has `updated_at`
 #touch gone	solidb	!touch failed: HTTP 404 Not Found	the missing row is worded by the database
 #touch gone	sql	!touch failed: document not found: mx_items/i1	the missing row is worded by the database
+#touch gone	columns	!unknown field "_updated_at"	bug: touch() writes `_updated_at`, a table has `updated_at`
 #reload	*	99
 #reload gone	solidb	!reload failed: HTTP 404 Not Found	the missing row is worded by the database
 #reload gone	sql	!reload failed: Document 'mx_items/i1' not found	the missing row is worded by the database
@@ -189,12 +219,18 @@ has_many create	*	3
 belongs_to	*	"Bob"
 has_one	*	[5, null]
 habtm	*	[["x"], ["Ada"]]
+habtm	columns	!habtm add failed	bug: the row of the join table is written with a `_key`, which it does not have
 habtm remove	*	0
+habtm remove	columns	!habtm add failed	bug: the row of the join table is written with a `_key`, which it does not have
 habtm shovel	*	1
+habtm shovel	columns	!habtm add failed	bug: the row of the join table is written with a `_key`, which it does not have
 habtm includes	*	[1, 0]
+habtm includes	columns	!habtm add failed	bug: the row of the join table is written with a `_key`, which it does not have
 habtm includes_count	*	[1, 0]
+habtm includes_count	columns	!habtm add failed	bug: the row of the join table is written with a `_key`, which it does not have
 habtm join	solidb	["Ada"]	HABTM joins are SoliDB only
 habtm join	sql	!`.join("mx_tags")`	HABTM joins are SoliDB only
+habtm join	columns	!habtm add failed	bug: the row of the join table is written with a `_key`, which it does not have
 counter_cache	*	1
 where int eq	*	["f2"]
 where int as float eq	*	["f2"]
@@ -205,10 +241,12 @@ where bool eq	*	["f1", "f3"]
 where bool false eq	*	["f2"]
 where nil eq	*	["f1", "f2", "f3"]
 where missing nil eq	*	["f1", "f2", "f3"]
+where missing nil eq	columns	!unknown field "nope" on table	an unknown column is an error, not a nil
 where ne int	*	["f1", "f3"]
 where ne str	*	["f1", "f3"]
 where ne missing	solidb	["f1", "f2", "f3"]	a missing field: `!= x` on SoliDB, unknown in SQL (decided: kept, documented)
 where ne missing	sql	[]	a missing field: `!= x` on SoliDB, unknown in SQL (decided: kept, documented)
+where ne missing	columns	!unknown field "nope" on table	an unknown column is an error, not a nil
 where ne nil	*	["f1", "f2"]
 where lt int	*	["f1", "f2"]
 where lte int	*	["f1", "f2"]
@@ -224,36 +262,48 @@ where lt str	*	["f1", "f3"]
 where gte date	*	["f2", "f3"]
 where like	solidb,postgres,mysql	["f3"]	LIKE ignores case on SQLite (documented)
 where like	sqlite,d1	["f1", "f3"]	LIKE ignores case on SQLite (documented)
+where like	mysql_columns	["f1","f3"]	the collation of the column ignores case
 where ilike	*	["f1", "f3"]
 where in ints	*	["f1", "f3"]
 where in strs	*	["f2"]
 where in empty	*	[]
 where in mixed	solidb,sqlite,d1	["f1"]	a number and its text: equal on Postgres and MySQL documents (documented)
 where in mixed	postgres,mysql	["f1", "f2"]	a number and its text: equal on Postgres and MySQL documents (documented)
+where in mixed	sqlite_columns	["f1","f2"]	a filter value takes the type of its column
 where or	*	["f1", "f3"]
 where gt missing field	*	[]
+where gt missing field	columns	!unknown field "nope" on table	an unknown column is an error, not a nil
 where gt number on text	solidb	["f1", "f2", "f3"]	a number against text: ordered by type on SoliDB, no match elsewhere
 where gt number on text	sql	[]	a number against text: ordered by type on SoliDB, no match elsewhere
+where gt number on text	columns	["f1","f2","f3"]	a filter value takes the type of its column
 where gt text on number	solidb,sqlite,d1	[]	a number and its text: equal on Postgres and MySQL documents (documented)
 where gt text on number	postgres,mysql	["f2"]	a number and its text: equal on Postgres and MySQL documents (documented)
+where gt text on number	columns	["f2","f3"]	a filter value takes the type of its column
 where str on number	solidb,sqlite,d1	[]	a number and its text: equal on Postgres and MySQL documents (documented)
 where str on number	postgres,mysql	["f2"]	a number and its text: equal on Postgres and MySQL documents (documented)
+where str on number	sqlite_columns	["f2"]	a filter value takes the type of its column
 where number on str	*	[]
 where int on bool	*	[]
+where int on bool	columns	["f1","f3"]	a filter value takes the type of its column
 where bool on int	*	[]
+where bool on int	columns	["f1"]	a filter value takes the type of its column
 where ne int on bool	*	["f1", "f2", "f3"]
+where ne int on bool	columns	["f2"]	a filter value takes the type of its column
 where key	*	[["f2"], ["f1", "f3"]]
 where hash eq	*	!where() eq on "m" expects a scalar
 where dotted	*	!where(): invalid field name for SQL: "m.a"
 where decimal	*	!cannot compare a Decimal
+where decimal	columns	["f3"]	a column compares decimals
 where decimal eq	solidb,sqlite,d1	[]	a Decimal is bound as text, which Postgres and MySQL compare with a number (decided: kept, documented)
 where decimal eq	postgres,mysql	["f1"]	a Decimal is bound as text, which Postgres and MySQL compare with a number (decided: kept, documented)
+where decimal eq	sqlite_columns	["f1"]	a column compares decimals
 count gt	*	2
 exists gt	*	[true, false]
 delete_all gt	*	1
 update_all gt	*	["f2", "f3"]
 sum gt	solidb,sqlite,d1	19	SoliDB, SQLite and D1 keep whole sums whole; PostgreSQL and MySQL aggregates are floats
 sum gt	postgres,mysql	19.0	SoliDB, SQLite and D1 keep whole sums whole; PostgreSQL and MySQL aggregates are floats
+sum gt	postgres_columns,mysql_columns	19	a whole sum of a column stays whole
 group gt	*	2
 having count	*	[{"kind": "a", "n": 2}]
 order ints	*	["f3", "f2", "f1"]
@@ -261,32 +311,49 @@ order strings	*	["f1", "f2", "f3"]
 order missing last	*	3
 order two	*	["f2", "f3", "f1"]
 min string	*	"2026-01-01"
+min string	columns	!cannot compute min over column "d"	aggregates need a numeric column
 max string	*	"2026-10-01"
+max string	columns	!cannot compute max over column "d"	aggregates need a numeric column
 max bool	*	true
+max bool	columns	!cannot compute max over column "b"	aggregates need a numeric column
 sum strings	solidb	0	text in a sum: skipped, 0.0, or a cast error on Postgres
 sum strings	mysql	0.0	text in a sum: skipped, 0.0, or a cast error on Postgres
 sum strings	sqlite,d1	null	text in a sum: skipped (nil when nothing numeric is left, as a sum over nothing on SQL), 0.0 on MySQL, or a cast error on Postgres
 sum strings	postgres	!postgres aggregate: invalid input syntax for type double precision: "Ab"	text in a sum: skipped, 0.0, or a cast error on Postgres
+sum strings	columns	!cannot compute sum over column "s"	aggregates need a numeric column
 avg missing	*	null
+avg missing	columns	!unknown field "nope" on table	an unknown column is an error, not a nil
 sum some missing	solidb,sqlite,d1	19	SoliDB, SQLite and D1 keep whole sums whole; PostgreSQL and MySQL aggregates are floats
 sum some missing	postgres,mysql	19.0	SoliDB, SQLite and D1 keep whole sums whole; PostgreSQL and MySQL aggregates are floats
+sum some missing	postgres_columns,mysql_columns	19	a whole sum of a column stays whole
 max group string	*	[{"kind": "a", "m": "two"}, {"kind": "b", "m": "three"}]
+max group string	columns	!column "title" is Text	aggregates need a numeric column
 group by number	solidb,sqlite,d1	[{"n": 1, "price": 10}, {"n": 1, "price": 20}, {"n": 1, "price": 30}]	group keys of documents are text on Postgres and MySQL (decided: kept, documented)
 group by number	postgres,mysql	[{"n": 1, "price": "10"}, {"n": 1, "price": "20"}, {"n": 1, "price": "30"}]	group keys of documents are text on Postgres and MySQL (decided: kept, documented)
+group by number	postgres_columns,mysql_columns	[{"n":1,"price":10},{"n":1,"price":20},{"n":1,"price":30}]	a group key keeps the type of its column
 group by missing	*	[{"n": 3, "nope": null}]
+group by missing	columns	!unknown field "nope" on table	an unknown column is an error, not a nil
 join hash	*	["Bob"]
+join hash	columns	!unknown field "kind__eq	bug: the values of the filter are taken for columns of the parent
 join hash gt	*	["Bob"]
+join hash gt	columns	!unknown field "price__gt	bug: the values of the filter are taken for columns of the parent
 includes hash	*	[2, 1]
+includes hash	columns	!unknown field "kind__eq	bug: the values of the filter are taken for columns of the parent
 includes hash gt	*	[2, 1]
+includes hash gt	columns	!unknown field "price__gt	bug: the values of the filter are taken for columns of the parent
 round trip types	*	[1, 1.0, 9007199254740993, "é 'q'", false, null, [1, "x", null], {"k": [1]}]
 update float	*	1.25
+update float	columns	1	bug: a fraction is cut to a whole number, without a word
 increment float	*	2.5
+increment float	columns	2	bug: a fraction is cut to a whole number, without a word
 increment text	solidb,sqlite,d1,mysql	!increment failed: "title" of mx_items/i1 is not a number	Postgres words it itself; nothing is written anywhere
 increment text	postgres	!increment failed: postgres increment: invalid input syntax for type numeric: "one"	Postgres words it itself; nothing is written anywhere
+increment text	columns	!column "title" is Text	the same refusal, in other words
 increment text kept	*	"one"
 increment half	*	!increment() adds whole numbers, got 0.5: assign the field and save
 increment nil	*	1
 find_by nil	*	[false, "i1"]
+find_by nil	columns	!unknown field "nope" on table	an unknown column is an error, not a nil
 save nil	*	[null, 1]
 key special	*	"q"
 create same key	*	[false, "one", 3]
@@ -299,6 +366,7 @@ QB.create	*	!create() is only available on a has_many relation accessor of a per
 QB.where chain	*	["two"]
 QB.where mixed	solidb	["two"]	SoliDB only
 QB.where mixed	sql	!String/raw SDBQL `.where("…")` cannot be combined with a hash `.where({ … })`	SoliDB only
+QB.where mixed	columns	!is not supported on column-aware models	SDBQL has no meaning on columns
 QB.all	*	["one", "two"]
 QB.limit	*	["i1"]
 QB.offset	*	["i2"]
@@ -312,9 +380,11 @@ QB.delete_all	*	1
 QB.update_all	*	[1, 1, 30]
 QB.update_all nested	solidb,sqlite,d1,mysql	{"x": 1}	Postgres refuses a nested patch (documented)
 QB.update_all nested	postgres	!`update_all` with a nested object in the patch is not supported on Postgres: merging into a stored object requires per-row recursion, and `jsonb ||` would replace the object and drop its other keys. Patch the nested field with a flat value, or iterate the records and `save` each.	Postgres refuses a nested patch (documented)
+QB.update_all nested	postgres_columns	{"x":1}	a hash replaces what a JSON column holds, it is not merged
 QB.exists	*	[true, false]
 QB.sum	solidb,sqlite,d1	30	SoliDB, SQLite and D1 keep whole sums whole; PostgreSQL and MySQL aggregates are floats
 QB.sum	postgres,mysql	30.0	SoliDB, SQLite and D1 keep whole sums whole; PostgreSQL and MySQL aggregates are floats
+QB.sum	postgres_columns,mysql_columns	30	a whole sum of a column stays whole
 QB.sum none	solidb	0	a sum over nothing: 0 on SoliDB, nil on SQL (documented)
 QB.sum none	sql	null	a sum over nothing: 0 on SoliDB, nil on SQL (documented)
 QB.avg	*	15.0
@@ -386,6 +456,7 @@ QB array to_string	*	true
 QB array each	*	["i1", "i2"]
 QB.missing method	*	!Cannot access property 'no_such_method' on QueryBuilder
 QB.order missing field	*	3
+QB.order missing field	columns	!unknown field "nothing" on table	an unknown column is an error, not a nil
 callbacks create	*	["before_save", "before_create", "after_create", "after_save"]
 callbacks update	*	["before_save", "before_update", "after_update", "after_save"]
 callbacks save	*	["before_save", "before_update", "after_update", "after_save"]

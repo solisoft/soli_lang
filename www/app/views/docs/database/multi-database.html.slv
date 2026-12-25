@@ -319,7 +319,7 @@ end</code></pre>
     </div>
 
     <h3 id="differences" class="text-lg font-semibold text-white mb-4 scroll-mt-24">Where the adapters answer differently</h3>
-    <p class="text-gray-400 mb-4">Decided and tested (about 310 cases run on every adapter); an app that changes adapter reads these:</p>
+    <p class="text-gray-400 mb-4">Decided and tested (about 320 cases run on every adapter, then again on real tables); an app that changes adapter reads these:</p>
     <div class="overflow-x-auto mb-4">
         <table class="w-full text-sm text-left text-gray-400">
             <thead class="text-white">
@@ -329,6 +329,7 @@ end</code></pre>
                 <tr><td class="py-3 px-4"><code>sum</code>, and the sums of <code>group_by</code> / <code>aggregate</code></td><td class="py-3 px-4"><code>60</code>: whole sums stay whole</td><td class="py-3 px-4"><code>60</code> on SQLite and D1, <code>60.0</code> (floats) on Postgres and MySQL; text skipped, <code>nil</code> when nothing numeric is left (<code>0.0</code> on MySQL)</td></tr>
                 <tr><td class="py-3 px-4"><code>group_by</code> on a number</td><td class="py-3 px-4"><code>10</code></td><td class="py-3 px-4"><code>10</code> on SQLite and D1, <code>"10"</code> on Postgres and MySQL</td></tr>
                 <tr><td class="py-3 px-4"><code>&lbrace; "v": &lbrace; "ne": x } }</code></td><td class="py-3 px-4">keeps the rows without <code>v</code></td><td class="py-3 px-4">leaves them out</td></tr>
+                <tr><td class="py-3 px-4"><code>&lbrace; "v": &lbrace; "lt": x } }</code>, <code>lte</code></td><td class="py-3 px-4">keeps the rows whose <code>v</code> is <code>nil</code>: it is the smallest value</td><td class="py-3 px-4">leaves them out</td></tr>
                 <tr><td class="py-3 px-4"><code>update</code> / <code>save(hash)</code> with a nested object or <code>nil</code></td><td class="py-3 px-4">merges one level, stores the <code>nil</code></td><td class="py-3 px-4">merges recursively, removes the key</td></tr>
                 <tr><td class="py-3 px-4"><code>Model.all_json</code></td><td class="py-3 px-4">the cursor&rsquo;s envelope: <code>&lbrace;"result": [&hellip;], "has_more": &hellip;}</code></td><td class="py-3 px-4">the array</td></tr>
                 <tr><td class="py-3 px-4"><code>create</code> on an <code>edge</code>, <code>timeseries</code> or <code>columnar</code> model</td><td class="py-3 px-4">what it says</td><td class="py-3 px-4">an ordinary row, with a warning at the first <code>create</code></td></tr>
