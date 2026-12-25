@@ -2760,10 +2760,12 @@ end
             if who == "2|alice,bob" {
                 break;
             }
-            // Seen once in CI ("1|alice" on A for the whole 20 s, with a
-            // 10 s heartbeat that should have healed a lost join) and not
-            // reproduced in 49 runs: what both servers say, and their
-            // logs, for the next time.
+            // Seen twice in CI ("1|alice" on A to the end, with a 10 s
+            // heartbeat that should have healed a lost join). The second
+            // time, A was connected and had received nothing: SoliDB
+            // before 3.11.0 could leave a subscriber deaf
+            // (scripts/ci/start_solidb.sh). What both servers say, and
+            // their logs, for a next time.
             assert!(
                 Instant::now() < deadline,
                 "presence never merged: {who}\n A: who={} bus={} count={}\n B: who={} bus={} count={}\n \
