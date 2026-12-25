@@ -19,6 +19,13 @@ def in_band(value)
   type(value) == "string" && value.starts_with?("Error: ")
 end
 
+# A batch that comes back again and again fails its case, not the whole run.
+def grow(seen, value)
+  throw "the batches never end" if seen.length > 20
+
+  seen.push(value)
+end
+
 TRACE = []
 
 class MxOwner < Model
@@ -222,9 +229,9 @@ check("Model.with_deleted", fn() { s = MxSoft.create({"n": 1}); s.delete; [MxSof
 check("Model.only_deleted", fn() { MxSoft.create({"n": 1}); s = MxSoft.create({"n": 2}); s.delete; MxSoft.only_deleted.all.map { |r| r.n } })
 check("Model.scope", fn() { titles(MxItem.cheap.all) })
 check("Model.across_tenants", fn() { MxItem.across_tenants("report").count })
-check("Model.find_each", fn() { n = []; MxItem.find_each(fn(r) { n.push(r._key) }, {"batch_size": 2}); n.sort })
-check("Model.in_batches", fn() { n = []; MxItem.in_batches(fn(b) { n.push(b.length) }, {"batch_size": 2}); n })
-check("Model.find_in_batches", fn() { n = []; MxItem.find_in_batches(fn(b) { n.push(b.length) }, {"batch_size": 2}); n })
+check("Model.find_each", fn() { n = []; MxItem.find_each(fn(r) { grow(n, r._key) }, {"batch_size": 2}); n.sort })
+check("Model.in_batches", fn() { n = []; MxItem.in_batches(fn(b) { grow(n, b.length) }, {"batch_size": 2}); n })
+check("Model.find_in_batches", fn() { n = []; MxItem.find_in_batches(fn(b) { grow(n, b.length) }, {"batch_size": 2}); n })
 check("Model.find_by_sql", fn() { MxItem.find_by_sql("SELECT * FROM mx_items WHERE _key = 'i1'").map { |r| r._key } })
 check("Model.where_translated", fn() { MxText.create({"title": "bonjour"}); MxText.where_translated({"title": "bonjour"}).count })
 check("Model.order_translated", fn() { MxText.create({"title": "b"}); MxText.create({"title": "a"}); MxText.order_translated("title").all.map { |r| r.title } })
@@ -432,7 +439,7 @@ check("QB.all", fn() { titles(MxItem.where({"kind": "a"}).all) })
 check("QB.limit", fn() { MxItem.where({"kind": "a"}).order("price").limit(1).all.map { |r| r._key } })
 check("QB.offset", fn() { MxItem.where({"kind": "a"}).order("price").limit(5).offset(1).all.map { |r| r._key } })
 check("QB.fields", fn() { MxItem.where({"kind": "a"}).fields("title").order("price").all.map { |r| [r.title, r.price] } })
-check("QB.find_in_batches", fn() { n = []; MxItem.where({"kind": "a"}).find_in_batches(fn(b) { n.push(b.length) }); n })
+check("QB.find_in_batches", fn() { n = []; MxItem.where({"kind": "a"}).find_in_batches(fn(b) { grow(n, b.length) }); n })
 check("QB.reorder", fn() { MxItem.order("price").reorder("price", "desc").all.map { |r| r._key } })
 check("QB.first", fn() { [MxItem.order("price").first._key, MxItem.where({"kind": "z"}).first] })
 check("QB.first n", fn() { MxItem.order("price").first(2).map { |r| r._key } })
@@ -464,8 +471,8 @@ check("QB.includes", fn() { MxItem.where({"kind": "b"}).includes("mx_owner").all
 check("QB.includes_count", fn() { MxOwner.where({"name": "Ada"}).includes_count("mx_items").all.map { |r| r.mx_items_count } })
 check("QB.join", fn() { MxOwner.where({"name": "Bob"}).join("mx_items").count })
 check("QB.paginate", fn() { MxItem.where({"kind": "a"}).paginate({"page": 1, "per": 1})["pagination"] })
-check("QB.find_each", fn() { n = []; MxItem.where({"kind": "a"}).find_each(fn(r) { n.push(r._key) }); n.sort })
-check("QB.in_batches", fn() { n = []; MxItem.where({"kind": "a"}).in_batches(fn(b) { n.push(b.length) }); n })
+check("QB.find_each", fn() { n = []; MxItem.where({"kind": "a"}).find_each(fn(r) { grow(n, r._key) }); n.sort })
+check("QB.in_batches", fn() { n = []; MxItem.where({"kind": "a"}).in_batches(fn(b) { grow(n, b.length) }); n })
 check("QB.where_translated", fn() { MxText.create({"title": "x"}); MxText.limit(5).where_translated({"title": "x"}).count })
 check("QB.order_translated", fn() { MxText.create({"title": "x"}); MxText.limit(5).order_translated("title").all.length })
 check("QB array length", fn() { MxItem.where({"kind": "a"}).order("price").length })

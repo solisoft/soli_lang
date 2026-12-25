@@ -1,0 +1,688 @@
+# The ORM against an oracle (tests/orm_matrix_test.rs): sixty rows whose values
+# sort, compare and add up differently once read as text, or once `nil` is
+# forgotten, and every query answered a second time over the same rows in
+# memory. `cases.soli` asks whether a method works; this asks whether it
+# answers the right rows. Each check reports `name<TAB>ok`, or
+# `name<TAB>!` and the first answer that differs.
+#
+# It runs on document models, then on models of real tables (`table "…"`)
+# where the harness made them (ORACLE_COLUMNS=1).
+
+class OxTeamDoc < Model
+  has_many(
+    "rows",
+    {"class_name": "OxDoc", "foreign_key": "team_id"}
+  )
+end
+class OxDoc < Model
+  belongs_to(
+    "team",
+    {"class_name": "OxTeamDoc", "foreign_key": "team_id"}
+  )
+end
+class OxTeamCol < Model
+  table("ox_teams")
+  has_many(
+    "rows",
+    {"class_name": "OxCol", "foreign_key": "team_id"}
+  )
+end
+class OxCol < Model
+  table("ox_rows")
+  belongs_to(
+    "team",
+    {"class_name": "OxTeamCol", "foreign_key": "team_id"}
+  )
+end
+class OxTimeDoc < Model
+end
+class OxTimeCol < Model
+  table("ox_times")
+end
+
+const INTS = [9, 50, 10, 100, -1, -10, 0, 2, 5000000000, 99, nil]
+const DECIMALS = [9.5, 50.25, 10, 100.75, -1.5, -10.25, 0, 2.1, 1000000.01, 99.99, 9.05, nil]
+const FLOATS = [0.5, 9.75, 10.25, -0.5, -9.5, 100.125, 2, 1000000.5, nil]
+const WORDS = ["b", "a10", "a9", "a", "zebra", "10", "9", "100", "ab", nil]
+const DAYS = ["2026-01-09", "2026-01-10", "2025-12-31", "1999-02-28", "2026-10-01", "2026-09-30", nil]
+const TIMES = ["2026-01-09T10:00:00Z", "2026-01-09T09:59:59Z", "2025-12-31T23:59:59Z", "2026-10-01T00:00:00Z", nil]
+
+def ox_rows()
+  (1 .. 60).map do |i|
+    {
+      "num": i,
+      "n": INTS[i % 11],
+      "price": DECIMALS[(i * 5) % 12],
+      "ratio": FLOATS[(i * 2) % 9],
+      "word": WORDS[(i * 3) % 10],
+      "flag": [true, false, nil][i % 3],
+      "day": DAYS[(i * 4) % 7],
+      "team_id": i % 12 + 1
+    }
+  end
+end
+
+ROWS = ox_rows()
+const FIELDS = ["num", "n", "price", "ratio", "word", "day"]
+const NUMBERS = ["num", "n", "price", "ratio"]
+
+const ADAPTER = getenv("SOLI_DB_ADAPTER")
+
+# Where `nil` goes, by storage. A Postgres column sorts it after every value,
+# the rest before. A SoliDB document compares it as the smallest value, so
+# `lt`, `lte` and `ne` keep it; SQL answers "unknown" and leaves it out.
+NIL = {"last": false, "is_less": false}
+
+def storage(prefix)
+  NIL["last"] = prefix == "column" && ADAPTER == "postgres"
+  NIL["is_less"] = prefix == "document" && ADAPTER == "solidb"
+end
+
+def compare(a, b)
+  return 0 if a == b
+  return NIL["last"] ? 1 : -1 if a.nil?
+  return NIL["last"] ? -1 : 1 if b.nil?
+
+  a < b ? -1 : 1
+end
+
+# `rows` by each `[field, direction]`, the first one first.
+def sorted(rows, keys)
+  rows.sort(fn(a, b) {
+    result = 0
+    for key in keys
+      result = compare(a[key[0]], b[key[0]])
+      result = -result if key[1] == "desc"
+      break if result != 0
+    end
+    result
+  })
+end
+
+def numbers_of(rows, field)
+  rows.map { |row| row[field].nil? ? nil : row[field].to_f }
+end
+
+# What a grouped query sorts is no longer a stored value: `nil` goes where the
+# server puts it, for documents as for tables.
+def server_sorted(numbers, direction)
+  found = numbers.compact.sort
+  found = found.reverse if direction == "desc"
+  nils = numbers.filter { |number| number.nil? }
+  return nils + found if (ADAPTER == "postgres") == (direction == "desc")
+
+  found + nils
+end
+
+def nums(rows)
+  rows.map { |row| row["num"] }
+end
+
+def got(query)
+  query.all.map { |record| record.num }
+end
+
+def same(label, answer, wanted)
+  return if answer == wanted
+
+  throw "#{label}: got #{json_stringify(answer)}, want #{json_stringify(wanted)}"
+end
+
+def close(label, answer, wanted)
+  return if answer.nil? && wanted.nil?
+  return if !answer.nil? && !wanted.nil? && (answer.to_f - wanted.to_f).abs < 0.001
+
+  throw "#{label}: got #{json_stringify(answer)}, want #{json_stringify(wanted)}"
+end
+
+def report(name, action)
+  try
+    action()
+    emit("#{name}\tok")
+  catch e
+    emit("#{name}\t!" + str(e).replace("\n", " "))
+  end
+end
+
+def on(field, condition)
+  conditions = {}
+  conditions[field] = condition
+  conditions
+end
+
+# Every filter of a field that a `nil` never passes by accident:
+# `[label, conditions, predicate]`.
+def filters(field)
+  values = ROWS.map { |row| row[field] }.compact.uniq
+  found = [
+    ["nil", on(field, nil), fn(v) { v.nil? }],
+    ["ne nil", on(field, {"ne": nil}), fn(v) { !v.nil? }],
+    ["in", on(field, values.take(3)), fn(v) { values.take(3).includes?(v) }],
+    ["in none", on(field, []), fn(v) { false }]
+  ]
+  for value in values
+    found.push(["eq #{value}", on(field, value), fn(v) { v == value }])
+    found.push(["gt #{value}", on(field, {"gt": value}), fn(v) { !v.nil? && v > value }])
+    found.push(["gte #{value}", on(field, {"gte": value}), fn(v) { !v.nil? && v >= value }])
+  end
+  found
+end
+
+# Those where `nil` is the question.
+def filters_against(field, operator)
+  ROWS.map { |row| row[field] }.compact.uniq.map do |value|
+    matches = fn(v) {
+      return NIL["is_less"] if v.nil?
+      return v != value if operator == "ne"
+
+      operator == "lt" ? v < value : v <= value
+    }
+    conditions = {}
+    conditions[operator] = value
+    ["#{operator} #{value}", on(field, conditions), matches]
+  end
+end
+
+def kept(filter, field)
+  matches = filter[2]
+  ROWS.filter { |row| matches(row[field]) }
+end
+
+# A table's key is its `id`; a document's is given beside it, and is a text.
+def on_table?(model)
+  [OxCol, OxTeamCol, OxTimeCol].includes?(model)
+end
+
+def key_of(model, key)
+  on_table?(model) ? {"id": key} : {}
+end
+
+def key_option(model, key)
+  on_table?(model) ? {} : {"key": str(key)}
+end
+
+def team_key(model, team)
+  on_table?(model) ? team : str(team)
+end
+
+def add(model, key, values)
+  record = model.create(values.merge(key_of(model, key)), key_option(model, key))
+  throw "row #{key} was refused: #{json_stringify(record._errors)}" if record._errors
+
+  record
+end
+
+def seed(rows_model, teams_model)
+  rows_model.delete_all
+  teams_model.delete_all
+  for i in 1 .. 12
+    add(teams_model, i, {"num": i, "name": "team #{i}"})
+  end
+  for row in ROWS
+    add(rows_model, row["num"], row.merge({"team_id": team_key(rows_model, row["team_id"])}))
+  end
+end
+
+def checks(prefix, rows_model, teams_model)
+  storage(prefix)
+  report("#{prefix} rows read back", fn() {
+    seed(rows_model, teams_model)
+    records = rows_model.order("num").all
+    same("count", records.length, 60)
+    for field in ["num", "n", "word", "flag"]
+      same(field, records.map(&{ |r|
+        r[field]
+      }), ROWS.map(&{ |row|
+        row[field]
+      }))
+    end
+    for field in ["price", "ratio"]
+      for i in 0 ... 60
+        close("#{field} of #{i + 1}", records[i][field], ROWS[i][field])
+      end
+    end
+  })
+
+  for field in FIELDS
+    report("#{prefix} order #{field}", fn() {
+      for direction in ["asc", "desc"]
+        wanted = nums(sorted(ROWS, [[field, direction], ["num", "asc"]]))
+        query = fn() { rows_model.order(field, direction).order("num", "asc") }
+        same("#{direction} all", got(query()), wanted)
+        same("#{direction} limit", got(query().limit(6)), wanted.take(6))
+        same("#{direction} offset", got(query().limit(6).offset(6)), wanted.drop(6).take(6))
+        same("#{direction} tail", got(query().offset(55)), wanted.drop(55))
+        same("#{direction} first", query().first.num, wanted.first)
+        same("#{direction} last", query().last.num, wanted.last)
+        same("#{direction} pluck", query().limit(5).pluck("num").all, wanted.take(5))
+        same("#{direction} select", got(query().select("num").limit(5)), wanted.take(5))
+        same(
+          "#{direction} reorder",
+          got(rows_model.order("num").reorder(field, direction).order("num").limit(5)),
+          wanted.take(5)
+        )
+      end
+    })
+
+    report("#{prefix} pages of #{field}", fn() {
+      seen = []
+      for page in 1 .. 9
+        answer = rows_model.order(field, "desc").order("num").paginate({
+          "page": page,
+          "per": 7
+        })
+        same("total", answer["pagination"]["total"], 60)
+        for record in answer["records"]
+          seen.push(record.num)
+        end
+      end
+      same("all pages", seen, nums(sorted(ROWS, [[field, "desc"], ["num", "asc"]])))
+    })
+
+    report("#{prefix} where #{field}", fn() {
+      for filter in filters(field)
+        same(filter[0], got(rows_model.where(filter[1]).order("num")), nums(kept(filter, field)))
+      end
+    })
+
+    for operator in ["ne", "lt", "lte"]
+      report("#{prefix} where #{field} #{operator}", fn() {
+        for filter in filters_against(field, operator)
+          rows = kept(filter, field)
+          same(filter[0], got(rows_model.where(filter[1]).order("num")), nums(rows))
+          same("count #{filter[0]}", rows_model.where(filter[1]).count, rows.length)
+        end
+      })
+    end
+
+    report("#{prefix} count and exists #{field}", fn() {
+      for filter in filters(field)
+        rows = kept(filter, field)
+        same("count #{filter[0]}", rows_model.where(filter[1]).count, rows.length)
+        same("exists #{filter[0]}", rows_model.where(filter[1]).exists.first, rows.any?)
+      end
+    })
+
+    report("#{prefix} find_by #{field}", fn() {
+      for value in ROWS.map(&{ |row|
+        row[field]
+      }).compact.uniq
+        rows = ROWS.filter(&{ |row|
+          row[field] == value
+        })
+        same("first_by #{value}", rows_model.first_by(field, value).num, first_key(prefix, rows))
+        same("find_by #{value}", nums(rows).includes?(rows_model.find_by(field, value).num), true)
+      end
+    })
+  end
+
+  for field in NUMBERS
+    report("#{prefix} aggregates of #{field}", fn() {
+      for filter in filters("num").take(20) + [[
+        "all",
+        {"num": {"gt": 0}},
+        fn(v) { true }
+      ]]
+        values = kept(filter, "num").map(&{ |row|
+          row[field]
+        }).compact
+        query = fn() { rows_model.where(filter[1]) }
+        next if values.empty?
+
+        close("sum #{filter[0]}", query().sum(field).first, values.map(&{ |v|
+          v.to_f
+        }).reduce(fn(a, b) { a + b }, 0.0))
+        close("avg #{filter[0]}", query().avg(field).first, values.map(&{ |v|
+          v.to_f
+        }).reduce(fn(a, b) { a + b }, 0.0) / values.length)
+        close("min #{filter[0]}", query().min(field).first, values.sort.first)
+        close("max #{filter[0]}", query().max(field).first, values.sort.last)
+      end
+    })
+
+    report("#{prefix} groups by #{field}", fn() {
+      teams = (1 .. 12).map(&{ |team|
+        rows = ROWS.filter(&{ |row|
+          row["team_id"] == team && !row[field].nil?
+        })
+        values = rows.map(&{ |row|
+          row[field]
+        }).sort
+        {
+          "team": team,
+          "top": values.last,
+          "low": values.first
+        }
+      })
+      for pair in [["top", "max"], ["low", "min"]]
+        spec = {}
+        spec[pair[0]] = [pair[1], field]
+        answer = rows_model.group_by("team_id").aggregate(spec).order(pair[0], "desc").order("team_id").all
+        same("groups", answer.length, 12)
+        for row in answer
+          team = teams.find(&{ |t|
+            str(t["team"]) == str(row["team_id"])
+          })
+          close("#{pair[1]} of team #{team["team"]}", row[pair[0]], team[pair[0]])
+        end
+        same("#{pair[1]} order", numbers_of(answer, pair[0]), server_sorted(numbers_of(answer, pair[0]), "desc"))
+      end
+    })
+  end
+
+  for field in NUMBERS
+    report("#{prefix} groups ordered by their key #{field}", fn() {
+      keys = ROWS.map(&{ |row|
+        row[field]
+      }).uniq
+      for direction in ["asc", "desc"]
+        answer = rows_model.where(on(field, {"ne": nil})).group_by(field).aggregate({"rows": ["count"]}).order(
+          field,
+          direction
+        ).all
+        same(direction, numbers_of(answer, field), server_sorted(numbers_of(answer, field), direction))
+        same("groups", answer.length, keys.compact.length)
+        first = rows_model.where(on(field, {"ne": nil})).group_by(field).aggregate({"rows": ["count"]}).order(
+          field,
+          direction
+        ).limit(3).all
+        same("#{direction} limit", numbers_of(first, field), numbers_of(answer, field).take(3))
+      end
+    })
+  end
+
+  report("#{prefix} group sizes", fn() {
+    for key in 101 .. 107
+      rows_model.create({
+        "num": key,
+        "n": 1,
+        "team_id": team_key(rows_model, 3)
+      }.merge(key_of(rows_model, key)), key_option(rows_model, key))
+    end
+    answer = rows_model.group_by("team_id").order("n", "desc").all
+    same("largest", [str(answer.first["team_id"]), answer.first["n"].to_i], ["3", 12])
+    same("having", rows_model.group_by("team_id").having("n > 9").all.length, 1)
+    seed(rows_model, teams_model)
+  })
+
+  report("#{prefix} relations", fn() {
+    for team in [1, 3, 9, 12]
+      rows = ROWS.filter(&{ |row|
+        row["team_id"] == team
+      })
+      owner = teams_model.find(team_key(rows_model, team))
+      same(
+        "rows of #{team}",
+        got(owner.rows.order("n", "desc").order("num")),
+        nums(sorted(rows, [["n", "desc"], ["num", "asc"]]))
+      )
+      same("filtered rows of #{team}", got(owner.rows.where({"n": {"gte": 9}}).order("num")), nums(rows.filter(&{ |row|
+        !row["n"].nil? && row["n"] >= 9
+      })))
+      same("count of #{team}", owner.rows.count, 5)
+    end
+    owners = teams_model.includes("rows").order("num").all
+    same("includes", owners.map(&{ |owner|
+      owner.rows.map(&{ |r|
+        r.num
+      }).sort
+    }), (1 .. 12).map(&{ |team|
+      nums(ROWS.filter(&{ |row|
+        row["team_id"] == team
+      }))
+    }))
+    same("includes_count", teams_model.includes_count("rows").order("num").all.map(&{ |owner|
+      owner.rows_count
+    }), (1 .. 12).map(&{ |_|
+      5
+    }))
+    same("belongs_to", rows_model.includes("team").order("num").limit(14).all.map(&{ |r|
+      r.team.num
+    }), ROWS.take(14).map(&{ |row|
+      row["team_id"]
+    }))
+    same("join", got(teams_model.join("rows").order("num", "desc")), (1 .. 12).reverse)
+  })
+
+  report("#{prefix} relations with a filter", fn() {
+    big = ROWS.filter(&{ |row|
+      !row["n"].nil? && row["n"] >= 99
+    })
+    owners = teams_model.includes("rows", {"n": {"gte": 99}}).order("num").all
+    same("includes", owners.map(&{ |owner|
+      owner["rows"].map(&{ |r|
+        r.num
+      }).sort
+    }), (1 .. 12).map(&{ |team|
+      nums(big.filter(&{ |row|
+        row["team_id"] == team
+      }))
+    }))
+    same("join", got(teams_model.join("rows", {"n": {"gte": 99}}).order("num")), big.map(&{ |row|
+      row["team_id"]
+    }).uniq.sort)
+  })
+
+  for size in [1, 7, 59, 60, 61]
+    report("#{prefix} batches of #{size}", fn() {
+      seen = []
+      rows_model.find_each(fn(r) {
+        throw "the batches never end: #{json_stringify(seen.take(20))}" if seen.length > 60
+
+        seen.push(r.num)
+      }, {"batch_size": size})
+      same("find_each", seen.sort, (1 .. 60).map(&{ |i|
+        i
+      }))
+      lengths = []
+      rows_model.where({"flag": true}).in_batches(fn(batch) {
+        throw "the batches never end" if lengths.length > 60
+
+        lengths.push(batch.length)
+      }, {"batch_size": size})
+      same("in_batches", lengths.reduce(fn(a, b) { a + b }, 0), 20)
+    })
+  end
+
+  report("#{prefix} bulk writes", fn() {
+    for filter in [
+      ["n", {"n": {"gt": 9}}, fn(v) { !v.nil? && v > 9 }],
+      ["price", {"price": {"lt": 10}}, fn(v) { v.nil? ? NIL["is_less"] : v < 10 }]
+    ]
+      seed(rows_model, teams_model)
+      matches = filter[2]
+      hit = ROWS.filter(&{ |row|
+        matches(row[filter[0]])
+      })
+      rows_model.where(filter[1]).update_all({"word": "hit"})
+      same("update_all #{filter[0]}", got(rows_model.where({"word": "hit"}).order("num")), nums(hit))
+      rows_model.where(filter[1]).delete_all
+      same("delete_all #{filter[0]}", got(rows_model.order("num")), nums(ROWS) - nums(hit))
+    end
+    seed(rows_model, teams_model)
+  })
+end
+
+# The key a `first_by` answers first: a document's is a text.
+def first_key(prefix, rows)
+  return rows.first["num"] if prefix == "column"
+
+  rows.map { |row| str(row["num"]) }.sort.first.to_i
+end
+
+# Values that read alike and are not.
+def lookalikes(prefix, rows_model, teams_model)
+  storage(prefix)
+  seed(rows_model, teams_model)
+  report("#{prefix} text is compared exactly", fn() {
+    same("another case", got(rows_model.where({"word": "ZEBRA"})), [])
+    same("an accent", got(rows_model.where({"word": "zébra"})), [])
+    same("a space", got(rows_model.where({"word": "zebra "})), [])
+    same("another case, find_by", rows_model.find_by("word", "ZEBRA"), nil)
+  })
+
+  report("#{prefix} like", fn() {
+    starts = ROWS.filter(&{ |row|
+      !row["word"].nil? && row["word"].starts_with?("a")
+    })
+    one = ROWS.filter(&{ |row|
+      ["a9", "ab"].includes?(row["word"])
+    })
+    same("a%", got(rows_model.where({"word": {"like": "a%"}}).order("num")), nums(starts))
+    same("a_", got(rows_model.where({"word": {"like": "a_"}}).order("num")), nums(one))
+    same("ilike", got(rows_model.where({"word": {"ilike": "A%"}}).order("num")), nums(starts))
+  })
+
+  # A whole-number column holds no 9.5: nothing equals it, and 9 is under it.
+  report("#{prefix} fractions against whole numbers", fn() {
+    for value in [9.5, -0.5]
+      same("eq #{value}", got(rows_model.where({"n": value})), [])
+      for pair in [["gte", fn(v) { v >= value }], ["gt", fn(v) { v > value }]]
+        matches = pair[1]
+        conditions = {}
+        conditions[pair[0]] = value
+        same("#{pair[0]} #{value}", got(rows_model.where({"n": conditions}).order("num")), nums(ROWS.filter(&{ |row|
+          !row["n"].nil? && matches(row["n"])
+        })))
+      end
+    end
+  })
+end
+
+def writes(prefix, rows_model, teams_model)
+  report("#{prefix} rows written back", fn() {
+    for i in 0 ... 12
+      wanted = ROWS[i + 13]
+      record = rows_model.find(team_key(rows_model, i + 1))
+      for field in ["n", "price", "ratio", "word", "flag", "day"]
+        record[field] = wanted[field]
+      end
+      same("save #{i + 1}", record.save, true)
+      stored = rows_model.find(team_key(rows_model, i + 1))
+      for field in ["n", "word", "flag"]
+        same("#{field} of #{i + 1}", stored[field], wanted[field])
+      end
+      close("price of #{i + 1}", stored.price, wanted["price"])
+      close("ratio of #{i + 1}", stored.ratio, wanted["ratio"])
+    end
+    same("the others", rows_model.where({"num": {"gt": 12}}).count, 48)
+  })
+
+  # 1.25 in a whole-number column: refused or kept, never cut to 1 in silence.
+  report("#{prefix} a fraction is not cut", fn() {
+    record = rows_model.find(team_key(rows_model, 20))
+    record.n = 1.25
+    accepted = record.save && record._errors.nil?
+    same("stored", rows_model.find(team_key(rows_model, 20)).n, 1.25) if accepted
+  })
+  seed(rows_model, teams_model)
+end
+
+def times(prefix, model)
+  storage(prefix)
+  moments = (1 .. 20).map do |i|
+    {"num": i, "at": TIMES[i % 5]}
+  end
+  instant = fn(value) { value.nil? ? nil : DateTime.parse(str(value)).to_unix }
+
+  report("#{prefix} times are written and read", fn() {
+    model.delete_all
+    for row in moments
+      add(model, row["num"], row)
+    end
+    same("at", model.order("num").all.map(&{ |r|
+      instant(r.at)
+    }), moments.map(&{ |row|
+      instant(row["at"])
+    }))
+  })
+
+  report("#{prefix} order and where on times", fn() {
+    for direction in ["asc", "desc"]
+      same(
+        direction,
+        got(model.order("at", direction).order("num").limit(9)),
+        nums(sorted(moments, [["at", direction], ["num", "asc"]])).take(9)
+      )
+    end
+    for value in TIMES.compact
+      after = moments.filter(&{ |row|
+        !row["at"].nil? && row["at"] >= value
+      })
+      same("gte #{value}", got(model.where({"at": {"gte": value}}).order("num")), nums(after))
+      same("eq #{value}", got(model.where({"at": value}).order("num")), nums(moments.filter(&{ |row|
+        row["at"] == value
+      })))
+    end
+  })
+end
+
+# The key is the database's to give.
+def given_keys(prefix, model)
+  report("#{prefix} keys the database gives", fn() {
+    model.delete_all
+    record = model.create({"num": 501, "name": "alone"})
+    same("create", record._errors, nil)
+    same("its key", model.find(record._key).num, 501)
+    answer = model.create_many([{
+      "num": 502,
+      "name": "two"
+    }, {"num": 503, "name": "three"}])
+    same("create_many", answer["created"], 2)
+    first = model.find_or_create_by("num", 504, {"name": "four"})
+    again = model.find_or_create_by("num", 504, {"name": "other"})
+    same("find_or_create_by", [again._key, again.name], [first._key, "four"])
+    same("all of them", got(model.order("num")), [
+      501,
+      502,
+      503,
+      504
+    ])
+    first.delete
+    same("deleted", got(model.order("num", "desc")), [
+      503,
+      502,
+      501
+    ])
+  })
+end
+
+# Documents keep their own `_created_at`; a table has the columns.
+def stamps
+  report("column created_at and updated_at", fn() {
+    record = add(OxTimeCol, 30, {"num": 30})
+    age = DateTime.utc.to_unix - DateTime.parse(str(OxTimeCol.find(30).created_at)).to_unix
+    same("created just now", age >= -2 && age < 60, true)
+    old = "2020-01-01T00:00:00Z"
+    OxTimeCol.where({"num": 30}).update_all({"updated_at": old})
+    record = OxTimeCol.find(30)
+    record.num = 31
+    record.save
+    same(
+      "save moves updated_at",
+      DateTime.parse(str(OxTimeCol.find(30).updated_at)).to_unix > DateTime.parse(old).to_unix,
+      true
+    )
+  })
+
+  report("column touch", fn() {
+    record = OxTimeCol.order("num").first
+    throw "no row to touch" if record.nil?
+
+    record.touch
+  })
+end
+
+checks("document", OxDoc, OxTeamDoc)
+lookalikes("document", OxDoc, OxTeamDoc)
+writes("document", OxDoc, OxTeamDoc)
+times("document", OxTimeDoc)
+given_keys("document", OxTeamDoc)
+if getenv("ORACLE_COLUMNS") == "1"
+  checks("column", OxCol, OxTeamCol)
+  lookalikes("column", OxCol, OxTeamCol)
+  writes("column", OxCol, OxTeamCol)
+  times("column", OxTimeCol)
+  given_keys("column", OxTeamCol)
+  stamps()
+end
