@@ -1,59 +1,40 @@
 //! Dirty tracking for model instances.
 //!
 //! The baseline (`Instance::original_fields`) is a shallow clone of the
-//! non-`_` fields taken when a record is loaded from or persisted to the
+//! fields taken when a record is loaded from or persisted to the
 //! database; `None` means a new record. Diffs are computed lazily by the
 //! `changed?`/`changed`/`changes` natives — the attribute-assignment path
 //! stays untouched. Because the snapshot shares `Rc`s with the live values,
 //! in-place mutation of a nested Hash/Array is invisible to tracking
 //! (documented: reassign the attribute to record such a change).
 
-use std::collections::HashMap;
+use crate::interpreter::value::{enum_aware_equal, Instance, SoliStr, Value};
 
-use ahash::RandomState as AHasher;
-
-use crate::interpreter::value::{enum_aware_equal, map_hasher, Instance, SoliStr, Value};
-
-/// Shallow clone of the persistable (non-`_`) fields.
-/// Built with [`map_hasher`] and sized for every field: a `collect()` would
-/// seed a fresh `RandomState` through ahash's process-wide counter, once per
-/// loaded row.
-fn snapshot_fields(inst: &Instance) -> HashMap<SoliStr, Value, AHasher> {
-    let mut snapshot = HashMap::with_capacity_and_hasher(inst.fields.len(), map_hasher());
-    snapshot.extend(
-        inst.fields
-            .iter()
-            .filter(|(name, _)| !name.starts_with('_'))
-            .map(|(name, value)| (name.clone(), value.clone())),
-    );
-    snapshot
-}
-
-/// Reset the dirty baseline to the instance's current fields.
+/// Reset the dirty baseline to the instance's current fields. The whole
+/// storage is copied, the `_` fields with it: picking them out hashed every
+/// name of every loaded row. [`compute_changes`] leaves them out.
 pub fn seed_snapshot(inst: &mut Instance) {
-    inst.original_fields = Some(Box::new(snapshot_fields(inst)));
+    inst.original_fields = Some(Box::new(inst.fields.clone()));
 }
 
 /// Compute `(name, old, new)` for every attribute whose current value
 /// differs from the baseline, sorted by name. A `None` baseline (new
 /// record) reports every non-`_` field as `[null, value]`.
 pub fn compute_changes(inst: &Instance) -> Vec<(SoliStr, Value, Value)> {
-    let empty = HashMap::with_hasher(map_hasher());
-    let original: &HashMap<SoliStr, Value, AHasher> =
-        inst.original_fields.as_deref().unwrap_or(&empty);
-
+    let original = inst.original_fields.as_deref();
     let mut names: Vec<&SoliStr> = inst
         .fields
         .keys()
+        .chain(original.into_iter().flat_map(|original| original.keys()))
         .filter(|name| !name.starts_with('_'))
-        .chain(original.keys())
         .collect();
     names.sort();
     names.dedup();
 
     let mut changes = Vec::new();
     for name in names {
-        let old = original.get(name.as_str()).cloned().unwrap_or(Value::Null);
+        let old = original.and_then(|original| original.get(name.as_str()));
+        let old = old.cloned().unwrap_or(Value::Null);
         let new = inst
             .fields
             .get(name.as_str())

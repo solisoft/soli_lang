@@ -1,6 +1,6 @@
 //! Database CRUD operations and JSON conversion utilities.
 
-use crate::interpreter::value::{Class, Instance, Value};
+use crate::interpreter::value::{Class, Instance, SoliStr, Value};
 use crate::performance::Metrics as QueryMetrics;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -752,6 +752,28 @@ pub(super) fn hydrate_documents(class: &Rc<Class>, rows: Vec<serde_json::Value>)
         .collect()
 }
 
+/// Records of `class` from the rows of a real table.
+pub(super) fn hydrate_cells(
+    class: &Rc<Class>,
+    found: crate::db::columns::ColumnRows<Value>,
+) -> Vec<Value> {
+    let names = found.names.iter().map(|name| (name.as_str().into(), None));
+    let mut names: Vec<(SoliStr, Option<usize>)> = names.collect();
+    let loader = RowLoader::new(class.clone());
+    let mut records = Vec::with_capacity(found.rows.len());
+    for cells in found.rows {
+        let record = loader.load_cells(&names, cells);
+        if records.is_empty() {
+            // The class knows its fields by now, and the place of each.
+            for (name, slot) in &mut names {
+                *slot = record.fields.slot_of(name);
+            }
+        }
+        records.push(Value::Instance(Rc::new(RefCell::new(record))));
+    }
+    records
+}
+
 struct RowLoader {
     class: Rc<Class>,
     /// Each with what its values are sealed for.
@@ -784,6 +806,21 @@ impl RowLoader {
         }
         self.finish(&mut instance);
         Value::Instance(Rc::new(RefCell::new(instance)))
+    }
+
+    /// A row whose values are in the order of `names`, each with the slot its
+    /// class keeps it in when that is known.
+    fn load_cells(&self, names: &[(SoliStr, Option<usize>)], cells: Vec<Value>) -> Instance {
+        let mut instance = Instance::with_capacity(self.class.clone(), names.len());
+        instance.fields.open_slots();
+        for ((name, slot), value) in names.iter().zip(cells) {
+            match slot {
+                Some(slot) => instance.fields.set_slot(*slot, value),
+                None => instance.set(name.clone(), value),
+            }
+        }
+        self.finish(&mut instance);
+        instance
     }
 
     fn finish(&self, instance: &mut Instance) {

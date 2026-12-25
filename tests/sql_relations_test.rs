@@ -392,3 +392,69 @@ print(Author.join("posts", "doc.price > @p", {"p": 6}).all.length rescue "refuse
     );
     Ok(())
 }
+
+#[test]
+#[cfg(feature = "sqlite")]
+fn a_record_just_read_from_a_table_with_dates_is_unchanged(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let conn = rusqlite::Connection::open(dir.path().join("app.sqlite3"))?;
+    conn.execute_batch(
+        "CREATE TABLE authors(id INTEGER PRIMARY KEY, name TEXT, born DATE);
+         CREATE TABLE posts(id INTEGER PRIMARY KEY, author_id INTEGER, title TEXT, at DATETIME);
+         INSERT INTO authors VALUES (1,'ada','2026-12-01');
+         INSERT INTO posts VALUES (1,1,'one','2026-12-01 10:00:00'),(2,1,NULL,NULL);",
+    )?;
+    drop(conn);
+    let lines = sqlite_script(
+        dir.path(),
+        r#"
+class Author < Model
+  table "authors"
+  has_many("posts")
+end
+class Post < Model
+  table "posts"
+  belongs_to("author")
+end
+def state(label, record)
+  print(label, record.changed?, record.changes)
+end
+state("list", Post.order("id").limit(5).all.first)
+state("nil date", Post.order("id").all[1])
+state("first", Post.order("id").first)
+state("find", Post.find(1))
+state("find_by", Post.find_by("title", "one"))
+state("batch", Post.order("id").includes("author").all.first)
+state("included", Author.includes("posts").all.first)
+created = Post.create({"title": "two", "author_id": 1, "at": "2026-12-02 08:00:00"})
+state("created", created)
+created.title = "three"
+state("edited", created)
+created.save
+state("saved", created)
+post = Post.order("id").all.first
+print(post.at.year, post._key, post.id, post.title)
+post.at = DateTime.parse("2027-01-02T00:00:00Z")
+print(post.changed?, post.changes.keys)
+"#,
+    );
+    assert_eq!(
+        lines,
+        [
+            "list false {}",
+            "nil date false {}",
+            "first false {}",
+            "find false {}",
+            "find_by false {}",
+            "batch false {}",
+            "included false {}",
+            "created false {}",
+            "edited true {title => [two, three]}",
+            "saved false {}",
+            "2026 1 1 one",
+            "true [at]",
+        ]
+    );
+    Ok(())
+}

@@ -902,6 +902,68 @@ pub fn hydrate_column_rows(
     Value::Array(std::rc::Rc::new(std::cell::RefCell::new(values)))
 }
 
+/// The records of a query that loads nothing else, read without a JSON object
+/// per row. `None` when the rows need one: `_id` and `type` choose the class of
+/// each, and a query without a class answers hashes.
+pub fn select_records(
+    qb: &super::query::QueryBuilder,
+    q: &ColumnQuery,
+) -> Option<Result<Value, String>> {
+    let class = qb.hydration_class()?;
+    let plain = qb.includes.is_empty()
+        && qb.includes_counts.is_empty()
+        && !q.schema.has_column("type")
+        && !q.schema.has_column("_id");
+    if !plain {
+        return None;
+    }
+    let mut found = match crate::db::columns::select_cells(q, cell_value) {
+        Ok(found) => found,
+        Err(e) => return Some(Err(e)),
+    };
+    let is_date = |name: &String| {
+        let col = q.schema.column(name);
+        col.is_some_and(|col| matches!(col.ty, ColType::Date | ColType::DateTime))
+    };
+    let dates = found
+        .names
+        .iter()
+        .enumerate()
+        .filter(|(_, name)| is_date(name));
+    let dates: Vec<usize> = dates.map(|(index, _)| index).collect();
+    for cells in &mut found.rows {
+        for index in &dates {
+            if let Some(cell) = cells.get_mut(*index) {
+                *cell = native_time(std::mem::replace(cell, Value::Null));
+            }
+        }
+    }
+    let records = super::crud::hydrate_cells(class, found);
+    Some(Ok(Value::Array(std::rc::Rc::new(std::cell::RefCell::new(
+        records,
+    )))))
+}
+
+fn cell_value(cell: crate::db::columns::ColumnValue) -> Value {
+    use crate::db::columns::ColumnValue;
+    match cell {
+        ColumnValue::Null => Value::Null,
+        ColumnValue::Bool(b) => Value::Bool(b),
+        ColumnValue::Int(n) => Value::Int(n),
+        ColumnValue::Float(f) => Value::Float(f),
+        ColumnValue::Text(text) => Value::String(text.as_ref().into()),
+        ColumnValue::Json(value) => super::crud::json_to_value_owned(value),
+    }
+}
+
+/// The DateTime of a date column's text; anything else as it is.
+pub(super) fn native_time(value: Value) -> Value {
+    match &value {
+        Value::String(text) => parse_datetime(text).unwrap_or(value),
+        _ => value,
+    }
+}
+
 /// Replace date/timestamp strings with native DateTime values, so `.year`,
 /// comparisons, and formatting behave as they do on document models.
 pub fn convert_temporal_fields(schema: &TableSchema, value: Value) -> Value {
@@ -916,16 +978,19 @@ pub fn convert_temporal_fields(schema: &TableSchema, value: Value) -> Value {
     }
     match &value {
         Value::Instance(instance) => {
-            let mut fields = instance.borrow_mut();
+            let mut record = instance.borrow_mut();
             for name in temporal {
-                let current = fields.fields.get(name).cloned();
-                if let Some(Value::String(s)) = current {
-                    if let Some(dt) = parse_datetime(&s) {
-                        fields.fields.insert(name.into(), dt);
-                    }
+                if let Some(current) = record.fields.get_mut(name) {
+                    *current = native_time(std::mem::replace(current, Value::Null));
+                }
+                // What the record is compared with as well: a date just read
+                // is no change.
+                let loaded = record.original_fields.as_deref_mut();
+                if let Some(loaded) = loaded.and_then(|loaded| loaded.get_mut(name)) {
+                    *loaded = native_time(std::mem::replace(loaded, Value::Null));
                 }
             }
-            drop(fields);
+            drop(record);
             value
         }
         Value::Hash(hash) => {

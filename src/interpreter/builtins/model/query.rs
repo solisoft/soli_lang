@@ -1281,6 +1281,9 @@ fn execute_column_select_once(qb: &QueryBuilder, collection: &str) -> Result<Val
         return Ok(hydrate_or_project_rows(qb, rows));
     }
     let q = super::column_mode::column_query_from_qb(qb, schema.clone(), collection)?;
+    if let Some(records) = super::column_mode::select_records(qb, &q) {
+        return records;
+    }
     let mut rows = crate::db::columns::select_rows(&q)?;
     // Eager loads run on the raw rows, before hydration, exactly as on the
     // document path — one batched query per association.

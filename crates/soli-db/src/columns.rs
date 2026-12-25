@@ -16,6 +16,7 @@
     allow(unused_variables)
 )]
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use super::introspect::TableSchema;
@@ -164,6 +165,80 @@ pub fn select_rows(q: &ColumnQuery) -> Result<Vec<serde_json::Value>, String> {
             super::d1::col_select(q)
         )
     })
+}
+
+/// A value read from a column.
+pub enum ColumnValue<'a> {
+    Null,
+    Bool(bool),
+    Int(i64),
+    /// Finite: see [`ColumnValue::float`].
+    Float(f64),
+    Text(Cow<'a, str>),
+    /// What a JSON column holds, or any value of an adapter that reads JSON.
+    Json(serde_json::Value),
+}
+
+impl ColumnValue<'_> {
+    /// JSON has no infinity and no NaN, and a record says `nil` for them.
+    pub fn float(value: f64) -> Self {
+        match value.is_finite() {
+            true => ColumnValue::Float(value),
+            false => ColumnValue::Null,
+        }
+    }
+}
+
+impl From<ColumnValue<'_>> for serde_json::Value {
+    fn from(cell: ColumnValue) -> Self {
+        match cell {
+            ColumnValue::Null => serde_json::Value::Null,
+            ColumnValue::Bool(b) => b.into(),
+            ColumnValue::Int(n) => n.into(),
+            ColumnValue::Float(f) => f.into(),
+            ColumnValue::Text(text) => serde_json::Value::String(text.into_owned()),
+            ColumnValue::Json(value) => value,
+        }
+    }
+}
+
+/// The rows of a query, each value at the place of its column: records are
+/// built from them without a JSON object per row in between.
+pub struct ColumnRows<T> {
+    /// In the order of a JSON object's keys, `_key` included.
+    pub names: Vec<String>,
+    pub rows: Vec<Vec<T>>,
+}
+
+/// [`select_rows`], as [`ColumnRows`] of what `make` answers for each value.
+/// SQLite reads them so; the other adapters go through their JSON objects,
+/// which all have the same keys.
+pub fn select_cells<T>(
+    q: &ColumnQuery,
+    make: impl Fn(ColumnValue) -> T,
+) -> Result<ColumnRows<T>, String> {
+    #[cfg(feature = "sqlite")]
+    {
+        let found = super::roles::read(|| match super::registry::active_spec()?.adapter {
+            Adapter::Sqlite => super::sqlite::col_select_cells(q, &make).map(Some),
+            _ => Ok(None),
+        })?;
+        if let Some(found) = found {
+            return Ok(found);
+        }
+    }
+    let objects = select_rows(q)?;
+    let first = objects.first().and_then(serde_json::Value::as_object);
+    let names = first.map_or_else(Vec::new, |row| row.keys().cloned().collect());
+    let cells = |row: serde_json::Value| match row {
+        serde_json::Value::Object(row) => {
+            let values = row.into_iter().map(|(_, value)| value);
+            values.map(|value| make(ColumnValue::Json(value))).collect()
+        }
+        _ => Vec::new(),
+    };
+    let rows = objects.into_iter().map(cells).collect();
+    Ok(ColumnRows { names, rows })
 }
 
 pub fn count(q: &ColumnQuery) -> Result<i64, String> {
