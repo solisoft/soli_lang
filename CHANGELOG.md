@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.10.1] - 2026-12-25
+
 WebSockets that open and close no longer hold each other up, and queries sort numbers as numbers on every SQL adapter.
 
 ### Fixes
