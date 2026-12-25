@@ -370,6 +370,44 @@ pub fn parse_agg_text(raw: Option<String>) -> serde_json::Value {
     }
 }
 
+/// The live half of `order_by_sorts_on_the_column_not_the_text_alias`, run by
+/// the tests of each SQL adapter against its own server: fifty rows, whose
+/// numbers sort one way as numbers and another as the text they are read as.
+#[cfg(all(test, any(feature = "sqlite", feature = "postgres", feature = "mysql")))]
+pub(crate) fn numbers_sort_as_numbers() -> Result<(), String> {
+    const TABLE: &str = "soli_col_order";
+    let drop_table = format!("DROP TABLE IF EXISTS {TABLE}");
+    super::sql::execute_ddl(&drop_table)?;
+    super::sql::execute_ddl(&format!(
+        "CREATE TABLE {TABLE} (id INTEGER PRIMARY KEY, amount DECIMAL(10,2), ratio REAL)"
+    ))?;
+    super::introspect::clear_schema_cache();
+    let schema = super::introspect::get_schema(TABLE)?;
+    for id in 1..=50 {
+        let row = serde_json::json!({
+            "id": id, "amount": f64::from(id) * 1.5, "ratio": f64::from(id) * 0.5
+        });
+        insert_row(&schema, &row)?;
+    }
+    for field in ["id", "_key", "amount", "ratio"] {
+        for (desc, expected) in [
+            (true, [50, 49, 48, 47, 46, 45]),
+            (false, [1, 2, 3, 4, 5, 6]),
+        ] {
+            let mut q = ColumnQuery::new(schema.clone());
+            q.order_field = Some(field.to_string());
+            q.order_desc = desc;
+            q.limit = Some(6);
+            let rows = select_rows(&q)?;
+            let ids: Vec<_> = rows.iter().filter_map(|row| row["id"].as_i64()).collect();
+            if ids != expected {
+                return Err(format!("order {field} desc={desc}: {ids:?}"));
+            }
+        }
+    }
+    super::sql::execute_ddl(&drop_table)
+}
+
 #[cfg(test)]
 mod group_row_tests {
     use super::{group_key_numeric_flags, group_row_to_json, parse_aggregate_text};

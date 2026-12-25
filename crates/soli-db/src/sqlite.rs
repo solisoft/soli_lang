@@ -2890,6 +2890,13 @@ mod tests {
     }
 
     #[test]
+    fn column_mode_sorts_numbers_as_numbers() {
+        with_sqlite("column-order", || {
+            assert_eq!(super::super::columns::numbers_sort_as_numbers(), Ok(()));
+        });
+    }
+
+    #[test]
     fn column_mode_queries_filter_order_and_aggregate() {
         with_sqlite("column-queries", || {
             execute_ddl(ORDERS_DDL).expect("ddl");

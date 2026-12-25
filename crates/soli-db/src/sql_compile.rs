@@ -475,6 +475,53 @@ impl Dialect {
         }
     }
 
+    /// The number a document field holds, SQL NULL when it holds none, on the
+    /// two adapters whose `->>` gives the text of a number.
+    fn json_number_or_null(self, field: &str) -> Option<String> {
+        match self {
+            Dialect::Postgres => Some(format!(
+                "CASE WHEN jsonb_typeof(doc->'{field}') = 'number' \
+                 THEN (doc->>'{field}')::numeric END"
+            )),
+            Dialect::Mysql => Some(format!(
+                "CASE WHEN JSON_TYPE(JSON_EXTRACT(doc, '$.{field}')) \
+                 IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL') \
+                 THEN CAST(JSON_EXTRACT(doc, '$.{field}') AS DOUBLE) END"
+            )),
+            Dialect::Sqlite => None,
+        }
+    }
+
+    /// The ORDER BY keys for a group key. The key is grouped and answered as
+    /// text on Postgres and MySQL, where `"9"` sorts after `"10"`: its number
+    /// comes first. (An aggregate, because `doc` itself is not grouped; every
+    /// row of a group holds the same one.)
+    fn json_group_order(self, field: &str, dir: &str) -> String {
+        let text = self.json_text(field);
+        match self.json_number_or_null(field) {
+            Some(number) => format!("MIN({number}) {dir}, {text} {dir}"),
+            None => format!("{text} {dir}"),
+        }
+    }
+
+    /// The ORDER BY keys for an aggregate. MySQL answers a `MIN` / `MAX` as
+    /// text (see [`Dialect::json_extreme`]), so its alias sorts as text; the
+    /// other aliases hold the value itself.
+    fn json_aggregate_order(self, agg: &GroupAgg, dir: &str) -> Result<String, String> {
+        let func = match agg.func {
+            SqlAgg::Min => "MIN",
+            SqlAgg::Max => "MAX",
+            _ => "",
+        };
+        match self.json_number_or_null(&agg.field) {
+            Some(number) if self == Dialect::Mysql && !func.is_empty() => {
+                let alias = self.quote_ident(&agg.alias)?;
+                Ok(format!("{func}({number}) {dir}, {alias} {dir}"))
+            }
+            _ => Ok(format!("{} {dir}", self.quote_ident(&agg.alias)?)),
+        }
+    }
+
     fn soft_delete_null(self) -> String {
         self.json_is_null("doc", "deleted_at")
     }
@@ -1075,19 +1122,18 @@ pub(crate) fn compile_group_by_with_sum(
     let mut order: Vec<String> = Vec::new();
     for (field, desc) in q.order_criteria() {
         validate_field(field)?;
-        if group_fields.iter().any(|g| g == field)
-            || aggs.iter().any(|a| a.alias == *field)
-            || (aggs.is_empty() && field == "n")
-        {
-            let dir = if desc { "DESC" } else { "ASC" };
-            let ord = if field == "_key" || field == "id" {
-                "_key".to_string()
-            } else if group_fields.iter().any(|g| g == field) {
-                d.json_text(field)
+        // Never the text of a number: see `json_group_order`.
+        let dir = if desc { "DESC" } else { "ASC" };
+        if group_fields.iter().any(|g| g == field) {
+            order.push(if field == "_key" || field == "id" {
+                format!("_key {dir}")
             } else {
-                d.quote_ident(field)?
-            };
-            order.push(format!("{ord} {dir}"));
+                d.json_group_order(field, dir)
+            });
+        } else if let Some(agg) = aggs.iter().find(|a| a.alias == *field) {
+            order.push(d.json_aggregate_order(agg, dir)?);
+        } else if aggs.is_empty() && field == "n" {
+            order.push(format!("{} {dir}", d.quote_ident("n")?));
         }
     }
     if !order.is_empty() {
@@ -1840,6 +1886,38 @@ mod tests {
             .unwrap();
         assert!(c2.sql.contains("JSON_UNQUOTE"), "{}", c2.sql);
         assert!(c2.sql.contains("IN (?)"), "{}", c2.sql);
+    }
+
+    /// Group keys and MySQL's extremes are answered as text: ordering on that
+    /// text put `"9"` after `"10"`.
+    #[test]
+    fn a_grouped_query_orders_numbers_as_numbers() -> Result<(), String> {
+        let tail = |d: Dialect, field: &str| -> Result<String, String> {
+            let mut q = sample_list();
+            q.order_field = Some(field.to_string());
+            q.order_desc = true;
+            let aggs = [GroupAgg {
+                alias: "top".into(),
+                func: SqlAgg::Max,
+                field: "price".into(),
+            }];
+            let compiled = compile_group_by_d(d, &q, &["qty".to_string()], &aggs)?;
+            let (_, order) = compiled.sql.split_once(" ORDER BY ").ok_or("no order")?;
+            let (order, _) = order.split_once(" LIMIT ").ok_or("no limit")?;
+            Ok(order.to_string())
+        };
+        assert_eq!(
+            tail(Dialect::Postgres, "qty")?,
+            "MIN(CASE WHEN jsonb_typeof(doc->'qty') = 'number' \
+             THEN (doc->>'qty')::numeric END) DESC, (doc->>'qty') DESC"
+        );
+        assert_eq!(tail(Dialect::Postgres, "top")?, "\"top\" DESC");
+        assert!(tail(Dialect::Mysql, "qty")?.starts_with("MIN(CASE WHEN JSON_TYPE("));
+        assert!(tail(Dialect::Mysql, "top")?.starts_with("MAX(CASE WHEN JSON_TYPE("));
+        assert!(tail(Dialect::Mysql, "top")?.ends_with("AS DOUBLE) END) DESC, `top` DESC"));
+        assert_eq!(tail(Dialect::Sqlite, "qty")?, "(doc ->> '$.qty') DESC");
+        assert_eq!(tail(Dialect::Sqlite, "top")?, "\"top\" DESC");
+        Ok(())
     }
 
     #[test]
