@@ -28,7 +28,7 @@ use tokio_rustls::TlsAcceptor;
 
 use super::tls::{Tls, HANDSHAKE_TIMEOUT};
 use super::{
-    add_header_checked, cors, full, handle_hyper_request, server_constants, shutdown,
+    add_header_checked, cors, full, handle_hyper_request, lanes, server_constants, shutdown,
     spawn_drain_on_signal, strict_port_requested, tenant, vhost, ResponseBody, TenantRuntime,
 };
 
@@ -48,6 +48,8 @@ pub(super) struct Server {
     /// request and drive the outbound DB call at once, and stalled to the 30s
     /// client timeout on every request.
     pub tokio_worker_threads: usize,
+    /// How many runtimes the connections are spread over. See `lanes`.
+    pub net_runtimes: usize,
     /// The one application this process serves. A host serving several would
     /// build the router with one entry per mounted application; nothing in
     /// the request path would differ.
@@ -71,6 +73,7 @@ pub(super) fn spawn(server: Server) {
         bind_host,
         port,
         tokio_worker_threads,
+        net_runtimes,
         runtime: tenant_runtime,
         tls,
         runtime_handle_tx,
@@ -85,6 +88,10 @@ pub(super) fn spawn(server: Server) {
             .enable_all()
             .build()
             .expect("Failed to create tokio runtime");
+        // Owned by this thread, which never ends: dropping one would close
+        // its connections.
+        let net_runtimes = lanes::start(net_runtimes);
+        let lanes: Vec<_> = net_runtimes.iter().map(|r| r.handle().clone()).collect();
 
         runtime.block_on(async move {
             // Send runtime handle to main thread for workers to use
@@ -102,21 +109,21 @@ pub(super) fn spawn(server: Server) {
                 },
             ));
 
-            let listener = bind(bind_host, port).await;
+            let listeners = bind(bind_host, port, &lanes).await;
             // Report the port the OS actually gave us, not the one we asked
             // for. They differ when `port` is 0: the caller is asking for an
             // ephemeral port, the kernel picks one — so without this the bound
             // port is undiscoverable and every consumer (the startup banner, a
             // desktop shell that has to open a browser at the right URL) sees
             // `0`.
-            let bound_port = listener
-                .local_addr()
-                .map(|addr| addr.port())
-                .unwrap_or(port);
+            let bound_port = listeners
+                .first()
+                .and_then(|listener| listener.socket.local_addr().ok())
+                .map_or(port, |addr| addr.port());
             // Before the port is announced: a server that cannot open its
             // HTTPS port does not start.
             let beside = match tls.as_ref().and_then(|tls| tls.port_beside) {
-                Some(https_port) => Some(bind_exactly(bind_host, https_port).await),
+                Some(https_port) => Some(bind_exactly(bind_host, https_port, &lanes).await),
                 None => None,
             };
             let _ = bound_port_tx.send(bound_port);
@@ -129,7 +136,16 @@ pub(super) fn spawn(server: Server) {
             // answers every `Host`. A host serving several would build this
             // with `Router::new()` and one `insert` per mounted application;
             // nothing else in the request path would differ.
-            let router = Arc::new(vhost::Router::single(tenant_runtime));
+            //
+            // One router per listener: every request bumps its count, which
+            // the cores would otherwise pass around.
+            let accept = |listeners: Vec<lanes::Listener>, tls: Option<TlsAcceptor>| {
+                for lanes::Listener { runtime, socket } in listeners {
+                    let router = Arc::new(vhost::Router::single(tenant_runtime.clone()));
+                    let limiter = connection_limiter.clone();
+                    runtime.spawn(accept_loop(socket, tls.clone(), router, limiter));
+                }
+            };
 
             if let Some(tls) = &tls {
                 tls.watch_for_renewal();
@@ -137,13 +153,13 @@ pub(super) fn spawn(server: Server) {
             let acceptor = tls.map(|tls| tls.acceptor);
             match beside {
                 Some(https) => {
-                    tokio::join!(
-                        accept_loop(listener, None, router.clone(), connection_limiter.clone()),
-                        accept_loop(https, acceptor, router, connection_limiter),
-                    );
+                    accept(listeners, None);
+                    accept(https, acceptor);
                 }
-                None => accept_loop(listener, acceptor, router, connection_limiter).await,
+                None => accept(listeners, acceptor),
             }
+            // Returning would drop the runtime, and its connections with it.
+            std::future::pending::<()>().await;
         });
     });
 }
@@ -154,12 +170,16 @@ pub(super) fn spawn(server: Server) {
 /// because a caller that pinned a port is usually a script that will talk to
 /// exactly that one. Every failure here exits the process: there is no server
 /// without a listener, and half a server is worse than none.
-async fn bind(bind_host: std::net::IpAddr, port: u16) -> TcpListener {
+async fn bind(
+    bind_host: std::net::IpAddr,
+    port: u16,
+    lanes: &[tokio::runtime::Handle],
+) -> Vec<lanes::Listener> {
     let mut try_port = port;
     loop {
         let addr = SocketAddr::from((bind_host, try_port));
-        match TcpListener::bind(addr).await {
-            Ok(l) => break l,
+        match lanes::listen(addr, lanes).await {
+            Ok(listeners) => break listeners,
             Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
                 if strict_port_requested() {
                     eprintln!(
@@ -190,9 +210,13 @@ async fn bind(bind_host: std::net::IpAddr, port: u16) -> TcpListener {
 
 /// Bind the HTTPS port or exit: unlike [`bind`], it never takes the next one.
 /// Whoever names a second port has clients that will call that one.
-async fn bind_exactly(bind_host: std::net::IpAddr, port: u16) -> TcpListener {
-    match TcpListener::bind(SocketAddr::from((bind_host, port))).await {
-        Ok(listener) => listener,
+async fn bind_exactly(
+    bind_host: std::net::IpAddr,
+    port: u16,
+    lanes: &[tokio::runtime::Handle],
+) -> Vec<lanes::Listener> {
+    match lanes::listen(SocketAddr::from((bind_host, port)), lanes).await {
+        Ok(listeners) => listeners,
         Err(e) => {
             eprintln!("Failed to bind the HTTPS port {port} (SOLI_TLS_PORT): {e}");
             std::process::exit(1);
@@ -200,11 +224,8 @@ async fn bind_exactly(bind_host: std::net::IpAddr, port: u16) -> TcpListener {
     }
 }
 
-/// Accept for as long as the process lives.
-///
-/// Deliberately still accepting during a drain: breaking out of this loop
-/// would return from the `block_on` that owns the runtime, dropping it and
-/// killing the in-flight connections the drain exists to protect.
+/// Accept for as long as the process lives, a drain included: a load balancer
+/// has to reach `/_ready` to learn this instance is going away.
 async fn accept_loop(
     listener: TcpListener,
     // `None` for plain HTTP.
@@ -212,16 +233,7 @@ async fn accept_loop(
     router: Arc<vhost::Router<TenantRuntime>>,
     connection_limiter: Arc<tokio::sync::Semaphore>,
 ) {
-    // When the last exhaustion warning was printed, so a long run of them logs
-    // once per interval instead of once per failed accept.
-    let mut last_exhaustion_warning: Option<web_time::Instant> = None;
     loop {
-        // The accept loop deliberately keeps running during a drain.
-        // Breaking out would return from the enclosing `block_on`,
-        // dropping the tokio runtime and killing the in-flight
-        // connections this drain exists to protect. A load balancer also
-        // needs to *reach* `/_ready` to learn this instance is going
-        // away; a closed listener gives it a TCP refusal instead.
         let (stream, peer_addr) = match listener.accept().await {
             Ok(conn) => conn,
             Err(e) if accept_error_is_exhaustion(&e) => {
@@ -229,16 +241,12 @@ async fn accept_loop(
                 // connection stays in the backlog and accept fails again at
                 // once, so retrying straight away spins this thread at 100%
                 // until something closes. Back off and say why, instead.
-                let now = web_time::Instant::now();
-                if last_exhaustion_warning
-                    .is_none_or(|t| now.duration_since(t) >= ACCEPT_EXHAUSTION_WARN_EVERY)
-                {
+                if exhaustion_warning_due() {
                     eprintln!(
                         "[serve] cannot accept connections: {e}; retrying every {} ms \
                          (raise the open-files limit, `ulimit -n`)",
                         ACCEPT_EXHAUSTION_BACKOFF.as_millis()
                     );
-                    last_exhaustion_warning = Some(now);
                 }
                 tokio::time::sleep(ACCEPT_EXHAUSTION_BACKOFF).await;
                 continue;
@@ -298,6 +306,19 @@ async fn accept_loop(
 const ACCEPT_EXHAUSTION_BACKOFF: Duration = Duration::from_millis(50);
 /// How often it says so while the condition lasts.
 const ACCEPT_EXHAUSTION_WARN_EVERY: Duration = Duration::from_secs(10);
+
+/// Whether to say it now: a long run of failures logs once per interval, for
+/// all the accept loops together.
+fn exhaustion_warning_due() -> bool {
+    static LAST: std::sync::Mutex<Option<web_time::Instant>> = std::sync::Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let now = web_time::Instant::now();
+    let due = last.is_none_or(|t| now.duration_since(t) >= ACCEPT_EXHAUSTION_WARN_EVERY);
+    if due {
+        *last = Some(now);
+    }
+    due
+}
 
 /// Errors that mean the process or the kernel is out of something, rather than
 /// that one connection went wrong: retrying immediately cannot succeed.

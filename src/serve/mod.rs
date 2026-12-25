@@ -120,6 +120,8 @@ mod framework_assets;
 pub mod global_names;
 pub(crate) mod inject;
 pub mod interface_contracts;
+#[cfg(not(target_arch = "wasm32"))]
+mod lanes;
 pub mod live_reload;
 #[cfg(not(target_arch = "wasm32"))]
 mod live_reload_ws; // WebSocket-based live reload
@@ -1434,6 +1436,7 @@ fn run_hyper_server_worker_pool(
         bind_host,
         port,
         tokio_worker_threads,
+        net_runtimes: server_constants::net_runtimes(num_workers, dev_mode || embedded),
         runtime: TenantRuntime {
             tenant: tenant::TenantId::PRIMARY,
             request_tx: worker_queues.get_sender(server_constants::http_queue_timeout()),

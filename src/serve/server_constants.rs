@@ -224,6 +224,14 @@ pub fn max_connections() -> usize {
     env_usize("SOLI_MAX_CONNECTIONS", 20_000)
 }
 
+/// How many runtimes `soli serve` spreads its connections over (see `lanes`):
+/// one per worker, a single one in development and for an embedded server.
+/// `SOLI_NET_RUNTIMES` overrides it; `1` puts every connection on one runtime.
+pub fn net_runtimes(workers: usize, one_by_default: bool) -> usize {
+    let default = if one_by_default { 1 } else { workers };
+    env_usize("SOLI_NET_RUNTIMES", default).clamp(1, 1024)
+}
+
 /// How long a request body may take to arrive in full.
 ///
 /// `header_read_timeout` bounded the head; the body had no deadline at all, so

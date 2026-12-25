@@ -313,7 +313,27 @@ pub(crate) fn gzip(body: &Bytes, settings: &Settings) -> std::io::Result<Bytes> 
     Ok(gzipped)
 }
 
+/// From this size, compressing takes long enough (a millisecond per 100 KB or
+/// so) for the other connections of the thread to be handed to another one.
+#[cfg(not(target_arch = "wasm32"))]
+const LONG_BODY: usize = 32 * 1024;
+
+#[cfg(not(target_arch = "wasm32"))]
 fn deflate(body: &[u8], level: u32) -> std::io::Result<Bytes> {
+    use tokio::runtime::{Handle, RuntimeFlavor};
+    let lends_its_thread =
+        Handle::try_current().is_ok_and(|h| h.runtime_flavor() == RuntimeFlavor::MultiThread);
+    if body.len() >= LONG_BODY && lends_its_thread {
+        tokio::task::block_in_place(|| deflate_here(body, level))
+    } else {
+        deflate_here(body, level)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+use deflate_here as deflate;
+
+fn deflate_here(body: &[u8], level: u32) -> std::io::Result<Bytes> {
     let mut encoder = GzEncoder::new(
         Vec::with_capacity(body.len() / 4 + 64),
         Compression::new(level),
@@ -327,6 +347,25 @@ mod tests {
     use super::*;
     use flate2::read::GzDecoder;
     use std::io::Read;
+
+    /// The other connections of the thread go on while a long page is
+    /// compressed.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn a_long_body_does_not_hold_its_runtime() {
+        use std::time::{Duration, Instant};
+        let beside = tokio::spawn(async {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+            Instant::now()
+        });
+        let long = tokio::spawn(async {
+            let body: Vec<u8> = (0..16_000_000_u32).map(|n| (n % 251) as u8).collect();
+            deflate(&body, 6).map(|_| Instant::now())
+        });
+        let (Ok(beside), Ok(Ok(done))) = (beside.await, long.await) else {
+            panic!("a task did not finish");
+        };
+        assert!(beside < done);
+    }
 
     fn on() -> Settings {
         Settings {

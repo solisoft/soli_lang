@@ -419,6 +419,75 @@ fn the_query_of_a_url_without_one_is_an_empty_hash() -> Outcome {
     Ok(())
 }
 
+// ---------- one network runtime per worker ----------
+
+/// The threads of the network runtimes of a server.
+#[cfg(target_os = "linux")]
+fn net_threads(server: &Process) -> Fallible<usize> {
+    let mut count = 0;
+    for task in std::fs::read_dir(format!("/proc/{}/task", server.0.id()))? {
+        let name = std::fs::read_to_string(task?.path().join("comm"));
+        count += usize::from(name.is_ok_and(|name| name.trim() == "soli-net"));
+    }
+    Ok(count)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn connections_are_spread_over_one_runtime_per_worker() -> Outcome {
+    let dir = app()?;
+    let server = serve(dir.path(), &[])?;
+    assert!(net_threads(&server)? >= 8);
+    let clients: Vec<_> = (0..32)
+        .map(|n| {
+            let url = server.url(&format!("/query?page={n}"));
+            std::thread::spawn(move || -> Result<(), String> {
+                let agent = ureq::agent();
+                for _ in 0..20 {
+                    let answer = agent.get(&url).call().map_err(|e| e.to_string())?;
+                    let body = answer.into_string().map_err(|e| e.to_string())?;
+                    assert_eq!(body, format!("{n} {n} none {n}"));
+                }
+                Ok(())
+            })
+        })
+        .collect();
+    for client in clients {
+        client.join().map_err(|_| "a client panicked")??;
+    }
+
+    let alone = serve(dir.path(), &[("SOLI_NET_RUNTIMES", "1")])?;
+    assert_eq!(net_threads(&alone)?, 0);
+    assert_eq!(body(&alone, "/up")?, "ready");
+    Ok(())
+}
+
+/// Listeners that share a port would take in those of a second server too.
+#[test]
+fn a_second_server_is_refused_the_port_of_the_first() -> Outcome {
+    let dir = app()?;
+    let server = serve(dir.path(), &[])?;
+    let port = server.1.to_string();
+    let second = soli(
+        dir.path(),
+        &[
+            "serve",
+            ".",
+            "--port",
+            &port,
+            "--strict-port",
+            "--workers",
+            "8",
+        ],
+        &[("SOLI_JOB_WORKERS", "0")],
+    )
+    .output()?;
+    assert!(!second.status.success());
+    let said = String::from_utf8_lossy(&second.stderr);
+    assert!(said.contains("already in use"), "{said}");
+    Ok(())
+}
+
 // ---------- #1382 and the WebSocket path parameters ----------
 
 type Socket = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;

@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+`soli serve` answers more requests per second on machines with many cores.
+
+### Server
+
+- **One network runtime per worker.** On Linux, each worker now comes with a network thread that takes its own connections. All of them went through a single runtime, where the cores waited for each other. With 16 workers on a 16-core Ryzen 9950X, small requests go from 570,000 to 790,000 per second when the server runs on both halves of the processor, and gain 4% on one half. Heavier pages gain less. `SOLI_NET_RUNTIMES=1` goes back to one runtime. [Settings](https://soli.solisoft.net/docs/getting-started/configuration#net-runtimes)
+- **Compressing a long page holds up no other request.** With `SOLI_COMPRESS=gzip`, the connections of the thread that compresses a body over 32 KB move to another thread meanwhile. [Response compression](https://soli.solisoft.net/docs/getting-started/configuration#response-compression)
+
 ## [3.9.2] - 2026-12-25
 
 Fixes to workbooks saved by LibreOffice, to typed `catch` in modules, to small chunked bodies, to `req["query"]` and to `soli fmt`.
