@@ -2392,7 +2392,11 @@ impl Vm {
                 return Ok(true);
             }
             let model_class = get_model_class(&class.name).unwrap_or(class);
-            crud::json_doc_to_instance(&model_class, &doc)
+            crate::interpreter::builtins::model::column_mode::record_from_row(
+                &model_class,
+                &collection,
+                doc,
+            )
         };
         let result = self.delete_model_instance_vm(&instance_value, span)?;
         self.stack.truncate(receiver_idx);

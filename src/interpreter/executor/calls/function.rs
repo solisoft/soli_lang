@@ -766,7 +766,11 @@ impl Interpreter {
             )));
         }
         let model_class = get_model_class(&class.name).unwrap_or(class);
-        let instance_value = crud::json_doc_to_instance(&model_class, &doc);
+        let instance_value = crate::interpreter::builtins::model::column_mode::record_from_row(
+            &model_class,
+            &collection,
+            doc,
+        );
         let result = self.delete_model_instance(&instance_value, span)?;
         Ok(Some(result))
     }

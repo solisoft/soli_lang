@@ -11,7 +11,7 @@
 //! table; Soli only reads its shape.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// A column's type, reduced to the set Soli can round-trip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +96,8 @@ pub struct TableSchema {
     pub columns: Vec<ColumnDef>,
     pub has_created_at: bool,
     pub has_updated_at: bool,
+    /// The statement that reads one row by its key, once it has been written.
+    pub(crate) by_key: OnceLock<super::sql_columns_compile::ByKey>,
 }
 
 impl TableSchema {
@@ -237,6 +239,7 @@ pub fn build_schema(
         columns,
         has_created_at,
         has_updated_at,
+        by_key: OnceLock::new(),
     })
 }
 

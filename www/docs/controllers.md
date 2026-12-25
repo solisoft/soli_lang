@@ -585,6 +585,24 @@ component or helper reads the database, a file, the KV store, another server or 
 itself (`<%= Post.count %>`, `DateTime.now`) is not kept: it is rendered on every request.
 Assign the value to an `@field` in the action, and the page is kept while the value stays.
 
+### Keeping a whole reply
+
+On SQLite, an action can ask the server to give its whole reply back to the same request, without running any Soli code:
+
+```soli
+# GET /posts
+def index
+  @posts = Post.order("id", "desc").limit(50).all
+  render("posts/index", {}, {"headers": {"Soli-Response-Cache": "60"}})
+end
+```
+
+The value is a number of seconds, at most 300. The header is removed before the reply leaves. The reply is given back to a `GET` with the same path, query and headers, cookies included, until its seconds run out or anything is committed to the app's SQLite file.
+
+- Only a `200` of at most 1 MiB is kept, and never one that sets a cookie or says `Cache-Control: no-store`.
+- The first reply that carries the header after a start is not kept: it tells the server to watch the database. The next one is.
+- It is off in `--dev`, with another adapter and with `:memory:`. `SOLI_RESPONSE_CACHE_MB` sets how much memory it may hold (64 by default); `0` turns it off.
+
 ### Redirect
 
 ```soli

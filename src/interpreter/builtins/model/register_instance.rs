@@ -871,6 +871,14 @@ pub(super) fn register(native_methods: &mut HashMap<String, Rc<NativeFunction>>)
                         let class = inst_mut.class.clone();
                         super::crud::apply_instance_post_load(&class, &mut inst_mut);
                         inst_mut.previous_changes = None;
+                        drop(inst_mut);
+                        if let Some(schema) = super::column_mode::schema_for_collection(&collection)
+                        {
+                            super::column_mode::convert_temporal_fields(
+                                &schema,
+                                Value::Instance(instance.clone()),
+                            );
+                        }
                     }
                     Ok(Value::Instance(instance))
                 }
@@ -983,8 +991,8 @@ pub(super) fn register(native_methods: &mut HashMap<String, Rc<NativeFunction>>)
                 };
                 let inst_ref = instance.borrow();
                 let value = inst_ref
-                    .original_fields
-                    .as_deref()
+                    .fields
+                    .loaded()
                     .filter(|_| !name.starts_with('_'))
                     .and_then(|original| original.get(name.as_str()).cloned())
                     .unwrap_or(Value::Null);
@@ -1305,7 +1313,7 @@ fn narrow_to_changes(
     given: &[String],
 ) -> bool {
     let inst = instance.borrow();
-    if inst.original_fields.is_none() {
+    if inst.fields.loaded().is_none() {
         return false;
     }
     let changed: std::collections::HashSet<String> = super::dirty::compute_changes(&inst)
