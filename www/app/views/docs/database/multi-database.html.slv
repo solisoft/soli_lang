@@ -534,7 +534,7 @@ end</code></pre>
     <ul class="list-disc list-inside text-gray-400 space-y-2 text-sm mb-8">
         <li><strong class="text-white">Exact numerics</strong> travel as text and read as Float, so a value beyond f64's exact range loses precision on read; writes keep their scale.</li>
         <li><strong class="text-white">Unsupported columns</strong> are skipped on read and error clearly if you filter or write them &mdash; they never silently corrupt a row.</li>
-        <li><strong class="text-white">MySQL stores no offset</strong>: <code class="text-cyan-400">datetime</code>/<code class="text-cyan-400">timestamp</code> values are interpreted as UTC.</li>
+        <li><strong class="text-white">MySQL stores no offset</strong>: <code class="text-cyan-400">datetime</code>/<code class="text-cyan-400">timestamp</code> values are read as UTC, and a time with an offset is converted to UTC before it is written.</li>
         <li><strong class="text-white">SQLite enforces no types.</strong> It applies affinity to the declared type, so any column can hold any value. Soli reads the declared type to decide how to convert, and reads each value by what it actually is &mdash; a <code class="text-cyan-400">DATETIME</code> holding a unix timestamp becomes RFC 3339, exactly like a stored text date.</li>
         <li><strong class="text-white">A SQLite <code class="text-cyan-400">INTEGER PRIMARY KEY</code> is generated</strong> (it aliases the rowid, with or without <code class="text-cyan-400">AUTOINCREMENT</code>), so inserts omit it. A key of any other type must be supplied.</li>
     </ul>

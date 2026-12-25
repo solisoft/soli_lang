@@ -2161,7 +2161,7 @@ fn list_query_from_qb(qb: &QueryBuilder, collection: &str) -> Result<crate::db::
 
 /// AND `extra` onto an optional hash filter, without nesting an `And` around a
 /// filter that isn't there yet.
-fn and_hash_filter(
+pub(super) fn and_hash_filter(
     slot: &mut Option<crate::db::hash_filter::HashFilter>,
     extra: crate::db::hash_filter::HashFilter,
 ) {
@@ -2201,22 +2201,7 @@ fn exists_filters_from_qb(qb: &QueryBuilder) -> Result<Vec<crate::db::ExistsFilt
                 join.relation_name
             ));
         }
-        let mut eq_filters = std::collections::BTreeMap::new();
-        if join.hash_filter.is_none() {
-            for (name, value) in &join.bind_vars {
-                eq_filters.insert(name.clone(), value.clone());
-            }
-            if crate::db::sql_compile::assert_portable_filter(join.filter.as_deref(), &eq_filters)
-                .is_err()
-            {
-                return Err(format!(
-                    "`.join(\"{}\", …)` on a SQL adapter takes a hash filter \
-                     (`{{ \"approved\": true }}` or `{{ \"n\": {{ \"gt\": 1 }} }}`); \
-                     a raw SDBQL filter cannot be translated.",
-                    join.relation_name
-                ));
-            }
-        }
+        let mut eq_filters = join_equalities(join)?;
         if let Some((field, value)) = join.relation.type_guard() {
             eq_filters.insert(field.to_string(), value.into());
         }
@@ -2228,6 +2213,31 @@ fn exists_filters_from_qb(qb: &QueryBuilder) -> Result<Vec<crate::db::ExistsFilt
         });
     }
     Ok(out)
+}
+
+/// The equalities a `.join` without a hash filter carries, on a document or a
+/// column table. A string that is anything else is refused.
+pub(super) fn join_equalities(
+    join: &JoinClause,
+) -> Result<std::collections::BTreeMap<String, serde_json::Value>, String> {
+    let mut equalities = std::collections::BTreeMap::new();
+    if join.hash_filter.is_some() {
+        return Ok(equalities);
+    }
+    for (name, value) in &join.bind_vars {
+        equalities.insert(name.clone(), value.clone());
+    }
+    crate::db::sql_compile::assert_portable_filter(join.filter.as_deref(), &equalities).map_err(
+        |_| {
+            format!(
+                "`.join(\"{}\", …)` on a SQL adapter takes a hash filter \
+                 (`{{ \"approved\": true }}` or `{{ \"n\": {{ \"gt\": 1 }} }}`); \
+                 a raw SDBQL filter cannot be translated.",
+                join.relation_name
+            )
+        },
+    )?;
+    Ok(equalities)
 }
 
 /// Apply pluck/select projection (client-side on SQL) then hydrate instances.

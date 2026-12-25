@@ -263,8 +263,22 @@ pub fn column_query_from_qb(
         ));
     }
     if q.hash_filter.is_none() {
+        // `.join` and `.includes` add the values of their own filter here, for
+        // the single query SoliDB runs. They belong to the related table.
+        let of_a_relation = |key: &String| {
+            qb.joins.iter().any(|join| join.bind_vars.contains_key(key))
+                || qb
+                    .includes
+                    .iter()
+                    .any(|inc| inc.bind_vars.contains_key(key))
+        };
         for (key, value) in &qb.bind_vars {
-            if key.starts_with("__soli_") {
+            let of_the_filter = || {
+                qb.filter
+                    .as_deref()
+                    .is_some_and(|filter| filter.contains(&format!("@{key}")))
+            };
+            if key.starts_with("__soli_") || (of_a_relation(key) && !of_the_filter()) {
                 continue;
             }
             q.eq_filters.insert(key.clone(), value.clone());
@@ -303,6 +317,18 @@ pub fn column_query_from_qb(
         .collect();
     q.limit = qb.limit_val;
     q.offset = qb.offset_val;
+    // The next batch of `find_each` / `in_batches` starts after this key; added
+    // last, for it is no filter of the caller.
+    if let Some(after) = &qb.keyset_after {
+        super::query::and_hash_filter(
+            &mut q.hash_filter,
+            crate::db::hash_filter::HashFilter::Cmp {
+                field: "_key".to_string(),
+                op: crate::db::hash_filter::CmpOp::Gt,
+                value: after.clone(),
+            },
+        );
+    }
     Ok(q)
 }
 
@@ -659,16 +685,7 @@ fn col_exists_from_qb(
             return Err(unsupported("`.join` through:", &parent.table));
         }
         let child = require_related_schema(&join.relation.collection, &join.relation_name)?;
-        let mut eq = std::collections::BTreeMap::new();
-        let hash_filter = join.hash_filter.clone().or_else(|| {
-            if join.filter.is_none() && !join.bind_vars.is_empty() {
-                // Bind-only join options were treated as equalities.
-                for (k, v) in &join.bind_vars {
-                    eq.insert(k.clone(), v.clone());
-                }
-            }
-            None
-        });
+        let mut eq = super::query::join_equalities(join)?;
         if let Some((field, value)) = join.relation.type_guard() {
             eq.insert(field.to_string(), value.into());
         }
@@ -676,7 +693,7 @@ fn col_exists_from_qb(
             table: child.table.clone(),
             foreign_key: join.relation.foreign_key.clone(),
             parent_pk: parent.pk.clone(),
-            hash_filter,
+            hash_filter: join.hash_filter.clone(),
             eq_filters: eq,
             child_schema: child,
         });

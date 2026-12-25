@@ -572,7 +572,10 @@ pub fn compile_doc_pred_on(
             let mut clause = if phs.is_empty() {
                 String::new()
             } else {
-                format!("{extract} IN ({})", phs.join(", "))
+                let texts: Vec<&str> = values.iter().filter_map(|v| v.as_str()).collect();
+                let doc = table.map_or_else(|| "doc".to_owned(), |t| format!("{t}.doc"));
+                let clause = format!("{extract} IN ({})", phs.join(", "));
+                d.text_eq_unless_null(&doc, field, &texts, clause)
             };
             let mut disjuncts = if clause.is_empty() { 0 } else { 1 };
             for json_clause in json_clauses {
@@ -607,6 +610,7 @@ pub fn compile_doc_pred_on(
                 Some(t) => d.json_text_on(t, field),
                 None => d.json_text(field),
             };
+            let doc = table.map_or_else(|| "doc".to_owned(), |t| format!("{t}.doc"));
             if value.is_null() {
                 return Ok(match op {
                     CmpOp::Eq => null_sql(d, table, field),
@@ -629,7 +633,8 @@ pub fn compile_doc_pred_on(
                         return Err(format!("LIKE on {field:?} expects a string"));
                     };
                     params.push(SqlBind::Text(pat.clone()));
-                    Ok(like_sql(d, &text, &ph, *op == CmpOp::Ilike))
+                    let clause = like_sql(d, &text, &ph, *op == CmpOp::Ilike);
+                    Ok(d.unless_json_null(&doc, field, clause))
                 }
                 CmpOp::Gt | CmpOp::Gte | CmpOp::Lt | CmpOp::Lte => {
                     push_cmp_bind(value, params);
@@ -639,15 +644,14 @@ pub fn compile_doc_pred_on(
                     // ISO-8601 timestamps and dates order correctly as text,
                     // which is what makes that the useful default.
                     if value.is_string() {
-                        return Ok(format!("{text} {} {ph}", op.sql()));
+                        let clause = format!("{text} {} {ph}", op.sql());
+                        return Ok(d.unless_json_null(&doc, field, clause));
                     }
                     if matches!(d, super::sql_compile::Dialect::Sqlite) {
                         // ->> retains i64 precision. CAST AS REAL both rounds
                         // integers and coerces arbitrary strings to zero.
-                        let doc = table.map_or_else(|| "doc".to_owned(), |t| format!("{t}.doc"));
                         return Ok(format!("(json_type({doc}, '$.{field}') IN ('integer','real') AND {text} {} {ph})", op.sql()));
                     }
-                    let doc = table.map_or_else(|| "doc".to_owned(), |t| format!("{t}.doc"));
                     let num = if matches!(d, super::sql_compile::Dialect::Postgres) {
                         pg_range_number(&doc, field)
                     } else {
@@ -656,11 +660,14 @@ pub fn compile_doc_pred_on(
                     Ok(format!("{num} {} {ph}", op.sql()))
                 }
                 CmpOp::Eq | CmpOp::Ne => {
-                    if let serde_json::Value::String(_) = value {
-                        params.push(SqlBind::Text(
-                            value.as_str().unwrap_or_default().to_string(),
-                        ));
-                        Ok(format!("{text} {} {ph}", op.sql()))
+                    if let serde_json::Value::String(bound) = value {
+                        params.push(SqlBind::Text(bound.clone()));
+                        let clause = format!("{text} {} {ph}", op.sql());
+                        Ok(if *op == CmpOp::Ne {
+                            d.unless_json_null(&doc, field, clause)
+                        } else {
+                            d.text_eq_unless_null(&doc, field, &[bound], clause)
+                        })
                     } else {
                         let eq = d.json_scalar_eq(table, field, value, &ph, params);
                         if *op == CmpOp::Ne {
@@ -768,7 +775,7 @@ pub fn compile_col_pred(
             let mut phs = Vec::new();
             let mut has_null = false;
             for value in values {
-                match bind_for_column(col, value)? {
+                match bind_for_column(d, col, value)? {
                     None => has_null = true,
                     Some(bind) => {
                         params.push(bind);
@@ -830,7 +837,7 @@ pub fn compile_col_pred(
                     Ok(like_sql(d, &subject, &ph, *op == CmpOp::Ilike))
                 }
                 _ => {
-                    let Some(bind) = bind_for_column(col, value)? else {
+                    let Some(bind) = bind_for_column(d, col, value)? else {
                         return Ok(format!("{quoted} IS NULL"));
                     };
                     params.push(bind);

@@ -47,12 +47,11 @@ Model.fields	*	["one", null]
 Model.join	*	["Ada", "Bob"]
 Model.join filter	solidb	["Bob"]	SoliDB only
 Model.join filter	sql	!`.join("mx_items", …)`	SoliDB only
-Model.join filter	columns	!unknown field "k"	bug: a string filter is refused for the wrong reason: its bind is taken for a column
 Model.includes	*	[2, 1]
 Model.includes belongs_to	*	["Ada", "Ada", "Bob"]
 Model.includes filter	solidb	2	SoliDB only
 Model.includes filter	sql	!`.includes("mx_items", "…")` 	SoliDB only
-Model.includes filter	columns	!unknown field "k"	bug: a string filter is refused for the wrong reason: its bind is taken for a column
+Model.includes filter	columns	!a string-filtered `.includes(…)`	SoliDB only
 Model.includes fields	*	[2, 1]
 Model.includes_count	*	[2, 1]
 Model.sum	solidb,sqlite,d1	60	SoliDB, SQLite and D1 keep whole sums whole; PostgreSQL and MySQL aggregates are floats
@@ -87,11 +86,8 @@ Model.only_deleted	*	[2]
 Model.scope	*	["one", "two"]
 Model.across_tenants	*	3
 Model.find_each	*	["i1", "i2", "i3"]
-Model.find_each	columns	!the batches never end	bug: every batch is the first one again
 Model.in_batches	*	[2, 1]
-Model.in_batches	columns	!the batches never end	bug: every batch is the first one again
 Model.find_in_batches	*	[2, 1]
-Model.find_in_batches	columns	!the batches never end	bug: every batch is the first one again
 Model.find_by_sql	solidb	!Model.find_by_sql is only available on a SQL connection	SQL only
 Model.find_by_sql	sql	["i1"]	SQL only
 Model.find_by_sql	columns	[null]	a row of columns is a hash of them: its key is `id`
@@ -334,13 +330,9 @@ group by number	postgres_columns,mysql_columns	[{"n":1,"price":10},{"n":1,"price
 group by missing	*	[{"n": 3, "nope": null}]
 group by missing	columns	!unknown field "nope" on table	an unknown column is an error, not a nil
 join hash	*	["Bob"]
-join hash	columns	!unknown field "kind__eq	bug: the values of the filter are taken for columns of the parent
 join hash gt	*	["Bob"]
-join hash gt	columns	!unknown field "price__gt	bug: the values of the filter are taken for columns of the parent
 includes hash	*	[2, 1]
-includes hash	columns	!unknown field "kind__eq	bug: the values of the filter are taken for columns of the parent
 includes hash gt	*	[2, 1]
-includes hash gt	columns	!unknown field "price__gt	bug: the values of the filter are taken for columns of the parent
 round trip types	*	[1, 1.0, 9007199254740993, "é 'q'", false, null, [1, "x", null], {"k": [1]}]
 update float	*	1.25
 update float	columns	1	bug: a fraction is cut to a whole number, without a word

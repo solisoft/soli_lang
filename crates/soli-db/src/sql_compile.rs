@@ -288,7 +288,8 @@ impl Dialect {
                 "CASE WHEN JSON_TYPE(JSON_EXTRACT(doc, '$.{field}')) \
                  IN ('INTEGER', 'UNSIGNED INTEGER', 'DOUBLE', 'DECIMAL') \
                  THEN CAST(JSON_EXTRACT(doc, '$.{field}') AS DOUBLE) END {dir}, \
-                 JSON_UNQUOTE(JSON_EXTRACT(doc, '$.{field}')) {dir}"
+                 {} {dir}",
+                self.json_text_or_null(field)
             ),
             Dialect::Sqlite => format!("(doc ->> '$.{field}') {dir}"),
         }
@@ -497,7 +498,7 @@ impl Dialect {
     /// comes first. (An aggregate, because `doc` itself is not grouped; every
     /// row of a group holds the same one.)
     fn json_group_order(self, field: &str, dir: &str) -> String {
-        let text = self.json_text(field);
+        let text = self.json_text_or_null(field);
         match self.json_number_or_null(field) {
             Some(number) => format!("MIN({number}) {dir}, {text} {dir}"),
             None => format!("{text} {dir}"),
@@ -545,9 +546,11 @@ impl Dialect {
     pub(crate) fn json_num_on(self, doc: &str, field: &str) -> String {
         match self {
             Dialect::Postgres => format!("({doc}->>'{field}')::float8"),
-            Dialect::Mysql => {
-                format!("CAST(JSON_UNQUOTE(JSON_EXTRACT({doc}, '$.{field}')) AS DECIMAL(30,10))")
-            }
+            // A stored null is no 0: see `json_text_or_null`.
+            Dialect::Mysql => format!(
+                "CASE WHEN JSON_TYPE(JSON_EXTRACT({doc}, '$.{field}')) <> 'NULL' \
+                 THEN CAST(JSON_UNQUOTE(JSON_EXTRACT({doc}, '$.{field}')) AS DECIMAL(30,10)) END"
+            ),
             // Preserve SQLite INTEGER input for SUM and the compensated
             // AVG accumulator. Text and booleans are not numeric samples.
             Dialect::Sqlite => format!("CASE WHEN json_type({doc}, '$.{field}') IN ('integer','real') THEN ({doc} ->> '$.{field}') END"),
@@ -575,6 +578,49 @@ impl Dialect {
             Dialect::Postgres => format!("(doc->>'{field}')"),
             Dialect::Mysql => format!("JSON_UNQUOTE(JSON_EXTRACT(doc, '$.{field}'))"),
             Dialect::Sqlite => format!("(doc ->> '$.{field}')"),
+        }
+    }
+
+    /// [`Dialect::json_text`], SQL NULL when the field holds a JSON null.
+    /// MySQL's `JSON_UNQUOTE` makes the text `null` of it, which sorts and
+    /// groups as a text. Not for a predicate an index should serve.
+    fn json_text_or_null(self, field: &str) -> String {
+        let text = self.json_text(field);
+        match self {
+            Dialect::Mysql => format!(
+                "CASE WHEN JSON_TYPE(JSON_EXTRACT(doc, '$.{field}')) <> 'NULL' THEN {text} END"
+            ),
+            Dialect::Postgres | Dialect::Sqlite => text,
+        }
+    }
+
+    /// `clause`, a comparison on the text of `field`, made false for a stored
+    /// null on MySQL (see [`Dialect::json_text_or_null`]). The comparison keeps
+    /// the expression an index holds.
+    pub(crate) fn unless_json_null(self, doc: &str, field: &str, clause: String) -> String {
+        match self {
+            Dialect::Mysql => {
+                format!("({clause} AND JSON_TYPE(JSON_EXTRACT({doc}, '$.{field}')) <> 'NULL')")
+            }
+            Dialect::Postgres | Dialect::Sqlite => clause,
+        }
+    }
+
+    /// The same for `field = text`, where only the text `null` can meet one.
+    pub(crate) fn text_eq_unless_null(
+        self,
+        doc: &str,
+        field: &str,
+        texts: &[&str],
+        clause: String,
+    ) -> String {
+        if texts
+            .iter()
+            .any(|text| text.trim_end().eq_ignore_ascii_case("null"))
+        {
+            self.unless_json_null(doc, field, clause)
+        } else {
+            clause
         }
     }
 }
@@ -1018,7 +1064,7 @@ fn compile_having(
     } else if aggs.is_empty() && alias == "n" {
         d.count_expr().to_string()
     } else {
-        d.json_text(alias)
+        d.json_text_or_null(alias)
     };
     Ok(format!(" HAVING {left} {sql_op} {value}"))
 }
@@ -1068,7 +1114,7 @@ pub(crate) fn compile_group_by_with_sum(
         let expr = if f == "_key" || f == "id" {
             "_key".to_string()
         } else {
-            d.json_text(f)
+            d.json_text_or_null(f)
         };
         // SQLite ->> alone collapses true/1 and false/0. Keep numbers
         // comparable across INTEGER and REAL, but return the typed JSON key.
@@ -1264,7 +1310,8 @@ fn compile_where_offset(
             // Numbers and booleans stay on the JSON comparison below, where
             // numeric equality (`10` matching a stored `10.0`) is preserved.
             params.push(SqlBind::Text(text.clone()));
-            parts.push(format!("{} = {ph}", d.json_text(field)));
+            let clause = format!("{} = {ph}", d.json_text(field));
+            parts.push(d.text_eq_unless_null("doc", field, &[text], clause));
         } else if value.is_null() {
             parts.push(d.json_is_null("doc", field));
         } else {
@@ -1307,7 +1354,9 @@ fn compile_where_offset(
             match value {
                 serde_json::Value::String(text) => {
                     params.push(SqlBind::Text(text.clone()));
-                    inner.push(format!("{} = {ph}", d.json_text_on(&child, field)));
+                    let clause = format!("{} = {ph}", d.json_text_on(&child, field));
+                    let doc = format!("{child}.doc");
+                    inner.push(d.text_eq_unless_null(&doc, field, &[text], clause));
                 }
                 other => {
                     // A non-string keeps JSON comparison semantics, qualified the
@@ -1917,6 +1966,43 @@ mod tests {
         assert!(tail(Dialect::Mysql, "top")?.ends_with("AS DOUBLE) END) DESC, `top` DESC"));
         assert_eq!(tail(Dialect::Sqlite, "qty")?, "(doc ->> '$.qty') DESC");
         assert_eq!(tail(Dialect::Sqlite, "top")?, "\"top\" DESC");
+        Ok(())
+    }
+
+    /// `JSON_UNQUOTE` makes the text `null` of a stored null, and a cast makes
+    /// `0` of that text: MySQL found, sorted and averaged rows that hold nothing.
+    #[test]
+    fn mysql_reads_a_stored_null_as_nothing() -> Result<(), String> {
+        const GUARD: &str = "JSON_TYPE(JSON_EXTRACT(doc, '$.v')) <> 'NULL'";
+        let filter = |d: Dialect, raw: serde_json::Value| -> Result<String, String> {
+            let map = raw.as_object().cloned().unwrap_or_default();
+            let pred = super::super::hash_filter::HashFilter::from_json_map(&map, "where")?;
+            super::super::hash_filter::compile_doc_pred_on(d, None, &pred, &mut Vec::new(), 0)
+        };
+        for raw in [
+            serde_json::json!({ "v": { "gt": "a" } }),
+            serde_json::json!({ "v": { "ne": "a" } }),
+            serde_json::json!({ "v": { "like": "n%" } }),
+            serde_json::json!({ "v": { "lt": 5 } }),
+            serde_json::json!({ "v": { "eq": "null" } }),
+            serde_json::json!({ "v": ["a", "Null "] }),
+        ] {
+            let mysql = filter(Dialect::Mysql, raw.clone())?;
+            assert!(mysql.contains(GUARD), "{raw}: {mysql}");
+            let postgres = filter(Dialect::Postgres, raw.clone())?;
+            assert!(!postgres.contains("JSON_TYPE"), "{raw}: {postgres}");
+        }
+        // An ordinary equality stays the bare expression an index holds.
+        for raw in [
+            serde_json::json!({ "v": "a" }),
+            serde_json::json!({ "v": ["a", "b"] }),
+        ] {
+            let mysql = filter(Dialect::Mysql, raw.clone())?;
+            assert!(!mysql.contains("JSON_TYPE"), "{raw}: {mysql}");
+        }
+        assert!(Dialect::Mysql.json_num("v").contains(GUARD));
+        assert!(Dialect::Mysql.json_order("v", "ASC").contains(GUARD));
+        assert!(Dialect::Mysql.json_group_order("v", "ASC").contains(GUARD));
         Ok(())
     }
 
