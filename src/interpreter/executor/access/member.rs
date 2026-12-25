@@ -637,12 +637,14 @@ impl Interpreter {
                 .unwrap_or_else(|| owner_class.clone());
         let fail = |e: String| RuntimeError::new(format!("Error fetching relation: {}", e), span);
         match relation.relation_type {
-            RelationType::BelongsTo => Ok(
-                match crud::exec_get_sql(&relation.collection, fk).map_err(fail)? {
-                    Some(doc) => crud::json_doc_to_instance(&related_class, &doc),
-                    None => Value::Null,
-                },
-            ),
+            RelationType::BelongsTo => {
+                let parent = crate::interpreter::builtins::model::column_mode::fetch_by_key(
+                    &related_class,
+                    &relation.collection,
+                    fk,
+                );
+                Ok(parent.map_err(fail)?.unwrap_or(Value::Null))
+            }
             RelationType::HasOne => {
                 let mut qb = crate::interpreter::builtins::model::QueryBuilder::new_with_class(
                     relation.class_name.clone(),
@@ -724,14 +726,12 @@ impl Interpreter {
         let collection = crate::interpreter::builtins::model::class_name_to_collection(&type_value);
 
         if crate::interpreter::builtins::model::crud::collection_is_sql(&collection) {
-            return match crate::interpreter::builtins::model::crud::exec_get_sql(&collection, &fk) {
-                Ok(Some(doc)) => Ok(
-                    crate::interpreter::builtins::model::crud::json_doc_to_instance(
-                        &target_class,
-                        &doc,
-                    ),
-                ),
-                Ok(None) => Ok(Value::Null),
+            return match crate::interpreter::builtins::model::column_mode::fetch_by_key(
+                &target_class,
+                &collection,
+                &fk,
+            ) {
+                Ok(target) => Ok(target.unwrap_or(Value::Null)),
                 Err(e) => Err(RuntimeError::new(
                     format!("Error fetching polymorphic relation \"{}\": {}", name, e),
                     span,

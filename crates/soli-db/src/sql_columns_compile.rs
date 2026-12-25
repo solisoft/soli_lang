@@ -1069,14 +1069,28 @@ pub fn compile_get_cols(
         .ok_or_else(|| format!("table {:?} lost its primary key column", schema.table))?;
     let bind = bind_for_column(d, pk_col, pk_value)?
         .ok_or_else(|| "lookup requires a primary-key value".to_string())?;
+    let params = vec![bind];
+    if let Some(written) = schema.by_key.get().filter(|written| written.dialect == d) {
+        let sql = written.sql.clone();
+        return Ok(CompiledSql { sql, params });
+    }
     let table = d.quote_ident(&schema.table)?;
     let cols = select_list(d, schema)?;
     let pk_quoted = d.quote_ident(&schema.pk)?;
     let ph = placeholder(d, 1, pk_col.ty);
-    Ok(CompiledSql {
-        sql: format!("SELECT {cols} FROM {table} WHERE {pk_quoted} = {ph}"),
-        params: vec![bind],
-    })
+    let sql = format!("SELECT {cols} FROM {table} WHERE {pk_quoted} = {ph}");
+    schema.by_key.get_or_init(|| ByKey {
+        dialect: d,
+        sql: sql.clone(),
+    });
+    Ok(CompiledSql { sql, params })
+}
+
+/// What [`compile_get_cols`] wrote for a table: the same for every key.
+#[derive(Clone, Debug)]
+pub(crate) struct ByKey {
+    dialect: Dialect,
+    sql: String,
 }
 
 /// `DELETE FROM t WHERE pk = ?`

@@ -563,6 +563,20 @@ end</code></pre>
         A view should take what it shows from its data. A page whose view, layout, partial, component or helper reads the database, a file, the KV store, another server or the time itself (<code>&lt;%= Post.count %&gt;</code>, <code>DateTime.now</code>) is not kept: it is rendered on every request. Assign the value to an <code>@field</code> in the action, and the page is kept while the value stays.
       </p>
 
+    <h3 id="reply-cache" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Keeping a whole reply</h3>
+    <p class="text-gray-400 mb-4">On SQLite, an action can ask the server to give its whole reply back to the same request, without running any Soli code:</p>
+    <pre data-filename="app/controllers/posts_controller.sl"><code class="language-soli text-sm"># GET /posts
+def index
+  @posts = Post.order("id", "desc").limit(50).all
+  render("posts/index", {}, {"headers": {"Soli-Response-Cache": "60"}})
+end</code></pre>
+    <p class="text-gray-400 mt-4 mb-4">The value is a number of seconds, at most 300. The header is removed before the reply leaves. The reply is given back to a <code>GET</code> with the same path, query and headers, cookies included, until its seconds run out or anything is committed to the app&rsquo;s SQLite file.</p>
+    <ul class="list-disc pl-6 text-gray-400 space-y-2 mb-12">
+        <li>Only a <code>200</code> of at most 1 MiB is kept, and never one that sets a cookie or says <code>Cache-Control: no-store</code>.</li>
+        <li>The first reply that carries the header after a start is not kept: it tells the server to watch the database. The next one is.</li>
+        <li>It is off in <code>--dev</code>, with another adapter and with <code>:memory:</code>. <code>SOLI_RESPONSE_CACHE_MB</code> sets how much memory it may hold (64 by default); <code>0</code> turns it off.</li>
+    </ul>
+
     <h2 class="text-2xl font-bold text-white mb-6">Request-Context Helpers in Views</h2>
     <p class="text-gray-400 mb-4">
         These helpers read the current request directly &mdash; no need to plumb <code>current_path</code> or <code>current_method</code> through the data hash. They're available in every template (views, layouts, partials).

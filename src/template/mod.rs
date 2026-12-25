@@ -1319,9 +1319,10 @@ fn html_response_parts(body: SoliStr, etag: SoliStr, status: i64) -> Value {
 /// on CPU features — so a prefetch stored by one worker (or host) can be
 /// revalidated against another's render without unnecessary body re-delivery.
 /// The hash is not cryptographically strong; that's fine: the ETag is a cache
-/// validator, not an auth token. It consumes the body eight bytes at a time
-/// (one multiply + xor-shift per word, both bijections of the state, so two
-/// bodies that differ in a single word never collide) and finishes with the
+/// validator, not an auth token. It consumes the body eight bytes at a time,
+/// on four lanes (one multiply + xor-shift per word, both bijections of the
+/// state, so two bodies that differ in a single word never collide) and
+/// finishes with the
 /// MurmurHash3 64-bit avalanche. Collision probability between two different
 /// bodies is on the order of 2^-64 — far below anything that matters for
 /// navigation caching. The previous byte-at-a-time FNV-1a cost one multiply
@@ -1343,17 +1344,34 @@ pub fn etag_for_body(body: &str) -> String {
 fn body_hash_64(bytes: &[u8]) -> u64 {
     const SEED: u64 = 0xcbf2_9ce4_8422_2325;
     const MUL: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mix = |hash: u64, word: u64| {
+        let hash = (hash ^ word).wrapping_mul(MUL);
+        hash ^ (hash >> 29)
+    };
     let mut hash = SEED ^ (bytes.len() as u64).wrapping_mul(MUL);
-    let (chunks, tail) = bytes.as_chunks::<8>();
+    // Four lanes: each step waits for the multiplication before it, so one
+    // lane alone leaves the processor idle most of the time.
+    let (blocks, rest) = bytes.as_chunks::<32>();
+    if !blocks.is_empty() {
+        let mut lanes = [hash, !hash, hash.rotate_left(17), hash.rotate_left(41)];
+        for block in blocks {
+            let (words, _) = block.as_chunks::<8>();
+            for (lane, word) in lanes.iter_mut().zip(words) {
+                *lane = mix(*lane, u64::from_le_bytes(*word));
+            }
+        }
+        for lane in lanes {
+            hash = mix(hash, lane);
+        }
+    }
+    let (chunks, tail) = rest.as_chunks::<8>();
     for chunk in chunks {
-        hash = (hash ^ u64::from_le_bytes(*chunk)).wrapping_mul(MUL);
-        hash ^= hash >> 29;
+        hash = mix(hash, u64::from_le_bytes(*chunk));
     }
     if !tail.is_empty() {
         let mut buf = [0u8; 8];
         buf[..tail.len()].copy_from_slice(tail);
-        hash = (hash ^ u64::from_le_bytes(buf)).wrapping_mul(MUL);
-        hash ^= hash >> 29;
+        hash = mix(hash, u64::from_le_bytes(buf));
     }
     // MurmurHash3 fmix64 finalizer.
     hash ^= hash >> 33;
@@ -3609,6 +3627,22 @@ mod tests {
             v => panic!("Cache-Control must be a String, got {:?}", v),
         };
         assert_eq!(cc.as_str(), "private, no-cache");
+    }
+
+    /// One byte changed anywhere, in the lanes or in what is left after them,
+    /// changes the hash; so does the length alone.
+    #[test]
+    fn test_etag_sees_every_byte() {
+        let mut seen = std::collections::HashSet::new();
+        for len in 0..=100 {
+            let mut body = vec![b'a'; len];
+            assert!(seen.insert(body_hash_64(&body)), "length {len}");
+            for at in 0..len {
+                body[at] = b'b';
+                assert!(seen.insert(body_hash_64(&body)), "byte {at} of {len}");
+                body[at] = b'a';
+            }
+        }
     }
 
     #[test]

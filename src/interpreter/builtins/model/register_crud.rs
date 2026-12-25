@@ -1032,13 +1032,20 @@ fn find_by_key(
     collection: &str,
     id: &str,
 ) -> Result<Value, String> {
-    match super::crud::exec_get(collection, id) {
+    let sti = super::registry::is_sti_subclass(&class.name);
+    let found = if !sti && super::crud::collection_is_sql(collection) {
+        super::column_mode::fetch_by_key(class, collection, id)
+    } else {
         // STI: a subclass find only matches rows of its own hierarchy — a
         // base-class row raises RecordNotFound exactly like a missing key
         // (Rails semantics).
-        Ok(doc) if sti_row_matches(&class.name, &doc) => {
-            Ok(super::crud::json_doc_to_instance(class, &doc))
-        }
+        super::crud::exec_get(collection, id).map(|doc| {
+            sti_row_matches(&class.name, &doc)
+                .then(|| super::column_mode::record_from_row(class, collection, doc))
+        })
+    };
+    match found {
+        Ok(Some(record)) => Ok(record),
         // A read that failed is not a row that is missing: answered with
         // RecordNotFound, a database that did not reply was a 404, and
         // `Post.find(id) rescue nil` took the row for gone.

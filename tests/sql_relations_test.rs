@@ -435,6 +435,8 @@ created.save
 state("saved", created)
 post = Post.order("id").all.first
 print(post.at.year, post._key, post.id, post.title)
+found = Post.find(1)
+print(found.at.year, found.reload.at.year, found.author.born.year, found.changed?, found.author.changed?)
 post.at = DateTime.parse("2027-01-02T00:00:00Z")
 print(post.changed?, post.changes.keys)
 "#,
@@ -453,6 +455,7 @@ print(post.changed?, post.changes.keys)
             "edited true {title => [two, three]}",
             "saved false {}",
             "2026 1 1 one",
+            "2026 2026 2026 false false",
             "true [at]",
         ]
     );

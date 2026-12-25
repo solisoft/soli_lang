@@ -3383,6 +3383,8 @@ pub const MAX_FIELD_SLOTS: usize = 64;
 pub struct FieldLayout {
     pub names: Vec<SoliStr>,
     pub index: HashMap<SoliStr, usize, AHasher>,
+    /// See [`FieldLayout::serialised`].
+    serialised: std::cell::OnceCell<Box<[usize]>>,
 }
 
 impl FieldLayout {
@@ -3393,6 +3395,7 @@ impl FieldLayout {
             static EMPTY: Rc<FieldLayout> = Rc::new(FieldLayout {
                 names: Vec::new(),
                 index: HashMap::with_hasher(map_hasher()),
+                serialised: std::cell::OnceCell::new(),
             });
         }
         EMPTY.with(Rc::clone)
@@ -3423,8 +3426,24 @@ impl FieldLayout {
             index.insert(k.clone(), v);
         }
         index.insert(name, slot);
-        *guard = Rc::new(Self { names, index });
+        let serialised = std::cell::OnceCell::new();
+        *guard = Rc::new(Self {
+            names,
+            index,
+            serialised,
+        });
         Some(slot)
+    }
+
+    /// The slots a JSON carries (see [`is_safe_serialised_field`]), sorted by
+    /// name: worked out once for all the instances that share the layout.
+    fn serialised(&self) -> &[usize] {
+        self.serialised.get_or_init(|| {
+            let safe = |&slot: &usize| is_safe_serialised_field(&self.names[slot]);
+            let mut slots: Vec<usize> = (0..self.names.len()).filter(safe).collect();
+            slots.sort_unstable_by(|&a, &b| self.names[a].as_str().cmp(self.names[b].as_str()));
+            slots.into_boxed_slice()
+        })
     }
 }
 
@@ -3446,6 +3465,21 @@ pub struct FieldMap {
     #[allow(clippy::box_collection)]
     overflow: Option<Box<HashMap<SoliStr, Value, AHasher>>>,
     len: usize,
+    /// Dirty tracking: see [`FieldMap::loaded`].
+    loaded: Loaded,
+}
+
+/// What a record held when it was last read from the database, or written to
+/// it.
+#[derive(Debug, Clone, Default)]
+enum Loaded {
+    /// It never was: a new record, or an instance that is no record.
+    #[default]
+    Never,
+    /// What it holds now. A record that is only read never needs a copy.
+    AsNow,
+    /// Something else: copied before the first assignment.
+    Before(Box<FieldMap>),
 }
 
 impl FieldMap {
@@ -3457,7 +3491,92 @@ impl FieldMap {
             slots: Vec::with_capacity(capacity),
             overflow: None,
             len: 0,
+            loaded: Loaded::Never,
         }
+    }
+
+    /// The fields of a record whose values are already where the class keeps
+    /// them: `slots[i]` is the field the class has at `i`.
+    pub fn from_slots(
+        class_layout: Rc<RefCell<Rc<FieldLayout>>>,
+        slots: Vec<Option<Value>>,
+    ) -> Self {
+        let shape = class_layout.borrow().clone();
+        debug_assert!(slots.len() <= shape.names.len());
+        let len = slots.iter().flatten().count();
+        Self {
+            class_layout,
+            shape,
+            slots,
+            overflow: None,
+            len,
+            loaded: Loaded::Never,
+        }
+    }
+
+    /// The fields as they are now are what the database holds.
+    pub fn mark_loaded(&mut self) {
+        self.loaded = Loaded::AsNow;
+    }
+
+    /// What the record held when it was last read from the database or written
+    /// to it. `None`: it never was.
+    pub fn loaded(&self) -> Option<&FieldMap> {
+        match &self.loaded {
+            Loaded::Never => None,
+            Loaded::AsNow => Some(self),
+            Loaded::Before(fields) => Some(fields),
+        }
+    }
+
+    /// Nothing was assigned since the record was read or written.
+    pub fn is_as_loaded(&self) -> bool {
+        matches!(self.loaded, Loaded::AsNow)
+    }
+
+    /// The database holds this one field as it is now.
+    pub fn mark_field_loaded(&mut self, name: &str) {
+        let live = self.get(name).cloned();
+        let Loaded::Before(loaded) = &mut self.loaded else {
+            return;
+        };
+        match live {
+            Some(value) => {
+                loaded.insert(name.into(), value);
+            }
+            None => {
+                loaded.remove(name);
+            }
+        }
+    }
+
+    /// Hold a field another way, which is no change to the record: what was
+    /// loaded is converted with it.
+    pub fn convert(&mut self, name: &str, to: impl Fn(Value) -> Value) {
+        let convert = |value: &mut Value| *value = to(std::mem::replace(value, Value::Null));
+        if let Some(value) = self.field_mut(name) {
+            convert(value);
+        }
+        if let Loaded::Before(loaded) = &mut self.loaded {
+            if let Some(value) = loaded.field_mut(name) {
+                convert(value);
+            }
+        }
+    }
+
+    /// Before an assignment: what was loaded is no longer what the fields are.
+    #[inline(always)]
+    fn before_change(&mut self) {
+        if matches!(self.loaded, Loaded::AsNow) {
+            self.keep_loaded();
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn keep_loaded(&mut self) {
+        self.loaded = Loaded::Never;
+        self.loaded = Loaded::Before(Box::new(self.clone()));
     }
 
     /// O(1) slot read used by the VM's `FieldCache` inline cache.
@@ -3469,6 +3588,7 @@ impl FieldMap {
     /// O(1) slot write used by the VM's `FieldCache` inline cache.
     #[inline(always)]
     pub fn set_slot(&mut self, slot: usize, value: Value) {
+        self.before_change();
         if slot < self.slots.len() {
             if self.slots[slot].replace(value).is_none() {
                 self.len += 1;
@@ -3513,6 +3633,12 @@ impl FieldMap {
 
     #[inline]
     pub fn get_mut(&mut self, name: &str) -> Option<&mut Value> {
+        self.before_change();
+        self.field_mut(name)
+    }
+
+    #[inline]
+    fn field_mut(&mut self, name: &str) -> Option<&mut Value> {
         if let Some(&slot) = self.shape.index.get(name) {
             return self.slots.get_mut(slot)?.as_mut();
         }
@@ -3526,6 +3652,7 @@ impl FieldMap {
 
     #[inline]
     pub fn insert(&mut self, name: SoliStr, value: Value) -> Option<Value> {
+        self.before_change();
         if let Some(&slot) = self.shape.index.get(name.as_str()) {
             if slot >= self.slots.len() {
                 self.slots.resize_with(slot + 1, || None);
@@ -3565,6 +3692,7 @@ impl FieldMap {
 
     #[inline]
     pub fn remove(&mut self, name: &str) -> Option<Value> {
+        self.before_change();
         if let Some(&slot) = self.shape.index.get(name) {
             let prev = self.slots.get_mut(slot)?.take();
             if prev.is_some() {
@@ -3596,6 +3724,7 @@ impl FieldMap {
 
     #[inline]
     pub fn clear(&mut self) {
+        self.before_change();
         self.slots.clear();
         self.overflow = None;
         self.len = 0;
@@ -3685,10 +3814,6 @@ impl<'a> IntoIterator for &'a FieldMap {
 pub struct Instance {
     pub class: Rc<Class>,
     pub fields: FieldMap,
-    /// Dirty-tracking baseline: the non-`_` fields as last loaded from or
-    /// persisted to the database. `None` = new (never-loaded) record. A copy
-    /// of `fields`: what starts with `_` is in it too, and is no attribute.
-    pub original_fields: Option<Box<FieldMap>>,
     /// Changes applied by the last successful create/save/update, as
     /// `(name, old, new)` sorted by name. `None` = never persisted.
     pub previous_changes: Option<Box<Vec<(SoliStr, Value, Value)>>>,
@@ -3712,7 +3837,16 @@ impl Instance {
         Self {
             class,
             fields: FieldMap::with_capacity(field_layout, capacity),
-            original_fields: None,
+            previous_changes: None,
+        }
+    }
+
+    /// An instance made of its fields: see [`FieldMap::from_slots`].
+    pub fn from_slots(class: Rc<Class>, slots: Vec<Option<Value>>) -> Self {
+        let fields = FieldMap::from_slots(class.field_layout.clone(), slots);
+        Self {
+            class,
+            fields,
             previous_changes: None,
         }
     }
@@ -3866,14 +4000,25 @@ pub(crate) fn is_safe_serialised_field(name: &str) -> bool {
 /// byte order), so `render_json`, `JSON.stringify`, serde and `value_to_json`
 /// agree byte for byte, and identical data gives identical bytes (ETags,
 /// cache keys, snapshot tests).
-pub(crate) fn serialised_instance_fields(instance: &Instance) -> Vec<(&SoliStr, &Value)> {
-    let mut fields: Vec<(&SoliStr, &Value)> = instance
-        .fields
-        .iter()
-        .filter(|(name, _)| is_safe_serialised_field(name))
-        .collect();
-    fields.sort_unstable_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
-    fields
+pub(crate) fn serialised_instance_fields(
+    instance: &Instance,
+) -> impl Iterator<Item = (&SoliStr, &Value)> {
+    let fields = &instance.fields;
+    let (slots, beyond) = match &fields.overflow {
+        None => (fields.shape.serialised(), Vec::new()),
+        // More fields than the class keeps in slots: sorted for this record.
+        Some(_) => {
+            let safe = fields.iter().filter(|(k, _)| is_safe_serialised_field(k));
+            let mut all: Vec<(&SoliStr, &Value)> = safe.collect();
+            all.sort_unstable_by(|a, b| a.0.as_str().cmp(b.0.as_str()));
+            (&[][..], all)
+        }
+    };
+    let in_slots = slots.iter().filter_map(|&slot| {
+        let value = fields.slots.get(slot)?.as_ref()?;
+        Some((&fields.shape.names[slot], value))
+    });
+    in_slots.chain(beyond)
 }
 
 /// Does this *model field* name look like it holds a secret?
@@ -4022,7 +4167,7 @@ impl Value {
                 // names match common-sensitive patterns and most
                 // `_`-prefixed framework internals; apps that need the
                 // raw shape can serialise explicitly via a Hash literal.
-                let fields = serialised_instance_fields(&borrow);
+                let fields: Vec<_> = serialised_instance_fields(&borrow).collect();
                 let mut map = serializer.serialize_map(Some(fields.len()))?;
                 for (k, v) in fields {
                     map.serialize_entry(k, v)?;
@@ -5704,6 +5849,120 @@ mod value_misc_tests {
         assert_eq!(Value::Int(3), Value::Float(3.0));
         assert_eq!(Value::Float(3.0), Value::Int(3));
         assert_ne!(Value::Int(3), Value::Float(3.5));
+    }
+
+    /// The copy that dirty tracking compares with is made before the first
+    /// assignment, whichever way it comes, and holds what was loaded.
+    #[test]
+    fn what_was_loaded_outlives_the_first_assignment() {
+        let loaded = |record: &Instance, name: &str| -> Option<Value> {
+            record.fields.loaded().and_then(|l| l.get(name).cloned())
+        };
+        let read = || {
+            let mut record = Instance::new(Rc::new(Class::default()));
+            record.set("title", Value::Int(1));
+            record.set("score", Value::Int(2));
+            assert!(record.fields.loaded().is_none(), "a new record");
+            record.fields.mark_loaded();
+            record
+        };
+        let changes: [fn(&mut FieldMap); 6] = [
+            |f| f.set_slot(0, Value::Int(9)),
+            |f| drop(f.insert("title".into(), Value::Int(9))),
+            |f| drop(f.insert("brand_new".into(), Value::Int(9))),
+            |f| drop(f.remove("title")),
+            |f| f.clear(),
+            |f| {
+                if let Some(title) = f.get_mut("title") {
+                    *title = Value::Int(9);
+                }
+            },
+        ];
+        for (index, change) in changes.iter().enumerate() {
+            let mut record = read();
+            assert!(record.fields.is_as_loaded());
+            for _ in 0..2 {
+                change(&mut record.fields);
+                assert!(!record.fields.is_as_loaded(), "change {index}");
+                assert_eq!(loaded(&record, "title"), Some(Value::Int(1)));
+                assert_eq!(loaded(&record, "score"), Some(Value::Int(2)));
+                assert_eq!(loaded(&record, "brand_new"), None);
+            }
+        }
+
+        // One field written on its own; the other stays a change.
+        let mut record = read();
+        record.set("title", Value::Int(7));
+        record.set("score", Value::Int(8));
+        record.fields.mark_field_loaded("title");
+        assert_eq!(loaded(&record, "title"), Some(Value::Int(7)));
+        assert_eq!(loaded(&record, "score"), Some(Value::Int(2)));
+
+        // A conversion is no change, and reaches what was loaded.
+        let negated = |value: Value| match value {
+            Value::Int(n) => Value::Int(-n),
+            other => other,
+        };
+        let mut untouched = read();
+        untouched.fields.convert("title", negated);
+        assert!(untouched.fields.is_as_loaded());
+        assert_eq!(untouched.get("title"), Some(Value::Int(-1)));
+        record.fields.convert("score", negated);
+        assert_eq!(record.get("score"), Some(Value::Int(-8)));
+        assert_eq!(loaded(&record, "score"), Some(Value::Int(-2)));
+    }
+
+    /// The order and the filter are worked out once per layout: they must be
+    /// what sorting and filtering each record gives, for a record that lacks a
+    /// field, one made before the class had them all, and one that has more
+    /// fields than there are slots.
+    #[test]
+    fn serialised_fields_are_the_safe_ones_in_name_order() {
+        fn by_hand(record: &Instance) -> Vec<String> {
+            let safe = |name: &&SoliStr| is_safe_serialised_field(name);
+            let mut names: Vec<String> = record
+                .fields
+                .keys()
+                .filter(safe)
+                .map(|k| k.to_string())
+                .collect();
+            names.sort();
+            names
+        }
+        let written = |record: &Instance| -> Vec<String> {
+            serialised_instance_fields(record)
+                .map(|(name, value)| {
+                    assert_eq!(record.fields.get(name), Some(value));
+                    name.to_string()
+                })
+                .collect()
+        };
+        let class = Rc::new(Class::default());
+        let mut early = Instance::new(class.clone());
+        early.set("title", Value::Int(1));
+        assert_eq!(written(&early), ["title"]);
+        let mut full = Instance::new(class.clone());
+        for name in [
+            "zip",
+            "_key",
+            "password_hash",
+            "author",
+            "_errors",
+            "api_token",
+        ] {
+            full.set(name, Value::Int(2));
+        }
+        assert_eq!(written(&full), ["_key", "author", "zip"]);
+        assert_eq!(written(&early), ["title"]);
+        let mut wide = Instance::new(class);
+        for i in 0..2 * MAX_FIELD_SLOTS {
+            wide.set(format!("f{i}"), Value::Int(3));
+            wide.set(format!("f{i}_token"), Value::Int(3));
+        }
+        assert_eq!(written(&wide).len(), 2 * MAX_FIELD_SLOTS);
+        for record in [&early, &full, &wide] {
+            assert_eq!(written(record), by_hand(record));
+        }
     }
 
     // SEC-013 — `is_safe_serialised_field` regression coverage.

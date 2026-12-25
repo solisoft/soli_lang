@@ -27,12 +27,16 @@
 //! rotated) is kept. Conditional GET, compression and prefetch handling run on
 //! a hit as on a miss: the entry is the worker's reply, before `assemble`.
 //!
+//! Nothing is watched until a first reply carries the header: an application
+//! without one pays for no look-up. That first reply is not kept, the next is.
+//!
 //! Off with no SQLite file behind the default connection (another adapter, or
 //! `:memory:`), in `--dev`, and with `SOLI_RESPONSE_CACHE_MB=0`; 64 MiB by
 //! default. Entries of an older version are dropped as soon as a newer one is
 //! seen; past the size bound, the oldest go first.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(feature = "sqlite")]
 use std::sync::Mutex;
 use std::sync::{Arc, OnceLock, RwLock};
@@ -103,6 +107,9 @@ pub(crate) struct Store {
     observer: Mutex<Observer>,
     entries: RwLock<Entries>,
     capacity: usize,
+    /// Whether a reply has ever asked to be kept. Until one does there is
+    /// nothing to look up, and no reason to ask the database for its version.
+    asked: AtomicBool,
 }
 
 static STORE: OnceLock<Option<Store>> = OnceLock::new();
@@ -174,6 +181,7 @@ impl Store {
                 bytes: 0,
             }),
             capacity,
+            asked: AtomicBool::new(false),
         })
     }
 
@@ -185,7 +193,8 @@ impl Store {
         let mut observer = self.observer.lock().unwrap_or_else(|e| e.into_inner());
         let current: i64 = observer
             .conn
-            .query_row("PRAGMA data_version", [], |row| row.get(0))
+            .prepare_cached("PRAGMA data_version")
+            .and_then(|mut stmt| stmt.query_row([], |row| row.get(0)))
             .ok()?;
         if current != observer.data_version {
             observer.data_version = current;
@@ -277,7 +286,7 @@ pub(crate) fn begin(
     headers: &hyper::HeaderMap,
 ) -> Option<Ticket> {
     let store = store()?;
-    if !eligible(method, headers) {
+    if !store.asked.load(Ordering::Relaxed) || !eligible(method, headers) {
         return None;
     }
     let key = request_key(path, raw_query, headers)?;
@@ -298,7 +307,12 @@ pub(crate) fn admit(ticket: Option<Ticket>, response: &mut ResponseData) {
     let Some(ttl) = take_ttl(&mut response.headers) else {
         return;
     };
-    let (Some(ticket), Some(store)) = (ticket, store()) else {
+    let Some(store) = store() else {
+        return;
+    };
+    // The first reply to ask has no ticket: the next one like it is kept.
+    store.asked.store(true, Ordering::Relaxed);
+    let Some(ticket) = ticket else {
         return;
     };
     if !keepable(response) {

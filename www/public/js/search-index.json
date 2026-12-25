@@ -5309,6 +5309,20 @@
       ]
     },
     {
+      "title": "Soli-Response-Cache",
+      "type": "feature",
+      "category": "Controllers",
+      "path": "/docs/core-concepts/controllers#reply-cache",
+      "description": "Give a whole reply back without running Soli code until the SQLite database changes",
+      "keywords": [
+        "cache",
+        "response",
+        "header",
+        "sqlite",
+        "performance"
+      ]
+    },
+    {
       "title": "render_json",
       "type": "function",
       "category": "Controllers",

@@ -173,7 +173,9 @@ fn replies_from_the_response_cache_are_counted() {
     );
 
     // The action answers a new random number each time it runs: the same
-    // body three times is the cache answering.
+    // body three times is the cache answering. The first reply of a server
+    // that asks to be kept is not: it is what turns the cache on.
+    server.get("/cached", None);
     let bodies: Vec<String> = (0..3)
         .map(|_| {
             let (status, body) = server.get("/cached", None);
@@ -192,7 +194,7 @@ fn replies_from_the_response_cache_are_counted() {
     assert_eq!(status, 200, "{html}");
     assert!(html.contains("<code>GET /cached</code>"), "{html}");
     assert!(
-        html.contains("<span class=\"tile-value\">4</span>"),
+        html.contains("<span class=\"tile-value\">5</span>"),
         "the two replies from the cache are counted too: {html}"
     );
     assert!(

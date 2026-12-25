@@ -2787,16 +2787,17 @@ async fn handle_hyper_request(
     // the origin check, where they stood — the `/_eui/view/` comment records
     // that being on this side of it is deliberate. See `eui::http_get`.
     #[cfg(feature = "eui")]
-    if let Some(response) = eui::http_get(
-        &path,
-        &method,
-        raw_query.as_deref(),
-        req.headers(),
-        lv_event_tx,
-    )
-    .await
-    {
-        return Ok(response);
+    if path.starts_with("/_eui/") || path == "/.well-known/eui" {
+        let answer = Box::pin(eui::http_get(
+            &path,
+            &method,
+            raw_query.as_deref(),
+            req.headers(),
+            lv_event_tx,
+        ));
+        if let Some(response) = answer.await {
+            return Ok(response);
+        }
     }
 
     // The sockets this binary upgrades to: live reload, an EUI session,
@@ -2808,7 +2809,7 @@ async fn handle_hyper_request(
         if path == "/__soli/debugger/socket" {
             return Ok(dev_debugger::upgrade(req, peer_addr.ip(), dev_mode));
         }
-        return upgrade::handle(
+        return Box::pin(upgrade::handle(
             req,
             &path,
             raw_query.as_deref(),
@@ -2816,7 +2817,7 @@ async fn handle_hyper_request(
             reload_tx.as_ref(),
             ws_turn_tx,
             lv_event_tx,
-        )
+        ))
         .await;
     }
 
@@ -2849,10 +2850,12 @@ async fn handle_hyper_request(
 
     // The live-reload long-poll, and the SEC-043 origin check in front of it.
     // See `live_reload`.
-    if let Some(response) =
-        live_reload::handle(&path, req.headers(), peer_addr.ip(), reload_tx.as_ref()).await
-    {
-        return Ok(response);
+    if path == "/__livereload" {
+        let peer_ip = peer_addr.ip();
+        let answer = live_reload::handle(&path, req.headers(), peer_ip, reload_tx.as_ref());
+        if let Some(response) = Box::pin(answer).await {
+            return Ok(response);
+        }
     }
 
     // The overview at `/__soli/`: what needs attention across the pages
@@ -2923,38 +2926,20 @@ async fn handle_hyper_request(
         return Ok(resp);
     }
 
-    // Web Push for the errors and slow-query pages: the service worker, and
-    // the subscription endpoints behind those pages' gate. See
-    // `operator_push`.
-    req = match operator_push::dispatch(req, &method, &path, peer_addr, dev_mode).await {
-        Ok(response) => return Ok(response),
-        Err(req) => req,
-    };
-
-    // Native builds: the operator page, the streamed upload, and the
-    // public-by-secret install links. It owns `req` so an upload is streamed
-    // to disk here and never reaches a worker. See `dev_mobile`.
-    req = match dev_mobile::dispatch(req, &method, &path, peer_addr, dev_mode, over_tls).await {
-        Ok(response) => return Ok(response),
-        Err(req) => req,
-    };
-
-    // The `--dev` diagnostics bank — REPL, source reader, request inspector,
-    // replay, the component and mailer catalogues and the sent-mail inbox —
-    // behind the one trusted-peer gate that keeps them off the LAN. See
-    // `dev_routes`.
-    req = match dev_routes::dispatch(req, &method, &path, peer_addr, request_tx, dev_mode).await {
-        Ok(response) => return Ok(response),
-        Err(req) => req,
-    };
-
-    // `soli test`'s session writes (`with_session`, `as_user`, `sign_in`)
-    // and the spec client's CSRF token, answered only to the runner that
-    // spawned this process. See `test_session`.
-    req = match test_session::dispatch(req, &method, &path, peer_addr).await {
-        Ok(response) => return Ok(response),
-        Err(req) => req,
-    };
+    // The framework's own pages that read a body or wait for something. They
+    // are all under `/__`; the `--dev` bank decides for itself. Boxed, like
+    // every rare branch here: what a branch keeps across its `.await` is part
+    // of the future of every request, which is moved more than once.
+    if dev_mode || path.starts_with("/__") {
+        req = match Box::pin(framework_pages(
+            req, &method, &path, peer_addr, request_tx, dev_mode, over_tls,
+        ))
+        .await
+        {
+            Ok(response) => return Ok(response),
+            Err(req) => req,
+        };
+    }
 
     // The coverage dump the test runner scrapes before it kills this
     // process, and the token that keeps it from being readable by anyone
@@ -3093,7 +3078,7 @@ async fn handle_hyper_request(
     // A SoliDB blob is fetched and relayed here, on the async side, so the
     // worker is not held for the length of the download.
     if let WorkerResponse::Blob { headers, spec } = worker_response {
-        return Ok(blob_stream::respond(headers, spec).await);
+        return Ok(Box::pin(blob_stream::respond(headers, spec)).await);
     }
 
     Ok(pipeline::assemble(
@@ -3104,6 +3089,50 @@ async fn handle_hyper_request(
         reload_tx.is_some(),
         accepts_gzip,
     ))
+}
+
+/// The operator push endpoints, the native builds, the `--dev` diagnostics
+/// and the test runner's session writes; the request back when none answers.
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::result_large_err)] // the Err is the request, handed back
+async fn framework_pages(
+    mut req: Request<Incoming>,
+    method: &str,
+    path: &str,
+    peer_addr: SocketAddr,
+    request_tx: &WorkerSender,
+    dev_mode: bool,
+    over_tls: bool,
+) -> Result<Response<ResponseBody>, Request<Incoming>> {
+    // Web Push for the errors and slow-query pages: the service worker, and
+    // the subscription endpoints behind those pages' gate. See
+    // `operator_push`.
+    req = match operator_push::dispatch(req, method, path, peer_addr, dev_mode).await {
+        Ok(response) => return Ok(response),
+        Err(req) => req,
+    };
+
+    // Native builds: the operator page, the streamed upload, and the
+    // public-by-secret install links. It owns `req` so an upload is streamed
+    // to disk here and never reaches a worker. See `dev_mobile`.
+    req = match dev_mobile::dispatch(req, method, path, peer_addr, dev_mode, over_tls).await {
+        Ok(response) => return Ok(response),
+        Err(req) => req,
+    };
+
+    // The `--dev` diagnostics bank — REPL, source reader, request inspector,
+    // replay, the component and mailer catalogues and the sent-mail inbox —
+    // behind the one trusted-peer gate that keeps them off the LAN. See
+    // `dev_routes`.
+    req = match dev_routes::dispatch(req, method, path, peer_addr, request_tx, dev_mode).await {
+        Ok(response) => return Ok(response),
+        Err(req) => req,
+    };
+
+    // `soli test`'s session writes (`with_session`, `as_user`, `sign_in`)
+    // and the spec client's CSRF token, answered only to the runner that
+    // spawned this process. See `test_session`.
+    test_session::dispatch(req, method, path, peer_addr).await
 }
 
 fn forbidden_csrf_response(reason: &str) -> Response<ResponseBody> {
@@ -6658,6 +6687,20 @@ mod tests {
 
     /// A `GET` may leave its worker reading a replica; the socket frame that
     /// runs there next must not.
+    /// The future of a request is built, then moved into the tenant's scope
+    /// and into the connection's: every byte is copied for every request. A
+    /// rare branch that waits for something goes in a `Box`.
+    #[test]
+    fn the_future_of_a_request_is_small() {
+        fn size<'a, F>(
+            _: impl Fn(Request<Incoming>, &'a TenantRuntime, SocketAddr, bool) -> F,
+        ) -> usize {
+            std::mem::size_of::<F>()
+        }
+        let size = size(handle_hyper_request);
+        assert!(size <= 3072, "{size} bytes");
+    }
+
     #[test]
     fn a_liveview_frame_does_not_inherit_the_reading_role() {
         use crate::db::roles::{current, scoped, Role};

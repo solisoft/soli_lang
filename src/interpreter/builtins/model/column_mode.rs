@@ -917,33 +917,75 @@ pub fn select_records(
     if !plain {
         return None;
     }
-    let mut found = match crate::db::columns::select_cells(q, cell_value) {
-        Ok(found) => found,
-        Err(e) => return Some(Err(e)),
+    let records = crate::db::columns::select_cells(q, field_value)
+        .map(|found| records_of(class, &q.schema, found));
+    Some(records.map(|records| Value::Array(std::rc::Rc::new(std::cell::RefCell::new(records)))))
+}
+
+/// The record of a SQL collection that `key` names, its dates as DateTime
+/// values like those of a query.
+pub fn fetch_by_key(
+    class: &std::rc::Rc<crate::interpreter::value::Class>,
+    collection: &str,
+    key: &str,
+) -> Result<Option<Value>, String> {
+    let schema = require_schema(collection)?;
+    // `type` and `_id` choose the class of each row.
+    let plain = schema.filter(|s| !s.has_column("type") && !s.has_column("_id"));
+    let Some(schema) = plain else {
+        let row = super::crud::exec_get_sql(collection, key)?;
+        return Ok(row.map(|row| record_from_row(class, collection, row)));
     };
+    let pk = pk_value(&schema, key)?;
+    let found = super::registry::run_on_collection_connection(collection, || {
+        crate::db::columns::get_cells(&schema, &pk, field_value)
+    })?;
+    Ok(records_of(class, &schema, found).pop())
+}
+
+/// A row read whole, into a record like those of a query: on a real table its
+/// dates are DateTime values.
+pub fn record_from_row(
+    class: &std::rc::Rc<crate::interpreter::value::Class>,
+    collection: &str,
+    row: serde_json::Value,
+) -> Value {
+    let record = super::crud::json_doc_to_instance_owned(class, row);
+    match schema_for_collection(collection) {
+        Some(schema) => convert_temporal_fields(&schema, record),
+        None => record,
+    }
+}
+
+fn records_of(
+    class: &std::rc::Rc<crate::interpreter::value::Class>,
+    schema: &TableSchema,
+    mut found: crate::db::columns::ColumnRows<Option<Value>>,
+) -> Vec<Value> {
     let is_date = |name: &String| {
-        let col = q.schema.column(name);
+        let col = schema.column(name);
         col.is_some_and(|col| matches!(col.ty, ColType::Date | ColType::DateTime))
     };
-    let dates = found
-        .names
-        .iter()
-        .enumerate()
-        .filter(|(_, name)| is_date(name));
+    let names = found.names.iter().enumerate();
+    let dates = names.filter(|(_, name)| is_date(name));
     let dates: Vec<usize> = dates.map(|(index, _)| index).collect();
     for cells in &mut found.rows {
         for index in &dates {
             if let Some(cell) = cells.get_mut(*index) {
-                *cell = native_time(std::mem::replace(cell, Value::Null));
+                *cell = cell.take().map(native_time);
             }
         }
     }
-    let records = super::crud::hydrate_cells(class, found);
-    Some(Ok(Value::Array(std::rc::Rc::new(std::cell::RefCell::new(
-        records,
-    )))))
+    super::crud::hydrate_cells(class, found)
 }
 
+/// A cell, as the place of a record's field holds it.
+#[inline(always)]
+fn field_value(cell: crate::db::columns::ColumnValue) -> Option<Value> {
+    Some(cell_value(cell))
+}
+
+#[inline(always)]
 fn cell_value(cell: crate::db::columns::ColumnValue) -> Value {
     use crate::db::columns::ColumnValue;
     match cell {
@@ -980,15 +1022,7 @@ pub fn convert_temporal_fields(schema: &TableSchema, value: Value) -> Value {
         Value::Instance(instance) => {
             let mut record = instance.borrow_mut();
             for name in temporal {
-                if let Some(current) = record.fields.get_mut(name) {
-                    *current = native_time(std::mem::replace(current, Value::Null));
-                }
-                // What the record is compared with as well: a date just read
-                // is no change.
-                let loaded = record.original_fields.as_deref_mut();
-                if let Some(loaded) = loaded.and_then(|loaded| loaded.get_mut(name)) {
-                    *loaded = native_time(std::mem::replace(loaded, Value::Null));
-                }
+                record.fields.convert(name, native_time);
             }
             drop(record);
             value

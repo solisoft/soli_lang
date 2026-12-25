@@ -211,8 +211,7 @@ pub struct ColumnRows<T> {
 }
 
 /// [`select_rows`], as [`ColumnRows`] of what `make` answers for each value.
-/// SQLite reads them so; the other adapters go through their JSON objects,
-/// which all have the same keys.
+/// SQLite reads them so; the other adapters go through their JSON objects.
 pub fn select_cells<T>(
     q: &ColumnQuery,
     make: impl Fn(ColumnValue) -> T,
@@ -227,7 +226,31 @@ pub fn select_cells<T>(
             return Ok(found);
         }
     }
-    let objects = select_rows(q)?;
+    Ok(cells_of(select_rows(q)?, make))
+}
+
+/// [`get_row`], as [`select_cells`] answers: no row, or one.
+pub fn get_cells<T>(
+    schema: &Arc<TableSchema>,
+    pk: &serde_json::Value,
+    make: impl Fn(ColumnValue) -> T,
+) -> Result<ColumnRows<T>, String> {
+    #[cfg(feature = "sqlite")]
+    {
+        let found = super::roles::read(|| match super::registry::active_spec()?.adapter {
+            Adapter::Sqlite => super::sqlite::col_get_cells(schema, pk, &make).map(Some),
+            _ => Ok(None),
+        })?;
+        if let Some(found) = found {
+            return Ok(found);
+        }
+    }
+    let row = get_row(schema, pk)?;
+    Ok(cells_of(row.into_iter().collect(), make))
+}
+
+/// The rows of an adapter that reads objects. They all have the same keys.
+fn cells_of<T>(objects: Vec<serde_json::Value>, make: impl Fn(ColumnValue) -> T) -> ColumnRows<T> {
     let first = objects.first().and_then(serde_json::Value::as_object);
     let names = first.map_or_else(Vec::new, |row| row.keys().cloned().collect());
     let cells = |row: serde_json::Value| match row {
@@ -238,7 +261,7 @@ pub fn select_cells<T>(
         _ => Vec::new(),
     };
     let rows = objects.into_iter().map(cells).collect();
-    Ok(ColumnRows { names, rows })
+    ColumnRows { names, rows }
 }
 
 pub fn count(q: &ColumnQuery) -> Result<i64, String> {

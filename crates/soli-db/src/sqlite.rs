@@ -27,7 +27,8 @@ use super::sql_compile::{
     compile_aggregate_with_sum, compile_count_d, compile_delete_all_d, compile_exists_d,
     compile_extreme_d, compile_group_by_with_sum, compile_insert_many_d, compile_select_by_keys_d,
     compile_select_d, compile_select_json_text_in_d, compile_update_all_d, create_table_sql_d,
-    drop_table_sql_d, migrations_table_sql_d, Dialect, GroupAgg, ListQuery, SqlAgg, SqlBind,
+    drop_table_sql_d, migrations_table_sql_d, CompiledSql, Dialect, GroupAgg, ListQuery, SqlAgg,
+    SqlBind,
 };
 use rusqlite::functions::{Aggregate, Context, FunctionFlags};
 use rusqlite::types::{Value as SqlValue, ValueRef};
@@ -755,7 +756,7 @@ fn to_sqlite_params(params: &[SqlBind]) -> Vec<SqlValue> {
 /// Convert one column of a result row to JSON, driven by the stored value's own
 /// type. SQLite is dynamically typed, so this reads what is actually there.
 fn value_to_json(raw: ValueRef<'_>) -> serde_json::Value {
-    stored_cell(raw).into()
+    stored_cell(&raw).into()
 }
 
 // ---------- CRUD ----------
@@ -1629,9 +1630,10 @@ use super::introspect::{ColType, ColumnDef, TableSchema};
 use super::sql_columns_compile as cols;
 
 /// Read the value of one column, as the type the schema gives it.
-fn read_cell<'a>(col: &ColumnDef, raw: ValueRef<'a>) -> ColumnValue<'a> {
+#[inline(always)]
+fn read_cell<'a>(col: &ColumnDef, raw: &ValueRef<'a>) -> ColumnValue<'a> {
     match col.ty {
-        ColType::Int => match raw {
+        ColType::Int => match *raw {
             ValueRef::Integer(n) => ColumnValue::Int(n),
             ValueRef::Real(f) => ColumnValue::Int(f as i64),
             ValueRef::Text(digits) => {
@@ -1639,7 +1641,7 @@ fn read_cell<'a>(col: &ColumnDef, raw: ValueRef<'a>) -> ColumnValue<'a> {
             }
             ValueRef::Null | ValueRef::Blob(_) => ColumnValue::Null,
         },
-        ColType::Float => match raw {
+        ColType::Float => match *raw {
             ValueRef::Integer(n) => ColumnValue::Float(n as f64),
             ValueRef::Real(f) => ColumnValue::float(f),
             ValueRef::Text(digits) => {
@@ -1648,7 +1650,7 @@ fn read_cell<'a>(col: &ColumnDef, raw: ValueRef<'a>) -> ColumnValue<'a> {
             ValueRef::Null | ValueRef::Blob(_) => ColumnValue::Null,
         },
         // SQLite stores booleans as 0/1 integers.
-        ColType::Bool => match raw {
+        ColType::Bool => match *raw {
             ValueRef::Null => ColumnValue::Null,
             ValueRef::Integer(n) => ColumnValue::Bool(n != 0),
             ValueRef::Real(f) => ColumnValue::Bool(f != 0.0),
@@ -1658,11 +1660,11 @@ fn read_cell<'a>(col: &ColumnDef, raw: ValueRef<'a>) -> ColumnValue<'a> {
                 ColumnValue::Bool(matches!(word.as_str(), "1" | "true" | "t" | "yes"))
             }
         },
-        ColType::Json => match raw {
+        ColType::Json => match *raw {
             ValueRef::Text(bytes) => {
                 ColumnValue::Json(serde_json::from_slice(bytes).unwrap_or_default())
             }
-            other => stored_cell(other),
+            _ => stored_cell(raw),
         },
         // A temporal column may hold text OR a unix timestamp — both are
         // common in SQLite, which enforces neither. Convert a number so
@@ -1691,15 +1693,17 @@ fn parse_digits<T: std::str::FromStr>(digits: &[u8]) -> Option<T> {
 }
 
 /// A value as SQLite stored it, whatever the schema says.
-fn stored_cell(raw: ValueRef<'_>) -> ColumnValue<'_> {
-    match raw {
+#[inline(always)]
+fn stored_cell<'a>(raw: &ValueRef<'a>) -> ColumnValue<'a> {
+    match *raw {
         ValueRef::Null => ColumnValue::Null,
         ValueRef::Integer(n) => ColumnValue::Int(n),
         ValueRef::Real(f) => ColumnValue::float(f),
-        ValueRef::Text(bytes) => ColumnValue::Text(match std::str::from_utf8(bytes) {
-            Ok(text) => Cow::Borrowed(text),
-            // ignored: the bytes that are not UTF-8 are replaced
-            Err(_) => String::from_utf8_lossy(bytes),
+        ValueRef::Text(bytes) => ColumnValue::Text(match std::str::from_utf8(bytes).is_ok() {
+            // SAFETY: just checked. The text `from_utf8` answers is the same
+            // bytes, but read back from memory (see `RowReader::cell`).
+            true => Cow::Borrowed(unsafe { std::str::from_utf8_unchecked(bytes) }),
+            false => String::from_utf8_lossy(bytes),
         }),
         // A blob has no JSON form; report its size rather than mangled bytes.
         ValueRef::Blob(b) => ColumnValue::Text(Cow::Owned(format!("<blob {} bytes>", b.len()))),
@@ -1726,11 +1730,18 @@ impl<'a> RowReader<'a> {
         }
     }
 
+    #[inline(always)]
     fn cell<'row>(&self, index: usize, row: &'row rusqlite::Row) -> ColumnValue<'row> {
-        read_cell(
-            self.columns[index],
-            row.get_ref(index).unwrap_or(ValueRef::Null),
-        )
+        // By reference, and inlined down to the value the caller makes: when
+        // a cell goes through memory from one function to the next, it is
+        // written in three parts and read back in two, and the processor
+        // waits for the first to land. Those waits were a fifth of the time
+        // of a list.
+        match row.get_ref(index) {
+            Ok(ref raw) => read_cell(self.columns[index], raw),
+            // ignored: no such column in the row, which reads as nil
+            Err(_) => ColumnValue::Null,
+        }
     }
 
     fn mirrored_key(value: ColumnValue) -> ColumnValue {
@@ -1836,13 +1847,34 @@ pub fn col_select_cells<T>(
     make: impl Fn(ColumnValue) -> T,
 ) -> Result<ColumnRows<T>, String> {
     let compiled = cols::compile_select_cols(Dialect::Sqlite, q)?;
-    let _trace = super::trace::start(&compiled.sql, &compiled.params);
     let columns = cols::selected_columns(&q.schema, &q.select_fields)?;
-    let reader = RowReader::new(&q.schema, &columns);
+    read_cells(&q.schema, &columns, &compiled, "select", make)
+}
+
+/// [`col_get`], as [`col_select_cells`] answers.
+pub fn col_get_cells<T>(
+    schema: &TableSchema,
+    pk: &serde_json::Value,
+    make: impl Fn(ColumnValue) -> T,
+) -> Result<ColumnRows<T>, String> {
+    let compiled = cols::compile_get_cols(Dialect::Sqlite, schema, pk)?;
+    let columns = cols::selected_columns(schema, &None)?;
+    read_cells(schema, &columns, &compiled, "get", make)
+}
+
+fn read_cells<T>(
+    schema: &TableSchema,
+    columns: &[String],
+    compiled: &CompiledSql,
+    what: &str,
+    make: impl Fn(ColumnValue) -> T,
+) -> Result<ColumnRows<T>, String> {
+    let _trace = super::trace::start(&compiled.sql, &compiled.params);
+    let reader = RowReader::new(schema, columns);
     let names = reader.names();
     let mut rows = Vec::new();
     with_conn(|conn| {
-        each_col_row(conn, &compiled.sql, &compiled.params, "select", |row| {
+        each_col_row(conn, &compiled.sql, &compiled.params, what, |row| {
             let cells = names.iter().map(|(name, index)| {
                 let value = reader.cell(*index, row);
                 make(match reader.key == Some(*index) && *name == "_key" {

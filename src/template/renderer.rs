@@ -158,32 +158,60 @@ fn html_entity(b: u8) -> &'static str {
     }
 }
 
+/// The high bit of each byte of `word` that HTML escaping replaces, by the
+/// three compares of [`is_html_special`] on eight bytes at once. Exact: no
+/// other bit is set, whatever the neighbours hold.
+#[inline(always)]
+fn html_specials(word: u64) -> u64 {
+    const EACH: u64 = u64::from_ne_bytes([1; 8]);
+    const LOW: u64 = 0x7f * EACH;
+    let zeros = |x: u64| !(((x & LOW) + LOW) | x | LOW);
+    zeros((word | EACH) ^ (b'\'' as u64 * EACH))
+        | zeros((word | (2 * EACH)) ^ (b'>' as u64 * EACH))
+        | zeros(word ^ (b'"' as u64 * EACH))
+}
+
+/// Four to eight bytes as a word, or the first eight of more, the first in the
+/// low bits and zeros after the last. `None` under four bytes.
+#[inline(always)]
+fn load_word(bytes: &[u8]) -> Option<u64> {
+    if let Some(word) = bytes.first_chunk::<8>() {
+        return Some(u64::from_le_bytes(*word));
+    }
+    let head = u64::from(u32::from_le_bytes(*bytes.first_chunk::<4>()?));
+    let tail = u64::from(u32::from_le_bytes(*bytes.last_chunk::<4>()?));
+    Some(head | tail << (8 * (bytes.len() - 4)))
+}
+
 /// Index of the first HTML special byte in `bytes` at or after `from`.
 ///
-/// Clean 16-byte blocks are skipped with a branch-free fold (vector compares);
-/// only the block holding a special, and a tail under 16 bytes, are walked
-/// byte by byte.
+/// Clean 16-byte blocks are skipped with a branch-free fold; the block holding
+/// a special, and a tail under 16 bytes, go eight bytes at a time, and the
+/// last three one by one. The fold is over a `u8`: over a `bool` the compiler
+/// widens each compare to four bytes, and a long text took three times as long.
 #[inline]
 fn next_html_special(bytes: &[u8], from: usize) -> Option<usize> {
     const BLOCK: usize = 16;
-    let mut i = from;
-    // `get` hands back exactly `BLOCK` bytes, so the conversion never fails.
-    while let Some(block) = bytes
-        .get(i..i + BLOCK)
-        .and_then(|block| <&[u8; BLOCK]>::try_from(block).ok())
-    {
-        if block
+    let mut rest = bytes.get(from..)?;
+    while let Some(block) = rest.first_chunk::<BLOCK>() {
+        let specials = block
             .iter()
-            .fold(false, |found, &b| found | is_html_special(b))
-        {
+            .fold(0, |found, &b| found | u8::from(is_html_special(b)));
+        if specials != 0 {
             break;
         }
-        i += BLOCK;
+        rest = &rest[BLOCK..];
     }
-    bytes[i..]
-        .iter()
-        .position(|&b| is_html_special(b))
-        .map(|offset| i + offset)
+    while let Some(word) = load_word(rest) {
+        let specials = html_specials(word);
+        if specials != 0 {
+            let at = specials.trailing_zeros() as usize / 8;
+            return Some(bytes.len() - rest.len() + at);
+        }
+        rest = rest.get(8..).unwrap_or_default();
+    }
+    let at = rest.iter().position(|&b| is_html_special(b))?;
+    Some(bytes.len() - rest.len() + at)
 }
 
 /// HTML-escape `s` straight onto the end of `out`: each clean run is copied
@@ -625,6 +653,30 @@ mod tests {
         match html_escape(plain) {
             Cow::Borrowed(s) => assert_eq!(s, plain),
             Cow::Owned(_) => panic!("expected borrowed Cow for clean input"),
+        }
+    }
+
+    /// Every length up to three words, every start, one special at every
+    /// place, among bytes that are one bit away from a special.
+    #[test]
+    fn test_next_html_special_finds_the_first_one() {
+        for filler in [b'a', b'%', b'(', b'=', b'?', b'#', 0xA7, 0xBC, 0x00] {
+            for len in 0..=40 {
+                let mut bytes = vec![filler; len];
+                for from in 0..=len {
+                    assert_eq!(next_html_special(&bytes, from), None, "{filler} {len}");
+                }
+                for at in 0..len {
+                    for special in *b"&<>\"'" {
+                        bytes[at] = special;
+                        for from in 0..=len {
+                            let expected = (from <= at).then_some(at);
+                            assert_eq!(next_html_special(&bytes, from), expected);
+                        }
+                    }
+                    bytes[at] = filler;
+                }
+            }
         }
     }
 

@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-Models on real tables get their batches, their filtered relations and, on MySQL, their timestamps. Lists on SQLite tables answer faster.
+Models on real tables get their batches, their filtered relations and, on MySQL, their timestamps. Every request costs less, and lists on SQLite tables answer twice as fast.
 
 ### Fixes
 
@@ -10,12 +10,17 @@ Models on real tables get their batches, their filtered relations and, on MySQL,
 - **`find_each` and `in_batches` end on real tables.** On a `table "…"` model that held as many rows as the batch size or more, `find_each`, `in_batches` and `find_in_batches` ran over the first batch again and again. [Batches](https://soli.solisoft.net/docs/database/query-builder#batch-iteration)
 - **`join` and `includes` take a filter on real tables.** `Author.join("posts", { "kind": "news" })` and `Author.includes("posts", { "price": { "gt": 5 } })` failed with `unknown field` on a `table "…"` model. [Column-aware models](https://soli.solisoft.net/docs/database/multi-database#columns)
 - **A record with a date is unchanged when it has just been read.** On a `table "…"` model with a date or time column, `changed?` was `true` right after a list, a `.first` or a `create`, and `changes` named the date. [Dirty tracking](https://soli.solisoft.net/docs/database/models#dirty-tracking)
+- **`find` answers a date as a `DateTime`.** On a `table "…"` model, `Post.find(1).published_at` was text, while a list, `.first` and `find_by` gave a `DateTime`: `.year` failed on the first and worked on the others. The parent read by a `belongs_to`, such as `post.author`, and a record after `reload` had the same text. [Column-aware models](https://soli.solisoft.net/docs/database/multi-database#columns)
 - **A stored `nil` is no value on MySQL documents.** `nil` was read as the text `"null"`, and as `0` in a comparison with a number: `where` with `gt`, `lt`, `ne` or `like` returned those rows, `avg` counted them, sorts put them among the texts, and `update_all` could fail. [Where the adapters answer differently](https://soli.solisoft.net/docs/database/multi-database#differences)
 
 ### Performance
 
-- **Lists on SQLite tables answer faster.** On a `table "…"` model, `Post.order("id", "desc").limit(50)` answers 1.6 times as many requests per second as JSON, and 1.4 times as many in an HTML page (one core, 50 rows of six columns). Records are built straight from the row, and what `changed?` compares them with is a cheaper copy, which the other adapters gain from too. Nothing to change in the app. [SQLite specifics](https://soli.solisoft.net/docs/database/multi-database#sqlite)
+- **Lists on SQLite tables answer faster.** On a `table "…"` model, `Post.order("id", "desc").limit(50)` answers twice as many requests per second as JSON, and 1.8 times as many in an HTML page (one core, 50 rows of six columns). Records are built straight from the row. Nothing to change in the app. [SQLite specifics](https://soli.solisoft.net/docs/database/multi-database#sqlite)
 - **SQLite prepares a limited query once.** A query with a `limit` was prepared again each time it ran, though its statement was cached. Lists, `.first` and lookups by key now keep it. A query that filters on another column is still prepared each time. [SQLite specifics](https://soli.solisoft.net/docs/database/multi-database#sqlite)
+- **Every request costs less.** An action that answers a short text serves 15 to 20 % more requests per second, and one that reads a row by its key 17 % more (SQLite, one to four cores). The work kept for rare requests, such as the pages under `/__soli`, no longer weighs on the others. [render_text](https://soli.solisoft.net/docs/core-concepts/controllers#fn-render_text)
+- **A record that is only read is no longer copied.** What `changed?` compares a record with was copied for each row loaded, on every adapter. It is now copied before the first assignment. A list of 50 records gains 9 to 13 % as JSON. [Dirty tracking](https://soli.solisoft.net/docs/database/models#dirty-tracking)
+- **Long texts are escaped faster in views.** `<%= %>` looks for the characters to escape 16 bytes at a time: about three times as fast on a text of 120 characters with none. An HTML page of 50 records gains about 5 %. [HTML functions](https://soli.solisoft.net/docs/core-concepts/views#html-functions)
+- **An app without `Soli-Response-Cache` no longer pays for it.** On SQLite, each `GET` asked the database whether it had changed, even when no action ever sent the header. The server now starts to ask after the first reply that carries it. That first reply is not kept; the next one is. [Keeping a whole reply](https://soli.solisoft.net/docs/core-concepts/controllers#reply-cache)
 
 ### Developer tools
 

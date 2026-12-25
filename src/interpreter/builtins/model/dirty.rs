@@ -1,27 +1,31 @@
 //! Dirty tracking for model instances.
 //!
-//! The baseline (`Instance::original_fields`) is a shallow clone of the
-//! fields taken when a record is loaded from or persisted to the
-//! database; `None` means a new record. Diffs are computed lazily by the
-//! `changed?`/`changed`/`changes` natives — the attribute-assignment path
-//! stays untouched. Because the snapshot shares `Rc`s with the live values,
-//! in-place mutation of a nested Hash/Array is invisible to tracking
-//! (documented: reassign the attribute to record such a change).
+//! The baseline ([`FieldMap::loaded`]) is what the fields were when the
+//! record was last loaded from or persisted to the database; a new record has
+//! none. It is a shallow copy, made just before the first assignment: a record
+//! that is only read costs nothing. Diffs are computed lazily by the
+//! `changed?`/`changed`/`changes` natives. Because the copy shares `Rc`s with
+//! the live values, in-place mutation of a nested Hash/Array is invisible to
+//! tracking (documented: reassign the attribute to record such a change).
+//!
+//! [`FieldMap::loaded`]: crate::interpreter::value::FieldMap::loaded
 
 use crate::interpreter::value::{enum_aware_equal, Instance, SoliStr, Value};
 
-/// Reset the dirty baseline to the instance's current fields. The whole
-/// storage is copied, the `_` fields with it: picking them out hashed every
-/// name of every loaded row. [`compute_changes`] leaves them out.
+/// Reset the dirty baseline to the instance's current fields.
 pub fn seed_snapshot(inst: &mut Instance) {
-    inst.original_fields = Some(Box::new(inst.fields.clone()));
+    inst.fields.mark_loaded();
 }
 
 /// Compute `(name, old, new)` for every attribute whose current value
 /// differs from the baseline, sorted by name. A `None` baseline (new
 /// record) reports every non-`_` field as `[null, value]`.
 pub fn compute_changes(inst: &Instance) -> Vec<(SoliStr, Value, Value)> {
-    let original = inst.original_fields.as_deref();
+    if inst.fields.is_as_loaded() {
+        return Vec::new();
+    }
+    // The `_` fields are in the baseline too, and are no attributes.
+    let original = inst.fields.loaded();
     let mut names: Vec<&SoliStr> = inst
         .fields
         .keys()
@@ -67,17 +71,7 @@ pub fn sync_snapshot_field(inst: &mut Instance, name: &str) {
     if name.starts_with('_') {
         return;
     }
-    let live = inst.fields.get(name).cloned();
-    if let Some(original) = inst.original_fields.as_deref_mut() {
-        match live {
-            Some(value) => {
-                original.insert(name.into(), value);
-            }
-            None => {
-                original.remove(name);
-            }
-        }
-    }
+    inst.fields.mark_field_loaded(name);
 }
 
 /// Build the `{ name: [old, new] }` hash the `changes`/`previous_changes`

@@ -73,7 +73,6 @@ fn attach_graph_rag_meta(value: Value, score: f64, is_seed: bool, hops: i64) -> 
         return Value::Instance(Rc::new(RefCell::new(crate::interpreter::value::Instance {
             class: inst.borrow().class.clone(),
             fields,
-            original_fields: inst.borrow().original_fields.clone(),
             previous_changes: inst.borrow().previous_changes.clone(),
         })));
     }
