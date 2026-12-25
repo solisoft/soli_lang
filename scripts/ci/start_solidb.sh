@@ -6,10 +6,14 @@
 # built for glibc 2.39 on a bookworm base (2.36) and exits on start.
 # `--host` is explicit because SoliDB reads a `.env` from any parent directory,
 # and a `SOLIDB_HOST` URL meant for its clients would become its listen address.
+# 3.11.0 or later: before it, a client that subscribed to a collection just as
+# another created it could be confirmed and then hear nothing. The test of
+# SOLI_REALTIME_BUS=solidb, where two servers share a new collection, failed
+# for it.
 set -euo pipefail
 port=${1:-16745}
-version=v3.8.0
-sha256=18982a67319f4a9675a04710e19b5be96670673ed89c85a375d420c9c40c7ba9
+version=v3.11.1
+sha256=3784d9a55d100fcfa69e84f66075b3f25e5e6cb970cf8bc3ac37f80dd8a9f46e
 
 curl -fsSL -o /tmp/solidb.tgz "https://github.com/solisoft/solidb/releases/download/$version/solidb-linux-amd64.tar.gz"
 echo "$sha256  /tmp/solidb.tgz" | sha256sum -c -
