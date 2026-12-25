@@ -1293,7 +1293,7 @@ impl Parser {
     }
 
     /// `PaymentGateway` or `Billing::PaymentGateway`: a name, as written.
-    fn expect_qualified_name(&mut self) -> ParseResult<String> {
+    pub(crate) fn expect_qualified_name(&mut self) -> ParseResult<String> {
         let mut name = self.expect_identifier()?;
         while self.match_token(&TokenKind::DoubleColon) {
             name.push_str("::");

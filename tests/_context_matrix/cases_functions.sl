@@ -1072,6 +1072,42 @@ def f_typed_catch_unmatched_rethrows # => outer
   end
 end
 
+def f_typed_catch_module_class_inside # => caught ledger
+  MxLedger::Desk.from_here
+end
+
+def f_typed_catch_module_class_of_another_module # => caught treasury
+  MxLedger::Desk.from_elsewhere
+end
+
+def f_typed_catch_qualified_name # => ledger
+  try
+    throw MxLedger::Refused.new("ledger")
+  catch MxTreasury::Refused e
+    "treasury"
+  catch MxLedger::Refused e
+    "ledger"
+  end
+end
+
+def f_typed_catch_qualified_name_without_a_variable # => ledger
+  try
+    throw MxLedger::Refused.new("no")
+  catch MxTreasury::Refused
+    "treasury"
+  catch MxLedger::Refused
+    "ledger"
+  end
+end
+
+def f_typed_catch_short_name_outside_the_module # => short no
+  try
+    throw MxLedger::Refused.new("no")
+  catch Refused e
+    "short #{e.message}"
+  end
+end
+
 def f_domain_error_details # => 30
   try
     throw DomainError.new("low", {"needed": 30})

@@ -528,6 +528,35 @@ impl Vm {
             .or_else(|| self.globals.get(name).cloned())
     }
 
+    /// Whether `catch name` takes an exception of `class`: `name` is that
+    /// class or one of its ancestors.
+    ///
+    /// The name is read as it is anywhere else at this place — `NotFound` in
+    /// `module Billing` is `Billing::NotFound` when there is one — so another
+    /// module's class of the same short name is not caught by mistake. A name
+    /// that is no class here (the short name of a module's class, read outside
+    /// it) takes the classes that end with it, as a type annotation does.
+    fn catches(&self, class: &Class, name: &str) -> bool {
+        if !self.in_namespace() && class_name_matches(class, &|full| full == name) {
+            return true;
+        }
+        let mut parts = name.split("::");
+        let first = parts.next().unwrap_or(name);
+        let named = match self.global_or_namespaced(first) {
+            Some(Value::Class(outer)) => parts.try_fold(outer, |outer, part| {
+                crate::interpreter::domain::nested_class(&outer, part)
+            }),
+            _ => None,
+        };
+        match named {
+            Some(named) => class_name_matches(class, &|full| full == named.name),
+            None => class_name_matches(class, &|full| {
+                full.strip_suffix(name)
+                    .is_some_and(|outer| outer.is_empty() || outer.ends_with("::"))
+            }),
+        }
+    }
+
     /// A builtin registered on first use ([`crate::interpreter::builtins::lazy`])
     /// that these globals do not hold yet: kept among them from then on, so
     /// the next read is an ordinary (cached) one.
@@ -5366,10 +5395,7 @@ impl Vm {
                             _ => "",
                         };
                     let matches = match self.stack.last().unwrap() {
-                        Value::Instance(inst) => {
-                            let inst = inst.borrow();
-                            class_name_matches(&inst.class, type_name)
-                        }
+                        Value::Instance(inst) => self.catches(&inst.borrow().class, type_name),
                         _ => false,
                     };
                     if !matches {
@@ -7557,15 +7583,14 @@ fn array_len_matches(value: &Value, len: u16, at_least: u8) -> bool {
     }
 }
 
-/// Check if a class (or any of its superclasses) matches the given name.
-fn class_name_matches(class: &Class, name: &str) -> bool {
-    if class.name == name {
-        return true;
-    }
-    if let Some(ref superclass) = class.superclass {
-        return class_name_matches(superclass, name);
-    }
-    false
+/// Whether the full name of `class`, or of one of its ancestors, is one `is_it`
+/// takes.
+fn class_name_matches(class: &Class, is_it: &dyn Fn(&str) -> bool) -> bool {
+    is_it(&class.name)
+        || class
+            .superclass
+            .as_ref()
+            .is_some_and(|superclass| class_name_matches(superclass, is_it))
 }
 
 /// Convert a chunk constant to a runtime Value.

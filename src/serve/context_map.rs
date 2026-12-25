@@ -289,7 +289,18 @@ fn inspect(
                 });
             }
             let mut uses: Vec<(u32, String)> = Vec::new();
-            crate::ast::walk::walk_stmt(stmt, &mut |_| {}, &mut |expr| {
+            // `catch Billing::Refused e` names a class outside any expression.
+            let mut caught: Vec<(u32, String)> = Vec::new();
+            let mut catches = |stmt: &crate::ast::Stmt| {
+                if let StmtKind::Try { catch_clauses, .. } = &stmt.kind {
+                    for clause in catch_clauses {
+                        if let Some(name) = clause.type_name.as_ref().filter(|n| n.contains("::")) {
+                            caught.push((stmt.span.line, name.clone()));
+                        }
+                    }
+                }
+            };
+            crate::ast::walk::walk_stmt(stmt, &mut catches, &mut |expr| {
                 match &expr.kind {
                     ExprKind::QualifiedName { .. } => {
                         if let Some(parts) = qualified_parts(expr) {
@@ -306,6 +317,7 @@ fn inspect(
                     _ => {}
                 }
             });
+            uses.append(&mut caught);
             // `A::B::C` is also walked as its qualifier `A::B`: keep the
             // longest name per line and root.
             uses.sort();
@@ -414,6 +426,25 @@ mod tests {
             messages(&found),
             vec!["app/services/shipping.sl:9 `Shipping` uses `Billing::Invoice`, but soli.toml [contexts] lets it use only `Billing`'s domain events"]
         );
+    }
+
+    #[test]
+    fn catching_an_error_of_another_context_is_a_use_of_it() {
+        let all = files(&[
+            BILLING,
+            (
+                "app/services/shipping.sl",
+                "module Shipping\n  class Desk\n    def run\n      try\n        go()\n      catch Billing::Refused e\n        nil\n      end\n    end\n  end\nend\n",
+            ),
+        ]);
+        let found = find_in_files(
+            &map(&[("Shipping", &[]), ("Billing", &[])]),
+            &all,
+            Path::new("soli.toml"),
+        );
+        assert_eq!(found.len(), 1, "{:?}", messages(&found));
+        assert!(messages(&found)[0]
+            .starts_with("app/services/shipping.sl:4 `Shipping` uses `Billing::Refused`"));
     }
 
     #[test]

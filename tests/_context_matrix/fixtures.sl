@@ -255,6 +255,37 @@ end
 class MxFundsError < DomainError
 end
 
+# Both modules have a class of the same short name.
+module MxLedger
+  class Refused < DomainError
+  end
+
+  class Desk
+    static def from_here
+      try
+        throw Refused.new("ledger")
+      catch Refused e
+        "caught #{e.message}"
+      end
+    end
+
+    static def from_elsewhere
+      try
+        throw MxTreasury::Refused.new("treasury")
+      catch Refused e
+        "mistaken for ours"
+      catch MxTreasury::Refused e
+        "caught #{e.message}"
+      end
+    end
+  end
+end
+
+module MxTreasury
+  class Refused < DomainError
+  end
+end
+
 class MxCodeError < Error
   code: Int
 

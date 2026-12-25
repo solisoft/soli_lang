@@ -637,54 +637,31 @@ impl Parser {
         }
     }
 
-    /// Parse a catch clause header: `TypeName varName`, `(TypeName varName)`, `varName`, `(varName)`, or nothing.
-    /// Returns (type_name, var_name).
+    /// Parse a catch clause header: `TypeName varName`, `varName`, either in
+    /// parentheses, or nothing. A qualified name (`Billing::NotFound`) is a
+    /// type even without a variable after it. Returns (type_name, var_name).
     fn parse_catch_clause_header(&mut self) -> ParseResult<(Option<String>, Option<String>)> {
-        if self.match_token(&TokenKind::LeftParen) {
-            // Paren syntax: (TypeName varName) or (varName)
-            let first = self.expect_identifier()?;
-            if self.check_identifier() && !self.check(&TokenKind::RightParen) {
-                // Two identifiers: (TypeName varName)
-                let second = self.expect_identifier()?;
-                self.expect(&TokenKind::RightParen)?;
-                Ok((Some(first), Some(second)))
-            } else {
-                // One identifier: (varName)
-                self.expect(&TokenKind::RightParen)?;
-                Ok((None, Some(first)))
-            }
-        } else {
-            // Bare syntax: must be on the same line as catch
-            let catch_line = self.previous_span().line;
-            let next_line = self.current_span().line;
-            if catch_line == next_line
-                && self.check_identifier()
-                && !self.check(&TokenKind::LeftBrace)
-                && !self.check(&TokenKind::End)
-                && !self.check(&TokenKind::Finally)
-                && !self.check(&TokenKind::Catch)
-                && !self.is_at_end()
-            {
-                let first = self.expect_identifier()?;
-                // Check if there's a second identifier on the same line
-                let next_line2 = self.current_span().line;
-                if catch_line == next_line2
-                    && self.check_identifier()
-                    && !self.check(&TokenKind::LeftBrace)
-                    && !self.check(&TokenKind::End)
-                    && !self.check(&TokenKind::Finally)
-                    && !self.check(&TokenKind::Catch)
-                    && !self.is_at_end()
-                {
-                    let second = self.expect_identifier()?;
-                    Ok((Some(first), Some(second)))
-                } else {
-                    Ok((None, Some(first)))
-                }
-            } else {
-                Ok((None, None))
-            }
+        let parenthesised = self.match_token(&TokenKind::LeftParen);
+        // Without parentheses, the header ends with the line of its `catch`.
+        let catch_line = self.previous_span().line;
+        let names_follow = |parser: &Self| {
+            parser.check_identifier() && (parenthesised || parser.current_span().line == catch_line)
+        };
+        if !parenthesised && !names_follow(self) {
+            return Ok((None, None));
         }
+        let first = self.expect_qualified_name()?;
+        let header = if names_follow(self) {
+            (Some(first), Some(self.expect_identifier()?))
+        } else if first.contains("::") {
+            (Some(first), None)
+        } else {
+            (None, Some(first))
+        };
+        if parenthesised {
+            self.expect(&TokenKind::RightParen)?;
+        }
+        Ok(header)
     }
 
     /// Check if a `{` at statement position starts a hash literal rather than a block.

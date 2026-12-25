@@ -469,6 +469,81 @@ describe("Typed catch") do
   end
 end
 
+module CatchBilling
+  class Refused < DomainError
+  end
+end
+
+module CatchShipping
+  class Refused < DomainError
+  end
+
+  class Desk
+    static def run(error)
+      try
+        throw error
+      catch Refused e
+        return "ours: #{e.message}"
+      catch CatchBilling::Refused e
+        return "billing: #{e.message}"
+      catch DomainError e
+        return "domain: #{e.message}"
+      end
+    end
+  end
+end
+
+class CatchRefusedAtTop < DomainError
+end
+
+describe("Typed catch of a module's class") do
+  test("the short name is read in the module, like any other name") do
+    assert_eq(CatchShipping::Desk.run(CatchShipping::Refused.new("late")), "ours: late")
+    assert_eq(CatchShipping::Desk.run(CatchBilling::Refused.new("low")), "billing: low")
+    assert_eq(CatchShipping::Desk.run(CatchRefusedAtTop.new("top")), "domain: top")
+  end
+
+  test("outside the module, by its full name or its short one") do
+    caught = try
+      throw CatchBilling::Refused.new("low")
+    catch CatchShipping::Refused e
+      "shipping"
+    catch (CatchBilling::Refused e)
+      "billing #{e.message}"
+    end
+    assert_eq(caught, "billing low")
+
+    caught = try
+      throw CatchBilling::Refused.new("low")
+    catch Refused e
+      "short #{e.message}"
+    end
+    assert_eq(caught, "short low")
+  end
+
+  test("a full name without a variable is still a type") do
+    caught = try
+      throw CatchBilling::Refused.new("low")
+    catch CatchShipping::Refused
+      "shipping"
+    catch
+      "anything else"
+    end
+    assert_eq(caught, "anything else")
+  end
+
+  test("a name that is only the end of another does not match") do
+    caught = try
+      throw CatchRefusedAtTop.new("top")
+    catch AtTop e
+      "end of the name"
+    catch e
+      "anything else"
+    end
+    assert_eq(caught, "anything else")
+  end
+end
+
 describe("What catch receives") do
   test("the thrown value, with its type") do
     caught = nil
