@@ -18,8 +18,13 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">No unreleased changes.</p>
+    </section>
+
+    <section id="v3-10-0" class="mb-16 scroll-mt-24">
+        <h2 class="text-3xl font-bold text-white mb-4">v3.10.0 <span class="text-gray-500 text-xl font-normal">&mdash; 2026-12-25</span></h2>
         <p class="text-gray-300 leading-relaxed mb-6"><code>soli serve</code> answers more requests per second on machines with many cores.</p>
-        <h3 id="unreleased-server" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Server</h3>
+        <h3 id="v3-10-0-server" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Server</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">One network runtime per worker.</strong> On Linux, each worker now comes with a network thread that takes its own connections. All of them went through a single runtime, where the cores waited for each other. With 16 workers on a 16-core Ryzen 9950X, small requests go from 570,000 to 790,000 per second when the server runs on both halves of the processor, and gain 4% on one half. Heavier pages gain less. <code>SOLI_NET_RUNTIMES=1</code> goes back to one runtime. <a class="text-cyan-400 hover:underline" href="/docs/getting-started/configuration#net-runtimes">Settings →</a></li>
             <li><strong class="text-white">Compressing a long page holds up no other request.</strong> With <code>SOLI_COMPRESS=gzip</code>, the connections of the thread that compresses a body over 32 KB move to another thread meanwhile. <a class="text-cyan-400 hover:underline" href="/docs/getting-started/configuration#response-compression">Response compression →</a></li>

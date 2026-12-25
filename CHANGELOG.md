@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.10.0] - 2026-12-25
+
 `soli serve` answers more requests per second on machines with many cores.
 
 ### Server
