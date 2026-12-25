@@ -1,6 +1,6 @@
 # Soli 2.35: the bugs an agent tripped on
 
-For the video on the [home page](/#agents), Claude Code built a yoga studio
+For the video on the [home page](/#ai-agents), Claude Code built a yoga studio
 booking site from an empty `soli new`. It took four prompts and 28 minutes, and
 the result has 151 passing specs, Stripe Checkout and live seat counts. Before
 that take there were two dry runs, and each time the agent tripped on something.

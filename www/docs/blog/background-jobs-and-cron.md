@@ -8,7 +8,7 @@
 > owns retries and cron. There is no callback URL, no inbound route, and no
 > required callback secret. The public API (`Job.*`, `Webhook.*`, `Cron.*`,
 > `perform_later`, `static cron`) is unchanged. See
-> [Background Jobs and Cron](/docs/jobs) for the current behaviour.
+> [Background Jobs and Cron](/docs/builtins/jobs) for the current behaviour.
 
 Sending a welcome email, generating a nightly report, or processing a CSV import inside the same HTTP request that the user is waiting on is one of the fastest ways to make a web app feel slow and brittle. The user submits the form, your controller calls an external API, the network hiccups for 1.2 seconds (or 8 seconds on a bad day), and the progress spinner spins while the user wonders if the page is broken.
 
@@ -471,7 +471,7 @@ NightlyReportJob.perform_in("10 minutes", { "date": "2026-05-20" })
 
 ## Where to Go Next
 
-- The canonical reference: [/docs/jobs](/docs/jobs) — exhaustive method tables and configuration.
+- The canonical reference: [/docs/builtins/jobs](/docs/builtins/jobs) — exhaustive method tables and configuration.
 - The SendGrid email + background job post — a complete, thin service wrapper turned into a production job.
 - The event-streaming post — shows the job system being used as a durable consumer for an external `es` topic.
 

@@ -126,7 +126,7 @@ soli serve</code></pre>
     </div>
     <p class="text-gray-400 mb-12">
         Point liveness at <code>/_health</code> and readiness at <code>/_ready</code>. On <code>SIGTERM</code> readiness fails first so the LB stops routing, in-flight requests finish, then the process exits (bounded by <code>SOLI_SHUTDOWN_GRACE_SECS</code>, default 25s). Full drain walkthrough:
-        <a href="/docs/getting-started/configuration#health-checks-and-graceful-shutdown" class="text-amber-400 hover:underline">Configuration &rarr; Health checks</a>.
+        <a href="/docs/getting-started/configuration#health-checks" class="text-amber-400 hover:underline">Configuration &rarr; Health checks</a>.
     </p>
 
     <h2 id="metrics" class="text-2xl font-bold text-white mb-6">Metrics (<code>/_metrics</code>)</h2>

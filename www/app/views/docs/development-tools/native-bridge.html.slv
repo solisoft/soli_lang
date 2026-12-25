@@ -4,7 +4,7 @@
             <span class="bg-gradient-to-r from-amber-400 via-orange-400 to-orange-400 bg-clip-text text-transparent">Native Bridge</span>
         </h1>
         <p class="text-xl text-gray-300 leading-8">
-            Reach the shell your app is being viewed in. While the app is open, server-side Soli code raises a real OS notification with no push service, no certificates and no keys. For an app that is closed, this page also covers <a href="#apns" class="text-amber-400 hover:text-amber-300">APNs</a>, which needs all three.
+            Reach the shell your app is being viewed in. While the app is open, server-side Soli code raises a real OS notification with no push service, no certificates and no keys. For an app that is closed, there is <a href="/docs/native/push-apple" class="text-amber-400 hover:text-amber-300">APNs</a>, which needs all three.
         </p>
     </div>
 
@@ -78,7 +78,7 @@
             <tbody class="divide-y divide-white/5">
                 <tr><td class="py-2 pr-4">Browser</td><td class="py-2 pr-4">bridge (or Web Notification)</td><td class="py-2">web push (VAPID)</td></tr>
                 <tr><td class="py-2 pr-4">Installed PWA</td><td class="py-2 pr-4">bridge</td><td class="py-2">web push (VAPID)</td></tr>
-                <tr><td class="py-2 pr-4">macOS / iOS shell</td><td class="py-2 pr-4"><strong class="text-white">bridge</strong></td><td class="py-2"><a href="#apns" class="text-amber-400 hover:text-amber-300">APNs</a></td></tr>
+                <tr><td class="py-2 pr-4">macOS / iOS shell</td><td class="py-2 pr-4"><strong class="text-white">bridge</strong></td><td class="py-2"><a href="/docs/native/push-apple" class="text-amber-400 hover:text-amber-300">APNs</a></td></tr>
                 <tr><td class="py-2 pr-4">Android shell</td><td class="py-2 pr-4"><strong class="text-white">bridge</strong></td><td class="py-2"><a href="/docs/native/push-android" class="text-amber-400 hover:text-amber-300">FCM</a> (sender in Soli; token via <code class="text-cyan-400">--fcm</code> client)</td></tr>
             </tbody>
         </table>

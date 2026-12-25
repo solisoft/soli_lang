@@ -30,7 +30,7 @@
             <ul class="list-disc list-inside text-gray-300 space-y-1 text-sm">
                 <li>An instance holds a host, database name, and (optional) basic-auth credentials &mdash; nothing is opened until the first call.</li>
                 <li>Each method round-trips to SoliDB over HTTP. There is no per-instance connection pool: keep an instance around to avoid recreating state, but don't worry about closing it on every request.</li>
-                <li>Queries are <a href="/docs/database/configuration#section-queries" class="text-emerald-400 hover:underline">SDBQL</a>; values from <code class="text-orange-400">bindvars</code> are bound, never concatenated.</li>
+                <li>Queries are <a href="/docs/database/configuration#raw-queries" class="text-emerald-400 hover:underline">SDBQL</a>; values from <code class="text-orange-400">bindvars</code> are bound, never concatenated.</li>
                 <li>Inside <a href="/docs/database/migrations" class="text-emerald-400 hover:underline">migrations</a>, a pre-wired <code class="text-emerald-400">db</code> helper is injected for you &mdash; you don't construct one manually.</li>
             </ul>
         </div>
