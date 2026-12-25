@@ -89,7 +89,7 @@ Ops:
 - `soli jobs` / `soli worker` — claim and run with no HTTP listener
   (`SOLI_JOB_WORKERS=0` on `soli serve`).
 - `soli jobs list` / `retry` / `cancel`.
-- [`/__soli/jobs`](/__soli/jobs) — same UI. Open in `--dev`. In
+- `/__soli/jobs` — same UI. Open in `--dev`. In
   production, set `SOLI_JOBS_USER` + `SOLI_JOBS_PASSWORD` and/or
   `SOLI_JOBS_TOKEN`. Unconfigured production is a 404.
 

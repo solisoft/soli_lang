@@ -8,7 +8,7 @@
 > owns retries and cron. There is no callback URL, no inbound route, and no
 > required callback secret. The public API (`Job.*`, `Webhook.*`, `Cron.*`,
 > `perform_later`, `static cron`) is unchanged. See
-> [Background Jobs and Cron](/docs/jobs) for the current behaviour.
+> [Background Jobs and Cron](/docs/builtins/jobs) for the current behaviour.
 
 Email delivery is one of those features that quietly turns a synchronous request into a slow one. The user submits a signup form, your controller posts to SendGrid's API, the API takes 300 ms on a good day and several seconds on a bad one — and the user waits. The fix is not "make HTTP faster"; the fix is to take the work off the request path entirely.
 
@@ -80,7 +80,7 @@ Because `app/services/` is autoloaded, you call `SendGrid.send_mail(...)` from a
 
 ## Step 2: The Email Job
 
-Now the asynchronous half. Soli's background-job system loads every class under `app/jobs/`, registers a static `perform(args)` entry point, and gives you `perform_later`, `perform_now`, `perform_in`, and `perform_at` for free. The full mechanics live in [/docs/jobs](/docs/jobs); the short version is:
+Now the asynchronous half. Soli's background-job system loads every class under `app/jobs/`, registers a static `perform(args)` entry point, and gives you `perform_later`, `perform_now`, `perform_in`, and `perform_at` for free. The full mechanics live in [/docs/builtins/jobs](/docs/builtins/jobs); the short version is:
 
 ```soli
 # app/jobs/email_job.sl
@@ -144,7 +144,7 @@ The job system uses SolidB for three things that would otherwise be three differ
 - **Scheduling.** `perform_in` and `perform_at` are queue inserts with a `not_before` timestamp. SolidB releases them when their time arrives — no second Cron daemon, no `at` job, no `setTimeout`.
 - **Retries.** A 5xx from the callback tells SolidB to re-fire after a backoff. You declare the retry policy on the SolidB side; Soli's contract is "return a status code." This is exactly the boundary you want: the language runtime doesn't pretend to know how many times to retry the API.
 
-Configure it with three env vars (`SOLI_JOBS_DATABASE`, `SOLI_JOBS_CALLBACK_URL`, `SOLI_JOBS_SECRET`) and the system bootstraps itself. The full table — including the HMAC-SHA256 signing scheme that protects the `/_jobs/run/:name` route from being called by anything other than SolidB — is in [/docs/jobs#configuration](/docs/jobs#configuration).
+Configure it with three env vars (`SOLI_JOBS_DATABASE`, `SOLI_JOBS_CALLBACK_URL`, `SOLI_JOBS_SECRET`) and the system bootstraps itself. The full table — including the HMAC-SHA256 signing scheme that protects the `/_jobs/run/:name` route from being called by anything other than SolidB — is in [/docs/builtins/jobs](/docs/builtins/jobs#section-env-vars).
 
 ## Why This Pattern Holds Up
 

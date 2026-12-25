@@ -5,5 +5,5 @@
 rust 9803
 specs 5378
 specs-vm 5378
-www 105
+www 106
 restricted 137

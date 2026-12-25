@@ -5,16 +5,16 @@
     <p class="text-gray-400 mb-6">Every preview below is an <em>approximation drawn in HTML</em>, because the real thing is painted on the GPU by a native client and cannot render in a browser. Treat them as a sketch of the shape, not of the pixels.</p>
     <div class="flex flex-wrap gap-2 mb-12">
         <a href="#w-layout-and-containers" class="text-xs px-3 py-1.5 rounded-full border border-white/10 bg-white/5 text-gray-300 hover:text-white hover:border-indigo-400/40">Layout and containers</a>
-        <a href="#w-typography" class="text-xs px-3 py-1.5 rounded-full border border-white/10 bg-white/5 text-gray-300 hover:text-white hover:border-indigo-400/40">Typography</a>
-        <a href="#w-actions" class="text-xs px-3 py-1.5 rounded-full border border-white/10 bg-white/5 text-gray-300 hover:text-white hover:border-indigo-400/40">Actions</a>
-        <a href="#w-input" class="text-xs px-3 py-1.5 rounded-full border border-white/10 bg-white/5 text-gray-300 hover:text-white hover:border-indigo-400/40">Input</a>
-        <a href="#w-dates" class="text-xs px-3 py-1.5 rounded-full border border-white/10 bg-white/5 text-gray-300 hover:text-white hover:border-indigo-400/40">Dates</a>
-        <a href="#w-feedback-and-status" class="text-xs px-3 py-1.5 rounded-full border border-white/10 bg-white/5 text-gray-300 hover:text-white hover:border-indigo-400/40">Feedback and status</a>
+        <a href="/docs/eui/widgets-data#w-typography" class="text-xs px-3 py-1.5 rounded-full border border-white/10 bg-white/5 text-gray-300 hover:text-white hover:border-indigo-400/40">Typography</a>
+        <a href="/docs/eui/widgets-input#w-actions" class="text-xs px-3 py-1.5 rounded-full border border-white/10 bg-white/5 text-gray-300 hover:text-white hover:border-indigo-400/40">Actions</a>
+        <a href="/docs/eui/widgets-input#w-input" class="text-xs px-3 py-1.5 rounded-full border border-white/10 bg-white/5 text-gray-300 hover:text-white hover:border-indigo-400/40">Input</a>
+        <a href="/docs/eui/widgets-input#w-dates" class="text-xs px-3 py-1.5 rounded-full border border-white/10 bg-white/5 text-gray-300 hover:text-white hover:border-indigo-400/40">Dates</a>
+        <a href="/docs/eui/widgets-data#w-feedback-and-status" class="text-xs px-3 py-1.5 rounded-full border border-white/10 bg-white/5 text-gray-300 hover:text-white hover:border-indigo-400/40">Feedback and status</a>
         <a href="#w-overlays-and-structure" class="text-xs px-3 py-1.5 rounded-full border border-white/10 bg-white/5 text-gray-300 hover:text-white hover:border-indigo-400/40">Overlays and structure</a>
         <a href="#w-navigation" class="text-xs px-3 py-1.5 rounded-full border border-white/10 bg-white/5 text-gray-300 hover:text-white hover:border-indigo-400/40">Navigation</a>
-        <a href="#w-data-display" class="text-xs px-3 py-1.5 rounded-full border border-white/10 bg-white/5 text-gray-300 hover:text-white hover:border-indigo-400/40">Data display</a>
-        <a href="#w-charts-and-canvas" class="text-xs px-3 py-1.5 rounded-full border border-white/10 bg-white/5 text-gray-300 hover:text-white hover:border-indigo-400/40">Charts and canvas</a>
-        <a href="#w-media" class="text-xs px-3 py-1.5 rounded-full border border-white/10 bg-white/5 text-gray-300 hover:text-white hover:border-indigo-400/40">Media</a>
+        <a href="/docs/eui/widgets-data#w-data-display" class="text-xs px-3 py-1.5 rounded-full border border-white/10 bg-white/5 text-gray-300 hover:text-white hover:border-indigo-400/40">Data display</a>
+        <a href="/docs/eui/widgets-data#w-charts-and-canvas" class="text-xs px-3 py-1.5 rounded-full border border-white/10 bg-white/5 text-gray-300 hover:text-white hover:border-indigo-400/40">Charts and canvas</a>
+        <a href="/docs/eui/widgets-data#w-media" class="text-xs px-3 py-1.5 rounded-full border border-white/10 bg-white/5 text-gray-300 hover:text-white hover:border-indigo-400/40">Media</a>
         <a href="#w-theme-and-responsiveness" class="text-xs px-3 py-1.5 rounded-full border border-white/10 bg-white/5 text-gray-300 hover:text-white hover:border-indigo-400/40">Theme and responsiveness</a>
     </div>
     <h2 id="w-layout-and-containers" class="text-2xl font-bold text-white mt-12 mb-6 scroll-mt-24">Layout and containers</h2>

@@ -862,7 +862,7 @@ println(admin["name"])  # "Test User" (from factory)</code></pre>
                     <a href="#def-virtual-authenticator" class="group flex items-center gap-2">
                         <code class="font-mono text-amber-400">virtual_authenticator(opts?)</code>
                     </a>
-                    <p class="text-gray-400 text-sm mt-1">Adds a WebAuthn authenticator that answers the page&rsquo;s passkey calls; returns its id (<a href="/docs/core-concepts/testing-browser#section-passkeys" class="text-amber-400 hover:underline">Passkeys</a>)</p>
+                    <p class="text-gray-400 text-sm mt-1">Adds a WebAuthn authenticator that answers the page&rsquo;s passkey calls; returns its id (<a href="/docs/testing-browser#section-passkeys" class="text-amber-400 hover:underline">Passkeys</a>)</p>
                 </section>
 
                 <section id="def-virtual-credentials" class="scroll-mt-20">

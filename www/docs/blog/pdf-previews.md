@@ -346,4 +346,4 @@ thumbnail width, WebP, cached by content digest), and *is this what I'm about to
 send* (every page inline, painted from the same layout). The preview can't
 drift from the PDF, because there is only one layout to drift from.
 
-Full reference: [PDF & Factur-X Generation → Page previews](/docs/builtins/pdf#page-previews).
+Full reference: [PDF & Factur-X Generation → Page previews](/docs/builtins/pdf#section-preview).
