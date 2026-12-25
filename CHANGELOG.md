@@ -17,6 +17,10 @@ Models on real tables get their batches, their filtered relations and, on MySQL,
 - **Lists on SQLite tables answer faster.** On a `table "…"` model, `Post.order("id", "desc").limit(50)` answers 1.6 times as many requests per second as JSON, and 1.4 times as many in an HTML page (one core, 50 rows of six columns). Records are built straight from the row, and what `changed?` compares them with is a cheaper copy, which the other adapters gain from too. Nothing to change in the app. [SQLite specifics](https://soli.solisoft.net/docs/database/multi-database#sqlite)
 - **SQLite prepares a limited query once.** A query with a `limit` was prepared again each time it ran, though its statement was cached. Lists, `.first` and lookups by key now keep it. A query that filters on another column is still prepared each time. [SQLite specifics](https://soli.solisoft.net/docs/database/multi-database#sqlite)
 
+### Developer tools
+
+- **The CI that `soli init --ci` writes runs on SoliDB 3.11.1.** On GitHub Actions and GitLab it installed SoliDB 3.8.0. It now installs the version Soli itself is tested with. A workflow you already have keeps 3.8.0: delete the file and run the command again. [`soli ci`](https://soli.solisoft.net/docs/testing#affected-tests)
+
 ## [3.10.1] - 2026-12-25
 
 WebSockets that open and close no longer hold each other up, and queries sort numbers as numbers on every SQL adapter.

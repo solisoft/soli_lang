@@ -1997,6 +1997,16 @@ fn init_ci_creates_workflow_and_preserves_user_files() -> Test {
     assert!(text.contains("soli ci ") && text.contains("--format sarif"));
     assert!(text.contains("soli verify --json"));
     assert!(text.contains("actions/upload-artifact@"));
+    // Applications get the SoliDB that Soli's own CI tests against.
+    let ours = include_str!("../scripts/ci/start_solidb.sh");
+    for name in ["version=", "sha256="] {
+        let pin = ours.lines().find_map(|line| line.strip_prefix(name));
+        let pin = pin.ok_or("start_solidb.sh no longer pins SoliDB this way")?;
+        assert!(
+            text.contains(pin),
+            "ci-install.sh fetches another SoliDB than {name}{pin}"
+        );
+    }
     assert!(init(&["--ci"])?.status.success());
     assert!(!init(&[])?.status.success());
     fs::remove_file(&workflow)?;

@@ -32,6 +32,10 @@
             <li><strong class="text-white">Lists on SQLite tables answer faster.</strong> On a <code>table "…"</code> model, <code>Post.order("id", "desc").limit(50)</code> answers 1.6 times as many requests per second as JSON, and 1.4 times as many in an HTML page (one core, 50 rows of six columns). Records are built straight from the row, and what <code>changed?</code> compares them with is a cheaper copy, which the other adapters gain from too. Nothing to change in the app. <a class="text-cyan-400 hover:underline" href="/docs/database/multi-database#sqlite">SQLite specifics →</a></li>
             <li><strong class="text-white">SQLite prepares a limited query once.</strong> A query with a <code>limit</code> was prepared again each time it ran, though its statement was cached. Lists, <code>.first</code> and lookups by key now keep it. A query that filters on another column is still prepared each time. <a class="text-cyan-400 hover:underline" href="/docs/database/multi-database#sqlite">SQLite specifics →</a></li>
         </ul>
+        <h3 id="unreleased-tools" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Developer tools</h3>
+        <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">The CI that <code>soli init --ci</code> writes runs on SoliDB 3.11.1.</strong> On GitHub Actions and GitLab it installed SoliDB 3.8.0. It now installs the version Soli itself is tested with. A workflow you already have keeps 3.8.0: delete the file and run the command again. <a class="text-cyan-400 hover:underline" href="/docs/testing#affected-tests"><code>soli ci</code> →</a></li>
+        </ul>
     </section>
 
     <section id="v3-10-1" class="mb-16 scroll-mt-24">
