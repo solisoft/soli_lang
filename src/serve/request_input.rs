@@ -149,8 +149,7 @@ pub(super) fn build(
     // by build_request_hash_with_parsed / created above) — no string-key
     // re-probe of the request hash. They are also re-set inside
     // dispatch_request after middleware may have modified the request hash.
-    let middleware_params =
-        all_params.unwrap_or_else(|| Value::Hash(Rc::new(RefCell::new(HashPairs::default()))));
+    let middleware_params = all_params;
     interpreter
         .global_env()
         .borrow_mut()

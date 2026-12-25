@@ -21,6 +21,7 @@ post("/post", "home#me")
 get("/visit", "home#visit")
 post("/gz", "home#gz")
 post("/raw", "home#raw")
+get("/query", "home#query")
 get("/clients", "home#clients")
 get("/mklogo", "home#mklogo")
 get("/enqueue", "home#enqueue")
@@ -80,6 +81,12 @@ const HOME: &str = r#"class HomeController < Controller
   # POST /raw
   def raw
     { "status": 200, "body": raw_body() ?? "read as files" }
+  end
+
+  # GET /query
+  def query
+    page = [req["query"]["page"], req["all"]["page"], req["params"]["page"], params["page"]]
+    render_text(page.map { |value| value ?? "none" }.join(" "))
   end
 
   # GET /clients
@@ -373,6 +380,42 @@ fn concurrent_gzip_bodies_are_charged_for_what_they_inflate_to() -> Outcome {
     );
     // The budget is back once they are answered.
     assert_eq!(post(wire)?.0, 200);
+    Ok(())
+}
+
+/// Eight bodies of two bytes, sent without a length, held at once: with 64 KiB
+/// claimed for each until its answer, the third was refused under this share.
+#[test]
+fn small_chunked_bodies_do_not_fill_the_share_of_a_client() -> Outcome {
+    let dir = app()?;
+    let server = serve(dir.path(), &[("SOLI_BODY_BUDGET_PER_IP_BYTES", "131072")])?;
+    let url = server.url("/gz");
+    let posts: Vec<_> = (0..8)
+        .map(|_| {
+            let url = url.clone();
+            std::thread::spawn(move || -> Result<(u16, String), String> {
+                // A reader has no known length: ureq sends it chunked.
+                let answer =
+                    answered(ureq::post(&url).send(&b"ok"[..])).map_err(|e| e.to_string())?;
+                let status = answer.status();
+                Ok((status, answer.into_string().map_err(|e| e.to_string())?))
+            })
+        })
+        .collect();
+    for one in posts {
+        let (status, body) = one.join().map_err(|_| "a client panicked")??;
+        assert_eq!((status, body.as_str()), (200, r#"{"n":2}"#));
+    }
+    Ok(())
+}
+
+/// The docs read `req["query"]["page"]`: on a URL without a query it raised.
+#[test]
+fn the_query_of_a_url_without_one_is_an_empty_hash() -> Outcome {
+    let dir = app()?;
+    let server = serve(dir.path(), &[])?;
+    assert_eq!(body(&server, "/query")?, "none none none none");
+    assert_eq!(body(&server, "/query?page=2")?, "2 2 none 2");
     Ok(())
 }
 

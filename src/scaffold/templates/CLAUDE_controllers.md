@@ -93,7 +93,7 @@ globals so you don't have to dig:
 | `params`              | Merged route + query + JSON body (= `req["all"]`). Most common.|
 | `params["id"]`        | Path segment from `/posts/:id`.                                |
 | `req["json"]`         | Parsed JSON body (when the request had one).                   |
-| `req["query"]`        | Just the URL query string params.                              |
+| `req["query"]`        | Just the URL query string params. `{}` when there are none.    |
 | `req["headers"]`      | Lowercased header hash. `req["headers"]["user-agent"]`.        |
 | `req["method"]`       | `"GET"`, `"POST"`, ...                                          |
 | `req["path"]`         | Request path.                                                   |

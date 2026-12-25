@@ -1324,8 +1324,10 @@ pub fn build_request_hash(
 }
 
 /// Build a request hash with parsed body data.
-/// Skips inserting Null/empty fields to reduce allocations — missing keys
-/// return Null on access anyway (via StrKey lookup in template engine).
+/// `params`, `query`, `all` and `cookies` are always hashes, empty when the
+/// request has none, so `req["query"]["page"]` is nil and not an error. The
+/// other fields are left out when there is nothing to put in them: a missing
+/// key reads as nil.
 ///
 /// `headers` arrives as ready-made `HashPairs` (built straight off the wire,
 /// no intermediate `HashMap` pass) and `cookies` as an already-parsed
@@ -1333,9 +1335,8 @@ pub fn build_request_hash(
 /// the caller, which also derives the session ID from the same parse.
 ///
 /// Returns `(request_hash, all_params)`: `all_params` is the same `Value`
-/// inserted under `"all"` (or `None` when every source was empty), handed
-/// back so the caller can publish the `params` global without re-probing
-/// the request hash by string key.
+/// inserted under `"all"`, handed back so the caller can publish the `params`
+/// global without re-probing the request hash by string key.
 ///
 /// `peer_ip` is the actual TCP peer address as a string (no port). Empty
 /// string when called from a non-server context (e.g. test harness).
@@ -1350,26 +1351,17 @@ pub fn build_request_hash_with_parsed(
     body: impl Into<SoliStr>,
     parsed: ParsedBody,
     peer_ip: &str,
-) -> (Value, Option<Value>) {
+) -> (Value, Value) {
     let body = body.into();
-    // Build sub-hashes only when non-empty (avoids Rc allocation for empty maps)
-    let params_value = if params.is_empty() {
-        None
-    } else {
-        let mut map = HashPairs::with_capacity(params.len());
-        for (k, v) in params {
-            map.insert(HashKey::String(k.into()), Value::String(v.into()));
-        }
-        Some(Value::Hash(Rc::new(RefCell::new(map))))
-    };
+    let mut route_pairs = HashPairs::with_capacity(params.len());
+    for (k, v) in params {
+        route_pairs.insert(HashKey::String(k.into()), Value::String(v.into()));
+    }
+    let route_params = Rc::new(RefCell::new(route_pairs));
 
     // Ordered pairs → nested hash: bracket keys (`filter[status]`, `tags[]`)
     // nest the same way form bodies do.
-    let query_value = if query.is_empty() {
-        None
-    } else {
-        Some(Value::Hash(Rc::new(RefCell::new(nest_query_pairs(query)))))
-    };
+    let query_params = Rc::new(RefCell::new(nest_query_pairs(query)));
 
     // Cookies were parsed once by the caller; always a hash (never Null) so
     // callers can safely index into it.
@@ -1382,43 +1374,23 @@ pub fn build_request_hash_with_parsed(
         Some(Value::Hash(Rc::new(RefCell::new(headers))))
     };
 
-    // Unified `params` / `req["all"]`. When only one source is present, reuse
-    // that hash (same Rc) instead of cloning every key into a new map.
-    let has_body_params = parsed
-        .json
-        .as_ref()
-        .is_some_and(|v| matches!(v, Value::Hash(_)))
-        || parsed
-            .form
-            .as_ref()
-            .is_some_and(|v| matches!(v, Value::Hash(_)));
-    let all_value = unified_params_value(&params_value, &query_value, &parsed, has_body_params);
+    let all_value = unified_params_value(&route_params, &query_params, &parsed);
 
-    // Build request hash — only insert fields that have data
-    // (missing keys return Null on access via StrKey lookup)
     let request_pairs: HashPairs = {
         let keys = request_keys();
         // Count how many fields we'll actually insert
-        // cookies is always present (defaults to empty hash)
-        let capacity = 3 // method + path + cookies are always present
-            + if params_value.is_some() { 1 } else { 0 }
-            + if query_value.is_some() { 1 } else { 0 }
+        let capacity = 6 // method, path, params, query, all and cookies: always
             + if header_value.is_some() { 1 } else { 0 }
             + if !body.is_empty() { 1 } else { 0 }
             + if parsed.json.is_some() { 1 } else { 0 }
             + if parsed.form.is_some() { 1 } else { 0 }
             + if parsed.files.is_some() { 1 } else { 0 }
-            + if all_value.is_some() { 1 } else { 0 }
             + if !peer_ip.is_empty() { 1 } else { 0 };
         let mut map = HashPairs::with_capacity(capacity);
         map.insert(keys.method.clone(), Value::String(method.into()));
         map.insert(keys.path.clone(), Value::String(path.into()));
-        if let Some(v) = params_value {
-            map.insert(keys.params.clone(), v);
-        }
-        if let Some(v) = query_value {
-            map.insert(keys.query.clone(), v);
-        }
+        map.insert(keys.params.clone(), Value::Hash(route_params));
+        map.insert(keys.query.clone(), Value::Hash(query_params));
         if let Some(v) = header_value {
             map.insert(keys.headers.clone(), v);
         }
@@ -1434,9 +1406,7 @@ pub fn build_request_hash_with_parsed(
         if let Some(files) = parsed.files {
             map.insert(keys.files.clone(), files);
         }
-        if let Some(ref v) = all_value {
-            map.insert(keys.all.clone(), v.clone());
-        }
+        map.insert(keys.all.clone(), all_value.clone());
         if !peer_ip.is_empty() {
             map.insert(keys.remote_addr.clone(), Value::String(peer_ip.into()));
         }
@@ -1447,49 +1417,26 @@ pub fn build_request_hash_with_parsed(
     (Value::Hash(Rc::new(RefCell::new(request_pairs))), all_value)
 }
 
-/// `req["all"]` / the `params` global: same Rc as route or query when that
-/// is the only source; a merged map only when two sources actually collide.
+/// `req["all"]` / the `params` global: the hash of the route or of the query
+/// itself (same Rc) when the other sources are empty, instead of cloning every
+/// key into a new map; a merged map when two sources meet.
 fn unified_params_value(
-    params_value: &Option<Value>,
-    query_value: &Option<Value>,
-    parsed: &ParsedBody,
-    has_body_params: bool,
-) -> Option<Value> {
-    if !has_body_params {
-        return match (params_value, query_value) {
-            (None, None) => None,
-            (Some(p), None) => Some(p.clone()),
-            (None, Some(q)) => Some(q.clone()),
-            (Some(_), Some(_)) => Some(merge_unified_params(params_value, query_value, parsed)),
-        };
-    }
-    Some(merge_unified_params(params_value, query_value, parsed))
-}
-
-fn merge_unified_params(
-    params_value: &Option<Value>,
-    query_value: &Option<Value>,
+    route_params: &Rc<RefCell<HashPairs>>,
+    query_params: &Rc<RefCell<HashPairs>>,
     parsed: &ParsedBody,
 ) -> Value {
-    let params_ref = params_value.as_ref().and_then(|v| {
-        if let Value::Hash(h) = v {
-            Some(h.borrow())
-        } else {
-            None
-        }
-    });
-    let query_ref = query_value.as_ref().and_then(|v| {
-        if let Value::Hash(h) = v {
-            Some(h.borrow())
-        } else {
-            None
-        }
-    });
-    let empty_map = HashPairs::default();
-    let params_map = params_ref.as_deref().unwrap_or(&empty_map);
-    let query_map = query_ref.as_deref().unwrap_or(&empty_map);
+    let is_hash = |body: &Option<Value>| matches!(body, Some(Value::Hash(_)));
+    let has_body_params = is_hash(&parsed.json) || is_hash(&parsed.form);
+    if !has_body_params && query_params.borrow().is_empty() {
+        return Value::Hash(route_params.clone());
+    }
+    if !has_body_params && route_params.borrow().is_empty() {
+        return Value::Hash(query_params.clone());
+    }
     Value::Hash(Rc::new(RefCell::new(build_unified_params_refs(
-        params_map, query_map, parsed,
+        &route_params.borrow(),
+        &query_params.borrow(),
+        parsed,
     ))))
 }
 
@@ -2504,7 +2451,6 @@ mod nested_param_tests {
             ParsedBody::default(),
             "",
         );
-        let all = all.expect("all");
         let Value::Hash(req_h) = req else {
             panic!("req")
         };
@@ -2538,9 +2484,31 @@ mod nested_param_tests {
             ParsedBody::default(),
             "",
         );
-        let all = all.expect("all");
         assert_eq!(as_str(&get(&all, "id")), "42");
         assert_eq!(as_str(&get(&all, "q")), "hello");
+    }
+
+    /// `req["query"]["page"]`, as the docs write it, on a URL without a query.
+    #[test]
+    fn a_request_without_params_has_empty_hashes_to_read_them_from() {
+        let (req, all) = build_request_hash_with_parsed(
+            "GET",
+            "/",
+            HashMap::new(),
+            vec![],
+            HashPairs::default(),
+            crate::interpreter::value::empty_hash(),
+            "",
+            ParsedBody::default(),
+            "",
+        );
+        for field in ["params", "query", "all"] {
+            let Value::Hash(pairs) = get(&req, field) else {
+                panic!("req[{field:?}] is not a hash")
+            };
+            assert!(pairs.borrow().is_empty(), "{field}");
+        }
+        assert!(matches!(all, Value::Hash(_)));
     }
 }
 

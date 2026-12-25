@@ -142,16 +142,12 @@ pub(super) async fn intake(
         }
         // Claim the memory *before* buffering, not after: the point is to stop
         // many connections each collecting their own body. Only a first slice
-        // is claimed here — the declared length when it is small, at most
-        // `INITIAL_BODY_RESERVATION` — and `read_body` grows the claim as bytes
-        // actually arrive. Reserving the whole cap for every chunked upload
-        // (which declares no length) let sixteen idle connections exhaust the
-        // default budget and 503 every other POST; a declared-but-never-sent
-        // `Content-Length` did the same.
-        let want = declared_content_length
-            .unwrap_or(INITIAL_BODY_RESERVATION)
-            .min(INITIAL_BODY_RESERVATION)
-            .min(max_body);
+        // is claimed here — see `first_slice` — and `read_body` grows the claim
+        // as bytes actually arrive. Reserving the whole cap for every chunked
+        // upload (which declares no length) let sixteen idle connections
+        // exhaust the default budget and 503 every other POST; a
+        // declared-but-never-sent `Content-Length` did the same.
+        let want = first_slice(declared_content_length, max_body);
         // Charged to this client's share as well as to the whole, so one client
         // cannot hold the entire budget and 503 everyone else.
         let client = forwarded_client_ip(peer_ip, &headers);
@@ -330,11 +326,24 @@ pub(super) async fn intake(
     })
 }
 
-/// The first slice of the in-flight body budget a request claims before any
-/// of its body has arrived. Small bodies (the declared length, when it is
-/// below this) claim exactly what they are; anything larger grows its claim as
-/// bytes arrive, so a connection that sends nothing holds almost nothing.
+/// The most a request that declares its length claims of the in-flight body
+/// budget before any of its body has arrived. Anything larger grows its claim
+/// as bytes arrive, so a connection that sends nothing holds almost nothing.
 const INITIAL_BODY_RESERVATION: usize = 64 * 1024;
+
+/// The same for a chunked body, whose length nobody knows yet. Small: at 64 KiB
+/// each, 512 clients that had sent two bytes — or none — held a client's whole
+/// share, and behind a proxy without trust proxy that share is everyone's.
+const CHUNKED_BODY_RESERVATION: usize = 1024;
+
+/// What a request claims of the body budget before its body is read.
+fn first_slice(declared: Option<usize>, max_body: usize) -> usize {
+    declared
+        .map_or(CHUNKED_BODY_RESERVATION, |declared| {
+            declared.min(INITIAL_BODY_RESERVATION)
+        })
+        .min(max_body)
+}
 
 /// The client a request comes from, for the per-client shares: the body
 /// budget and the WebSocket admission cap.
@@ -555,6 +564,9 @@ where
             first = Some(data);
         }
     }
+    // The claim was a guess (the first slice of a chunked body, the last
+    // doubling): from here to the response, the body is charged for its size.
+    reservation.shrink_to(received);
     Ok(match (buffer, first) {
         (Some(buf), _) => buf.freeze(),
         (None, Some(only)) => only,
@@ -1143,8 +1155,30 @@ mod read_body_tests {
         let (outcome, reserved) = read(body, 1024, Duration::from_secs(5));
         let bytes = outcome.expect("body reads");
         assert_eq!(&bytes[..], b"hello chunked world");
-        assert!(reserved >= bytes.len());
-        assert!(reserved <= 1024, "never more than the cap");
+        assert_eq!(reserved, bytes.len());
+    }
+
+    /// What is held once the body is in is its size, not the slice claimed
+    /// before it came; an empty body holds nothing.
+    #[test]
+    fn a_small_body_gives_back_what_it_did_not_use() {
+        for (chunks, size) in [(&["ok"][..], 2), (&[][..], 0)] {
+            let body = StreamBody::new(stream::iter(frames(chunks)));
+            let (outcome, reserved) = read(body, 1024, Duration::from_secs(5));
+            assert_eq!(outcome.expect("body reads").len(), size);
+            assert_eq!(reserved, size);
+        }
+    }
+
+    #[test]
+    fn a_body_of_unknown_length_claims_little_before_it_comes() {
+        assert_eq!(first_slice(None, 8 << 20), CHUNKED_BODY_RESERVATION);
+        assert_eq!(first_slice(Some(2), 8 << 20), 2);
+        assert_eq!(
+            first_slice(Some(5 << 20), 8 << 20),
+            INITIAL_BODY_RESERVATION
+        );
+        assert_eq!(first_slice(None, 10), 10);
     }
 
     fn gzipped(bytes: &[u8]) -> std::io::Result<Bytes> {
