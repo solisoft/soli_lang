@@ -439,12 +439,15 @@ fn append_order_limit(
     params: &mut Vec<SqlBind>,
     q: &ColumnQuery,
 ) -> Result<(), String> {
+    // Qualified with the table: a bare name binds to the output column, which
+    // `select_expr` casts to text for a number, and "9" sorts after "50".
+    let table = d.quote_ident(&q.schema.table)?;
     let mut order: Vec<String> = Vec::new();
     for (field, desc) in q.order_criteria() {
         let col = resolve_col(&q.schema, field)?;
         let quoted = d.quote_ident(&col.name)?;
         let dir = if desc { "DESC" } else { "ASC" };
-        order.push(format!("{quoted} {dir}"));
+        order.push(format!("{table}.{quoted} {dir}"));
     }
     if !order.is_empty() {
         sql.push_str(&format!(" ORDER BY {}", order.join(", ")));
@@ -1209,7 +1212,11 @@ mod tests {
         q.limit = Some(10);
         q.offset = Some(20);
         let c = compile_select_cols(Dialect::Postgres, &q).unwrap();
-        assert!(c.sql.contains("ORDER BY \"created_at\" DESC"), "{}", c.sql);
+        assert!(
+            c.sql.contains("ORDER BY \"orders\".\"created_at\" DESC"),
+            "{}",
+            c.sql
+        );
         // LIMIT/OFFSET binds are i64, cast like any other integer bind.
         assert!(
             c.sql.contains("LIMIT $1::bigint OFFSET $2::bigint"),
@@ -1217,6 +1224,36 @@ mod tests {
             c.sql
         );
         assert_eq!(c.params, vec![SqlBind::I64(10), SqlBind::I64(20)]);
+    }
+
+    #[test]
+    fn order_by_sorts_on_the_column_not_the_text_alias() {
+        // `"id"` alone names the SELECT list's text, where "9" > "50".
+        let mut q = query();
+        q.order_field = Some("total".into());
+        q.order_desc = true;
+        q.order_more = vec![("_key".into(), false)];
+        for (d, select, order) in [
+            (
+                Dialect::Postgres,
+                r#""id"::text AS "id""#,
+                r#" ORDER BY "orders"."total" DESC, "orders"."id" ASC"#,
+            ),
+            (
+                Dialect::Mysql,
+                "CAST(`id` AS CHAR) AS `id`",
+                " ORDER BY `orders`.`total` DESC, `orders`.`id` ASC",
+            ),
+            (
+                Dialect::Sqlite,
+                r#"CAST("id" AS TEXT) AS "id""#,
+                r#" ORDER BY "orders"."total" DESC, "orders"."id" ASC"#,
+            ),
+        ] {
+            let c = compile_select_cols(d, &q).unwrap();
+            assert!(c.sql.contains(select), "{d:?}: {}", c.sql);
+            assert!(c.sql.ends_with(order), "{d:?}: {}", c.sql);
+        }
     }
 
     #[test]

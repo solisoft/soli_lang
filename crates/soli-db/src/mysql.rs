@@ -2089,6 +2089,17 @@ mod integration_tests {
         });
     }
 
+    #[test]
+    fn column_mode_sorts_numbers_as_numbers_when_mysql_available() {
+        with_mysql(|| {
+            if let Err(e) = ensure_connected() {
+                crate::skip_unless_required(&format!("mysql pool: {e}"));
+                return;
+            }
+            assert_eq!(super::super::columns::numbers_sort_as_numbers(), Ok(()));
+        });
+    }
+
     /// A write inside a transaction must not commit it: MySQL commits before
     /// any CREATE TABLE, so the table check has to come first.
     #[test]

@@ -3196,6 +3196,17 @@ mod column_integration_tests {
     }
 
     #[test]
+    fn column_mode_sorts_numbers_as_numbers() {
+        with_pg(|| {
+            if let Err(e) = ensure_connected() {
+                crate::skip_unless_required(&format!("postgres pool: {e}"));
+                return;
+            }
+            assert_eq!(super::super::columns::numbers_sort_as_numbers(), Ok(()));
+        });
+    }
+
+    #[test]
     fn filters_order_count_exists_and_aggregates() {
         with_pg(|| {
             if !setup_table() {

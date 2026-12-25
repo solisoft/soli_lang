@@ -258,3 +258,71 @@ print(Article.includes_count("tags").includes_count("notes").order("title", "asc
     );
     assert_eq!(lines, ["[[2, 3], [0, 0]]"]);
 }
+
+/// The numbers of a `table "…"` model are read as text. A sort used that text,
+/// so `9` came before `50`, and with a limit the query answered other rows.
+#[test]
+#[cfg(feature = "sqlite")]
+fn every_ordered_read_of_a_column_table_sorts_numbers_as_numbers(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let conn = rusqlite::Connection::open(dir.path().join("app.sqlite3"))?;
+    conn.execute_batch(
+        "CREATE TABLE authors(id INTEGER PRIMARY KEY, name TEXT);
+         CREATE TABLE posts(id INTEGER PRIMARY KEY, author_id INTEGER, price DECIMAL(10,2), ratio REAL);
+         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 50)
+         INSERT INTO posts SELECT i, 1 + i % 12, i * 1.5, i * 0.5 FROM n;
+         INSERT INTO authors SELECT id, 'a' || id FROM posts WHERE id <= 12;",
+    )?;
+    drop(conn);
+    let lines = sqlite_script(
+        dir.path(),
+        r#"
+class Author < Model
+  table "authors"
+  has_many("posts")
+end
+class Post < Model
+  table "posts"
+  belongs_to("author")
+end
+def ids(rows)
+  rows.map { |row| row.id }
+end
+print(ids(Post.order("id", "desc").limit(6).all))
+print(ids(Post.order("id", "asc").limit(6).all))
+print(ids(Post.order("price", "desc").limit(3).all))
+print(ids(Post.order("ratio", "desc").limit(3).all))
+print([Post.order("id", "desc").first.id, Post.order("id", "asc").last.id])
+print(Post.first_by("author_id", 10).id)
+print(ids(Post.order("id", "asc").paginate(page: 2, per: 5)["records"]))
+print(ids(Post.order("id", "asc").offset(47).all))
+print(ids(Post.order({"author_id": "desc", "id": "desc"}).limit(3).all))
+print(ids(Author.find(10).posts.order("id", "desc").all))
+print(ids(Post.where({"author_id": 10}).order("id", "asc").all))
+print(ids(Post.includes("author").order("id", "desc").limit(3).all))
+print(ids(Author.join("posts").order("id", "desc").limit(3).all))
+print(Post.select("ratio").order("id", "desc").limit(2).all.map { |row| row.ratio })
+"#,
+    );
+    assert_eq!(
+        lines,
+        [
+            "[50, 49, 48, 47, 46, 45]",
+            "[1, 2, 3, 4, 5, 6]",
+            "[50, 49, 48]",
+            "[50, 49, 48]",
+            "[50, 50]",
+            "9",
+            "[6, 7, 8, 9, 10]",
+            "[48, 49, 50]",
+            "[47, 35, 23]",
+            "[45, 33, 21, 9]",
+            "[9, 21, 33, 45]",
+            "[50, 49, 48]",
+            "[12, 11, 10]",
+            "[25, 24.5]",
+        ]
+    );
+    Ok(())
+}

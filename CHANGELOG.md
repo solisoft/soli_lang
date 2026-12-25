@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+Queries that sort numbers sort them as numbers on every SQL adapter.
+
+### Fixes
+
+- **A model with real columns sorts its numbers as numbers.** On a `table "…"` model, `.order("id", "desc").limit(6)` could answer `[9, 8, 7, 6, 50, 5]`: SQLite, Postgres and MySQL sorted the text of the number. `.first`, `.last`, `first_by`, `.paginate`, relations and sorts on several columns gave the wrong rows the same way, for whole numbers, decimals and floats. [Column-aware models](https://soli.solisoft.net/docs/database/multi-database#columns)
+- **A grouped query sorts its groups by their numbers.** On documents, `.group_by("price").order("price")` put `10` before `9` on Postgres and MySQL, and so did a sort on a `min` or a `max` on MySQL. [Where the adapters answer differently](https://soli.solisoft.net/docs/database/multi-database#differences)
+
 ## [3.10.0] - 2026-12-25
 
 `soli serve` answers more requests per second on machines with many cores.
