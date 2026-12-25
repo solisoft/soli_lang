@@ -221,14 +221,7 @@ fn check_workbook_size(file: &mut File, op: &str, path: &str) -> Result<(), Stri
             op, path, len, max
         ));
     }
-    let inflated = guard_parser(op, || {
-        let archive = zip::ZipArchive::new(&mut *file)
-            .map_err(|e| format!("{}() {} is not an xlsx workbook: {}", op, path, e))?;
-        // `None` when the total does not fit the type: over any cap.
-        Ok(archive
-            .decompressed_size()
-            .map_or(u64::MAX, |size| u64::try_from(size).unwrap_or(u64::MAX)))
-    })?;
+    let inflated = inflated_size(file, op, path)?;
     let max_inflated = max_inflated_workbook_bytes();
     if inflated > max_inflated {
         return Err(format!(
@@ -239,6 +232,26 @@ fn check_workbook_size(file: &mut File, op: &str, path: &str) -> Result<(), Stri
     file.seek(SeekFrom::Start(0))
         .map_err(|e| format!("{}() cannot read {}: {}", op, path, e))?;
     Ok(())
+}
+
+/// The size of every part of the workbook once inflated, from the zip's central
+/// directory.
+///
+/// Added up here: `ZipArchive::decompressed_size` answers `None` as soon as one
+/// part has its size written after it (a data descriptor), which is how
+/// LibreOffice and Google Sheets write every part. The directory has the size
+/// either way.
+fn inflated_size(file: &mut File, op: &str, path: &str) -> Result<u64, String> {
+    guard_parser(op, || {
+        let archive = zip::ZipArchive::new(file)
+            .map_err(|e| format!("{}() {} is not an xlsx workbook: {}", op, path, e))?;
+        (0..archive.len()).try_fold(0u64, |total, part| {
+            let part = archive
+                .by_index_data(part)
+                .map_err(|e| format!("{}() cannot read {}: {}", op, path, e))?;
+            Ok(total.saturating_add(part.size()))
+        })
+    })
 }
 
 /// Run a parsing step, turning a panic inside the zip or spreadsheet parser
@@ -1230,6 +1243,25 @@ mod tests {
             read_rows("empty", "", 1)?,
             Value::Array(Rc::new(RefCell::new(Vec::new())))
         );
+        Ok(())
+    }
+
+    /// The inflated cap holds for a workbook whose parts have their size after
+    /// them, as LibreOffice writes them, and the size told is the real one.
+    #[test]
+    fn a_streamed_workbook_is_measured_from_its_directory() -> Result<(), String> {
+        let text = |e: &dyn std::fmt::Display| e.to_string();
+        let mut archive = zip::ZipWriter::new_stream(Vec::new());
+        for part in ["xl/workbook.xml", "xl/worksheets/sheet1.xml"] {
+            archive
+                .start_file(part, zip::write::SimpleFileOptions::default())
+                .map_err(|e| text(&e))?;
+            archive.write_all(&[b' '; 1000]).map_err(|e| text(&e))?;
+        }
+        let bytes = archive.finish().map_err(|e| text(&e))?.into_inner();
+        let mut file = tempfile::tempfile().map_err(|e| text(&e))?;
+        file.write_all(&bytes).map_err(|e| text(&e))?;
+        assert_eq!(inflated_size(&mut file, "excel", "streamed.xlsx")?, 2000);
         Ok(())
     }
 

@@ -19,6 +19,16 @@ describe("Spreadsheet") do
     end
   end
 
+  # Saved by LibreOffice, which writes the size of each part after it: it was
+  # refused as a workbook of 18446744073709551615 bytes.
+  test("a workbook saved by LibreOffice is read") do
+    path = "tests/fixtures/libreoffice.xlsx"
+    rows = Spreadsheet.excel(path)
+    assert_eq(rows.map { |row| row["nom"] }, ["Alpha", "Bêta"])
+    assert_eq(rows.map { |row| row["taux"] }, [0.94, 3.0])
+    assert_eq(Spreadsheet.excel_sheets(path).values, [rows])
+  end
+
   test("invalid CSV never loses a header or an extra cell silently") do
     assert_raises("duplicate column") do
       Spreadsheet.csv("id,id\n1,2")
