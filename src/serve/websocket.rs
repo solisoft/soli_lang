@@ -9,10 +9,9 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use serde::{Deserialize, Serialize};
-use tokio::sync::Mutex as AsyncMutex;
 use tungstenite::Message;
 use uuid::Uuid;
 
@@ -415,26 +414,69 @@ impl WsRateLimiter {
     }
 }
 
+/// Take one of the registry's locks, whoever panicked while holding it.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+type ConnectionPart = HashMap<Uuid, WebSocketConnection>;
+
+/// How many parts the table of connections is split into, each behind a lock
+/// of its own.
+const CONNECTION_PARTS: usize = 64;
+
+/// The connections by id, in parts. A broadcast to every socket copies as many
+/// outboxes: the sockets that open and close meanwhile wait for one part of
+/// that copy, not for the whole.
+struct Connections(Box<[Mutex<ConnectionPart>]>);
+
+impl Connections {
+    fn new() -> Self {
+        Self((0..CONNECTION_PARTS).map(|_| Mutex::default()).collect())
+    }
+
+    /// The part that has `id`, or would. Ids are random, first byte included.
+    fn part_of(&self, id: &Uuid) -> MutexGuard<'_, ConnectionPart> {
+        lock(&self.0[usize::from(id.as_bytes()[0]) % CONNECTION_PARTS])
+    }
+
+    /// Every part in turn. Drop one before asking for the next.
+    fn parts(&self) -> impl Iterator<Item = MutexGuard<'_, ConnectionPart>> {
+        self.0.iter().map(lock)
+    }
+
+    fn outbox(&self, id: &Uuid) -> Option<Outbox> {
+        self.part_of(id).get(id).map(|conn| conn.outbox.clone())
+    }
+}
+
 /// Registry for all active WebSocket connections.
+///
+/// Its locks are plain ones, although tokio's threads take them: what they
+/// cover is short, all in memory, and never holds an `.await` (clippy refuses
+/// that). An async mutex goes to the next in line, who has to be woken up
+/// first: with sockets opening and closing on many threads, all of them
+/// advanced one wake-up at a time, and the more threads the slower.
 #[derive(Clone)]
 pub struct WebSocketRegistry {
-    /// All connections indexed by their ID
-    connections: Arc<AsyncMutex<HashMap<Uuid, WebSocketConnection>>>,
+    /// All connections. Locked before `channels` whenever both are held.
+    connections: Arc<Connections>,
     /// Channels mapping channel name to connection IDs
-    channels: Arc<AsyncMutex<HashMap<String, HashSet<Uuid>>>>,
+    channels: Arc<Mutex<HashMap<String, HashSet<Uuid>>>>,
     /// Presence tracking: channel -> user_id -> UserPresence
-    room_presence: Arc<AsyncMutex<HashMap<String, HashMap<String, UserPresence>>>>,
+    room_presence: Arc<Mutex<HashMap<String, HashMap<String, UserPresence>>>>,
     /// Connection to presence mapping for cleanup: connection_id -> Vec<(channel, user_id)>
-    connection_presence: Arc<AsyncMutex<ConnectionPresenceMap>>,
+    /// Locked after `room_presence` whenever both are held.
+    connection_presence: Arc<Mutex<ConnectionPresenceMap>>,
     /// Counter for generating unique phx_ref values
     ref_counter: Arc<AtomicU64>,
     /// Other nodes' presence, by node, when a realtime bus is configured.
     /// Locked after `room_presence` whenever both are held.
-    remote_presence: Arc<AsyncMutex<HashMap<String, RemoteNode>>>,
+    remote_presence: Arc<Mutex<HashMap<String, RemoteNode>>>,
     /// Connections that missed a presence diff of a channel (their buffer
     /// was full when it was offered), and are owed that channel's whole
     /// state: see `offer_presence_diff`.
-    presence_owed: Arc<AsyncMutex<HashSet<(Uuid, String)>>>,
+    presence_owed: Arc<Mutex<HashSet<(Uuid, String)>>>,
 }
 
 impl Default for WebSocketRegistry {
@@ -447,13 +489,13 @@ impl WebSocketRegistry {
     /// Create a new empty registry.
     pub fn new() -> Self {
         Self {
-            connections: Arc::new(AsyncMutex::new(HashMap::new())),
-            channels: Arc::new(AsyncMutex::new(HashMap::new())),
-            room_presence: Arc::new(AsyncMutex::new(HashMap::new())),
-            connection_presence: Arc::new(AsyncMutex::new(HashMap::new())),
+            connections: Arc::new(Connections::new()),
+            channels: Arc::default(),
+            room_presence: Arc::default(),
+            connection_presence: Arc::default(),
             ref_counter: Arc::new(AtomicU64::new(1)),
-            remote_presence: Arc::new(AsyncMutex::new(HashMap::new())),
-            presence_owed: Arc::new(AsyncMutex::new(HashSet::new())),
+            remote_presence: Arc::default(),
+            presence_owed: Arc::default(),
         }
     }
 
@@ -471,22 +513,26 @@ impl WebSocketRegistry {
 
     /// Register a new connection.
     pub async fn register(&self, connection: WebSocketConnection) {
-        let mut connections = self.connections.lock().await;
-        connections.insert(connection.id, connection);
+        let id = connection.id;
+        self.connections.part_of(&id).insert(id, connection);
     }
 
     /// Unregister a connection and clean up channel subscriptions.
     pub async fn unregister(&self, id: &Uuid) {
-        let mut connections = self.connections.lock().await;
-        if let Some(conn) = connections.remove(id) {
-            // Remove from all channels
-            let mut channels = self.channels.lock().await;
-            for channel in &conn.channels {
-                if let Some(set) = channels.get_mut(channel) {
-                    set.remove(id);
-                    if set.is_empty() {
-                        channels.remove(channel);
-                    }
+        let mut connections = self.connections.part_of(id);
+        let Some(conn) = connections.remove(id) else {
+            return;
+        };
+        if conn.channels.is_empty() {
+            return;
+        }
+        // Remove from all channels
+        let mut channels = lock(&self.channels);
+        for channel in &conn.channels {
+            if let Some(set) = channels.get_mut(channel) {
+                set.remove(id);
+                if set.is_empty() {
+                    channels.remove(channel);
                 }
             }
         }
@@ -494,23 +540,26 @@ impl WebSocketRegistry {
 
     /// Get a connection by ID.
     pub async fn get(&self, id: &Uuid) -> Option<WebSocketConnection> {
-        let connections = self.connections.lock().await;
-        connections.get(id).cloned()
+        self.connections.part_of(id).get(id).cloned()
     }
 
     /// Number of connections registered on this process.
     pub async fn connection_count(&self) -> usize {
-        self.connections.lock().await.len()
+        self.connections.parts().map(|part| part.len()).sum()
     }
 
     /// Ids of every connection registered on this process.
     pub async fn connection_ids(&self) -> Vec<Uuid> {
-        self.connections.lock().await.keys().cloned().collect()
+        let mut ids = Vec::new();
+        for part in self.connections.parts() {
+            ids.extend(part.keys());
+        }
+        ids
     }
 
     /// Get all connections in a channel.
     pub async fn get_channel_ids(&self, channel: &str) -> Vec<Uuid> {
-        let channels = self.channels.lock().await;
+        let channels = lock(&self.channels);
         if let Some(set) = channels.get(channel) {
             set.iter().cloned().collect()
         } else {
@@ -525,8 +574,8 @@ impl WebSocketRegistry {
     /// handler action to fan a frame out to "the connection's most recently
     /// joined room" without the handler having to name the channel.
     pub async fn most_recent_channel(&self, connection_id: &Uuid) -> Option<String> {
-        let connections = self.connections.lock().await;
-        connections
+        self.connections
+            .part_of(connection_id)
             .get(connection_id)
             .and_then(|conn| conn.channels.last().cloned())
     }
@@ -537,7 +586,7 @@ impl WebSocketRegistry {
     /// cleans the channel map from the connection's own list, so an id added
     /// after it ran (a join racing the disconnect) would stay there for good.
     pub async fn join_channel(&self, connection_id: &Uuid, channel: &str) {
-        let mut connections = self.connections.lock().await;
+        let mut connections = self.connections.part_of(connection_id);
         let Some(conn) = connections.get_mut(connection_id) else {
             return;
         };
@@ -545,21 +594,21 @@ impl WebSocketRegistry {
             conn.channels.push(channel.to_string());
         }
 
-        let mut channels = self.channels.lock().await;
+        let mut channels = lock(&self.channels);
         channels
             .entry(channel.to_string())
-            .or_insert_with(HashSet::new)
+            .or_default()
             .insert(*connection_id);
     }
 
     /// Remove a connection from a channel.
     pub async fn leave_channel(&self, connection_id: &Uuid, channel: &str) {
-        let mut connections = self.connections.lock().await;
+        let mut connections = self.connections.part_of(connection_id);
         if let Some(conn) = connections.get_mut(connection_id) {
             conn.channels.retain(|c| c != channel);
         }
 
-        let mut channels = self.channels.lock().await;
+        let mut channels = lock(&self.channels);
         if let Some(set) = channels.get_mut(channel) {
             set.remove(connection_id);
             if set.is_empty() {
@@ -572,13 +621,12 @@ impl WebSocketRegistry {
     // message is queued or set aside by `Outbox::send`, so one client that
     // stopped reading holds up neither the others of its room nor the task
     // that broadcasts. The outboxes are still cloned out (an `Arc` bump each)
-    // rather than used under the `connections` lock, which every join, leave
-    // and broadcast needs.
+    // rather than used under a lock that joins, leaves and broadcasts need.
 
     /// Send a message to a specific connection.
     #[allow(clippy::result_large_err)]
     pub async fn send_to(&self, id: &Uuid, message: &str) -> Result<(), tungstenite::Error> {
-        if let Some(outbox) = self.outbox(id).await {
+        if let Some(outbox) = self.connections.outbox(id) {
             if outbox.sender.is_closed() {
                 return Err(tungstenite::Error::ConnectionClosed);
             }
@@ -589,22 +637,17 @@ impl WebSocketRegistry {
 
     /// Send a binary frame to a specific connection, if it is still there.
     pub async fn send_binary(&self, id: &Uuid, bytes: Vec<u8>) {
-        if let Some(outbox) = self.outbox(id).await {
+        if let Some(outbox) = self.connections.outbox(id) {
             outbox.send(Message::Binary(bytes));
         }
     }
 
-    async fn outbox(&self, id: &Uuid) -> Option<Outbox> {
-        let connections = self.connections.lock().await;
-        connections.get(id).map(|conn| conn.outbox.clone())
-    }
-
     /// Broadcast a message to all connections.
     pub async fn broadcast_all(&self, message: &str) {
-        let outboxes: Vec<_> = {
-            let connections = self.connections.lock().await;
-            connections.values().map(|c| c.outbox.clone()).collect()
-        };
+        let mut outboxes = Vec::new();
+        for part in self.connections.parts() {
+            outboxes.extend(part.values().map(|conn| conn.outbox.clone()));
+        }
         let msg = Message::text(message);
         for outbox in outboxes {
             outbox.send(msg.clone());
@@ -614,13 +657,10 @@ impl WebSocketRegistry {
     /// Broadcast a message to all connections in a channel.
     pub async fn broadcast_to_channel(&self, channel: &str, message: &str) {
         let channel_ids = self.get_channel_ids(channel).await;
-        let outboxes: Vec<_> = {
-            let connections = self.connections.lock().await;
-            channel_ids
-                .iter()
-                .filter_map(|id| connections.get(id).map(|c| c.outbox.clone()))
-                .collect()
-        };
+        let outboxes: Vec<_> = channel_ids
+            .iter()
+            .filter_map(|id| self.connections.outbox(id))
+            .collect();
         let msg = Message::text(message);
         for outbox in outboxes {
             outbox.send(msg.clone());
@@ -637,13 +677,10 @@ impl WebSocketRegistry {
     /// (Self::settle_presence_owed) once it reads again.
     pub async fn offer_presence_diff(&self, channel: &str, message: &str) {
         let channel_ids = self.get_channel_ids(channel).await;
-        let outboxes: Vec<_> = {
-            let connections = self.connections.lock().await;
-            channel_ids
-                .iter()
-                .filter_map(|id| connections.get(id).map(|c| (*id, c.outbox.clone())))
-                .collect()
-        };
+        let outboxes: Vec<_> = channel_ids
+            .into_iter()
+            .filter_map(|id| Some((id, self.connections.outbox(&id)?)))
+            .collect();
         let msg = Message::text(message);
         let mut missed = Vec::new();
         for (id, outbox) in outboxes {
@@ -652,7 +689,7 @@ impl WebSocketRegistry {
             }
         }
         if !missed.is_empty() {
-            let mut owed = self.presence_owed.lock().await;
+            let mut owed = lock(&self.presence_owed);
             for id in missed {
                 owed.insert((id, channel.to_string()));
             }
@@ -664,7 +701,7 @@ impl WebSocketRegistry {
     /// Cheap when nobody is.
     pub async fn settle_presence_owed(&self) {
         let owed: Vec<(Uuid, String)> = {
-            let mut owed = self.presence_owed.lock().await;
+            let mut owed = lock(&self.presence_owed);
             if owed.is_empty() {
                 return;
             }
@@ -672,13 +709,12 @@ impl WebSocketRegistry {
         };
         let mut still = Vec::new();
         for (id, channel) in owed {
-            let outbox = {
-                let connections = self.connections.lock().await;
-                connections
-                    .get(&id)
-                    .filter(|c| c.channels.contains(&channel))
-                    .map(|c| c.outbox.clone())
-            };
+            let outbox = self
+                .connections
+                .part_of(&id)
+                .get(&id)
+                .filter(|conn| conn.channels.contains(&channel))
+                .map(|conn| conn.outbox.clone());
             // Gone, or no longer in the channel: nothing is owed.
             let Some(outbox) = outbox else {
                 continue;
@@ -695,8 +731,8 @@ impl WebSocketRegistry {
             // being owed any more. (Both locks: a remote update takes only
             // the second. `offer` never waits, so holding them is safe.)
             let full = {
-                let room_presence = self.room_presence.lock().await;
-                let remote = self.remote_presence.lock().await;
+                let room_presence = lock(&self.room_presence);
+                let remote = lock(&self.remote_presence);
                 let state = Self::build_presence_state(&Self::merged_channel(
                     &room_presence,
                     &remote,
@@ -709,13 +745,13 @@ impl WebSocketRegistry {
             }
         }
         if !still.is_empty() {
-            self.presence_owed.lock().await.extend(still);
+            lock(&self.presence_owed).extend(still);
         }
     }
 
     /// Close a specific connection.
     pub async fn close(&self, id: &Uuid, reason: &str) {
-        if let Some(outbox) = self.outbox(id).await {
+        if let Some(outbox) = self.connections.outbox(id) {
             let close_frame = tungstenite::protocol::CloseFrame {
                 code: tungstenite::protocol::frame::coding::CloseCode::Normal,
                 reason: std::borrow::Cow::Owned(reason.to_string()),
@@ -752,9 +788,9 @@ impl WebSocketRegistry {
             extra: meta,
         };
 
-        let mut room_presence = self.room_presence.lock().await;
+        let mut room_presence = lock(&self.room_presence);
         let remote_has_user = {
-            let remote = self.remote_presence.lock().await;
+            let remote = lock(&self.remote_presence);
             remote_has(&remote, channel, user_id)
         };
         let channel_presence = room_presence.entry(channel.to_string()).or_default();
@@ -771,7 +807,7 @@ impl WebSocketRegistry {
         user_presence.metas.push(presence_meta.clone());
 
         // Track connection -> (channel, user_id) mapping for cleanup
-        let mut conn_presence = self.connection_presence.lock().await;
+        let mut conn_presence = lock(&self.connection_presence);
         conn_presence
             .entry(*connection_id)
             .or_default()
@@ -787,7 +823,7 @@ impl WebSocketRegistry {
         connection_id: &Uuid,
         channel: &str,
     ) -> Option<(bool, PresenceMeta)> {
-        let mut room_presence = self.room_presence.lock().await;
+        let mut room_presence = lock(&self.room_presence);
 
         if let Some(channel_presence) = room_presence.get_mut(channel) {
             // Find which user this connection belongs to
@@ -818,7 +854,7 @@ impl WebSocketRegistry {
                 }
                 // The last connection of the user anywhere, not only here.
                 let was_last = local_empty && {
-                    let remote = self.remote_presence.lock().await;
+                    let remote = lock(&self.remote_presence);
                     !remote_has(&remote, channel, &user_id)
                 };
 
@@ -828,7 +864,7 @@ impl WebSocketRegistry {
                 }
 
                 // Remove from connection_presence mapping
-                let mut conn_presence = self.connection_presence.lock().await;
+                let mut conn_presence = lock(&self.connection_presence);
                 if let Some(entries) = conn_presence.get_mut(connection_id) {
                     entries.retain(|(c, _)| c != channel);
                     if entries.is_empty() {
@@ -851,18 +887,14 @@ impl WebSocketRegistry {
     ) -> Vec<(String, String, bool, PresenceMeta)> {
         let mut results = Vec::new();
 
-        // Get the list of (channel, user_id) pairs for this connection
-        let channels_to_untrack: Vec<(String, String)> = {
-            let conn_presence = self.connection_presence.lock().await;
-            conn_presence
-                .get(connection_id)
-                .cloned()
-                .unwrap_or_default()
-        };
+        // The (channel, user_id) pairs of this connection
+        let tracked = lock(&self.connection_presence)
+            .remove(connection_id)
+            .unwrap_or_default();
 
         // Untrack each one
-        for (channel, user_id) in channels_to_untrack {
-            let mut room_presence = self.room_presence.lock().await;
+        for (channel, user_id) in tracked {
+            let mut room_presence = lock(&self.room_presence);
 
             if let Some(channel_presence) = room_presence.get_mut(&channel) {
                 if let Some(user_presence) = channel_presence.get_mut(&user_id) {
@@ -878,7 +910,7 @@ impl WebSocketRegistry {
                             channel_presence.remove(&user_id);
                         }
                         let was_last = local_empty && {
-                            let remote = self.remote_presence.lock().await;
+                            let remote = lock(&self.remote_presence);
                             !remote_has(&remote, &channel, &user_id)
                         };
 
@@ -892,10 +924,6 @@ impl WebSocketRegistry {
             }
         }
 
-        // Clean up connection_presence entry
-        let mut conn_presence = self.connection_presence.lock().await;
-        conn_presence.remove(connection_id);
-
         results
     }
 
@@ -907,7 +935,7 @@ impl WebSocketRegistry {
         channel: &str,
         state: &str,
     ) -> Option<PresenceMeta> {
-        let mut room_presence = self.room_presence.lock().await;
+        let mut room_presence = lock(&self.room_presence);
 
         if let Some(channel_presence) = room_presence.get_mut(channel) {
             for user_presence in channel_presence.values_mut() {
@@ -962,8 +990,8 @@ impl WebSocketRegistry {
     /// Get all presences in a channel (grouped by user), across every node
     /// the realtime bus has heard from.
     pub async fn list_presence(&self, channel: &str) -> Vec<UserPresence> {
-        let room_presence = self.room_presence.lock().await;
-        let remote = self.remote_presence.lock().await;
+        let room_presence = lock(&self.room_presence);
+        let remote = lock(&self.remote_presence);
         Self::merged_channel(&room_presence, &remote, channel)
     }
 
@@ -983,7 +1011,7 @@ impl WebSocketRegistry {
 
     /// This process's own presence: what it tells the other nodes.
     pub async fn local_presence_snapshot(&self) -> PresenceSnapshot {
-        let room_presence = self.room_presence.lock().await;
+        let room_presence = lock(&self.room_presence);
         room_presence
             .iter()
             .map(|(channel, users)| {
@@ -1007,8 +1035,8 @@ impl WebSocketRegistry {
         user_id: &str,
         meta: PresenceMeta,
     ) -> Option<ChannelDiff> {
-        let room_presence = self.room_presence.lock().await;
-        let mut remote = self.remote_presence.lock().await;
+        let room_presence = lock(&self.room_presence);
+        let mut remote = lock(&self.remote_presence);
         let was_present =
             local_has(&room_presence, channel, user_id) || remote_has(&remote, channel, user_id);
         let metas = touch(&mut remote, node)
@@ -1031,7 +1059,7 @@ impl WebSocketRegistry {
         user_id: &str,
         meta: PresenceMeta,
     ) -> Option<ChannelDiff> {
-        let mut remote = self.remote_presence.lock().await;
+        let mut remote = lock(&self.remote_presence);
         let metas = touch(&mut remote, node)
             .channels
             .entry(channel.to_string())
@@ -1052,8 +1080,8 @@ impl WebSocketRegistry {
         user_id: &str,
         phx_ref: &str,
     ) -> Option<ChannelDiff> {
-        let room_presence = self.room_presence.lock().await;
-        let mut remote = self.remote_presence.lock().await;
+        let room_presence = lock(&self.room_presence);
+        let mut remote = lock(&self.remote_presence);
         let entry = touch(&mut remote, node);
         let users = entry.channels.get_mut(channel)?;
         let metas = users.get_mut(user_id)?;
@@ -1078,8 +1106,8 @@ impl WebSocketRegistry {
         node: &str,
         state: Option<PresenceSnapshot>,
     ) -> Vec<ChannelDiff> {
-        let room_presence = self.room_presence.lock().await;
-        let mut remote = self.remote_presence.lock().await;
+        let room_presence = lock(&self.room_presence);
+        let mut remote = lock(&self.remote_presence);
         let before: Vec<(String, String, Vec<PresenceMeta>)> = remote
             .get(node)
             .map(|n| flatten(&n.channels))
@@ -1138,7 +1166,7 @@ impl WebSocketRegistry {
         ttl: std::time::Duration,
     ) -> Vec<ChannelDiff> {
         let silent: Vec<String> = {
-            let remote = self.remote_presence.lock().await;
+            let remote = lock(&self.remote_presence);
             remote
                 .iter()
                 .filter(|(_, n)| now.saturating_duration_since(n.seen) >= ttl)
@@ -1154,7 +1182,7 @@ impl WebSocketRegistry {
 
     /// Record `node`'s connection count from its heartbeat.
     pub async fn note_remote_connections(&self, node: &str, connections: usize) {
-        let mut remote = self.remote_presence.lock().await;
+        let mut remote = lock(&self.remote_presence);
         touch(&mut remote, node).connections = connections;
     }
 
@@ -1162,26 +1190,23 @@ impl WebSocketRegistry {
     /// their last heartbeat.
     pub async fn cluster_connection_count(&self) -> usize {
         let local = self.connection_count().await;
-        let remote = self.remote_presence.lock().await;
+        let remote = lock(&self.remote_presence);
         local + remote.values().map(|node| node.connections).sum::<usize>()
     }
 
     /// How many other nodes this process holds presence for.
     pub async fn remote_nodes(&self) -> usize {
-        self.remote_presence.lock().await.len()
+        lock(&self.remote_presence).len()
     }
 
     /// Broadcast a message to all connections in a channel except one.
     pub async fn broadcast_to_channel_except(&self, channel: &str, message: &str, except: &Uuid) {
         let channel_ids = self.get_channel_ids(channel).await;
-        let outboxes: Vec<_> = {
-            let connections = self.connections.lock().await;
-            channel_ids
-                .iter()
-                .filter(|id| *id != except)
-                .filter_map(|id| connections.get(id).map(|c| c.outbox.clone()))
-                .collect()
-        };
+        let outboxes: Vec<_> = channel_ids
+            .iter()
+            .filter(|id| *id != except)
+            .filter_map(|id| self.connections.outbox(id))
+            .collect();
         let msg = Message::text(message);
         for outbox in outboxes {
             outbox.send(msg.clone());
@@ -1975,6 +2000,69 @@ mod tests {
         assert_eq!(registry.connection_ids().await, vec![second]);
     }
 
+    /// More sockets than the table has parts: a broadcast goes through all of
+    /// them.
+    #[tokio::test]
+    async fn a_broadcast_to_all_reaches_every_socket() {
+        let registry = WebSocketRegistry::new();
+        let mut clients = Vec::new();
+        for _ in 0..CONNECTION_PARTS * 3 {
+            let (tx, rx) = tokio::sync::mpsc::channel(8);
+            let socket = WebSocketConnection::new(Arc::new(tx));
+            registry.register(socket).await;
+            clients.push(rx);
+        }
+        assert_eq!(registry.connection_count().await, clients.len());
+
+        registry.broadcast_all("hello").await;
+        for client in &mut clients {
+            assert_eq!(text(client.try_recv().ok()).as_deref(), Some("hello"));
+        }
+    }
+
+    /// Sockets open, join, broadcast and close on several runtimes at once, as
+    /// under `soli serve`, which has one per worker. Every order of the locks
+    /// is taken against every other, and nothing is left behind.
+    #[test]
+    fn sockets_that_come_and_go_on_many_threads_leave_nothing() -> std::io::Result<()> {
+        const RUNTIMES: usize = 8;
+        const SOCKETS: usize = 200;
+        let runtimes = (0..RUNTIMES)
+            .map(|_| tokio::runtime::Builder::new_current_thread().build())
+            .collect::<std::io::Result<Vec<_>>>()?;
+        let registry = WebSocketRegistry::new();
+        let come_and_go = || async {
+            for _ in 0..SOCKETS {
+                let id = registered(&registry).await;
+                let user = id.to_string();
+                registry.join_channel(&id, "lobby").await;
+                registry.track(&id, "lobby", &user, HashMap::new()).await;
+                registry.set_presence(&id, "lobby", "away").await;
+                registry.offer_presence_diff("lobby", "diff").await;
+                registry.settle_presence_owed().await;
+                registry.broadcast_to_channel("lobby", "to the room").await;
+                registry.broadcast_all("to all").await;
+                assert!(registry.get_user_presence("lobby", &user).await.is_some());
+
+                let left = registry.untrack_all(&id).await;
+                assert_eq!(left.len(), 1);
+                assert!(registry.untrack_all(&id).await.is_empty());
+                registry.unregister(&id).await;
+            }
+        };
+        std::thread::scope(|scope| {
+            for runtime in &runtimes {
+                scope.spawn(|| runtime.block_on(come_and_go()));
+            }
+        });
+
+        assert!(registry.connections.parts().all(|part| part.is_empty()));
+        assert!(lock(&registry.channels).is_empty());
+        assert!(lock(&registry.room_presence).is_empty());
+        assert!(lock(&registry.connection_presence).is_empty());
+        Ok(())
+    }
+
     #[test]
     fn the_current_connection_is_scoped_to_the_guard() {
         assert_eq!(current_connection(), None);
@@ -2303,7 +2391,7 @@ mod tests {
         registry.offer_presence_diff("lobby", "diff 2").await;
         // Still not reading: it stays owed, and nothing waits.
         registry.settle_presence_owed().await;
-        assert_eq!(registry.presence_owed.lock().await.len(), 1);
+        assert_eq!(lock(&registry.presence_owed).len(), 1);
 
         // It reads again.
         match rx.try_recv().unwrap().unwrap() {
@@ -2315,14 +2403,14 @@ mod tests {
             Message::Text(text) => assert!(text.contains("presence_state"), "{text}"),
             other => panic!("unexpected frame: {other:?}"),
         }
-        assert!(registry.presence_owed.lock().await.is_empty());
+        assert!(lock(&registry.presence_owed).is_empty());
 
         // A connection that left the channel, or is gone, is owed nothing.
         registry.offer_presence_diff("lobby", "diff 3").await;
         registry.offer_presence_diff("lobby", "diff 4").await;
         registry.unregister(&id).await;
         registry.settle_presence_owed().await;
-        assert!(registry.presence_owed.lock().await.is_empty());
+        assert!(lock(&registry.presence_owed).is_empty());
     }
 
     #[tokio::test]

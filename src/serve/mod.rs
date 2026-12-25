@@ -3291,7 +3291,8 @@ fn handle_websocket_event(
 ) {
     use crate::interpreter::value::Value;
     use crate::serve::websocket::{
-        PresenceDiff, UserPresencePayload, WebSocketHandlerAction, WebSocketRegistry,
+        get_ws_registry, PresenceDiff, UserPresencePayload, WebSocketHandlerAction,
+        WebSocketRegistry,
     };
 
     // A socket event is a request as far as the per-request logs go: it never
@@ -3316,12 +3317,11 @@ fn handle_websocket_event(
 
     // Auto-untrack all presences on disconnect
     if data.event_type == "disconnect" {
-        let registry = crate::serve::websocket::get_ws_registry();
-        let registry_clone = registry.clone();
+        let registry = get_ws_registry();
         let tenant_id = crate::serve::tenant::current_id();
         runtime_handle.block_on(async move {
             // Untrack all presences for this connection
-            let untracked = registry_clone.untrack_all(&connection_id).await;
+            let untracked = registry.untrack_all(&connection_id).await;
 
             // Broadcast leave diffs for users whose last connection just left
             for (channel, user_id, was_last, meta) in untracked {
@@ -3339,9 +3339,7 @@ fn handle_websocket_event(
                         leaves,
                     };
                     let diff_msg = WebSocketRegistry::build_presence_diff(&diff);
-                    registry_clone
-                        .broadcast_to_channel(&channel, &diff_msg)
-                        .await;
+                    registry.broadcast_to_channel(&channel, &diff_msg).await;
                 }
             }
         });
@@ -3455,29 +3453,26 @@ fn handle_websocket_event(
 
     match call_result {
         Ok(result) => {
-            // Parse the handler result into actions
+            // Parse the handler result into actions. Those that need the
+            // registry ask for it themselves: a plain reply does without, and
+            // so writes nothing that the other workers are writing too.
             let action = WebSocketHandlerAction::from_value(&result);
-            let registry = crate::serve::websocket::get_ws_registry();
 
             // Process join action
             if let Some(ref channel) = action.join {
-                let registry_clone = registry.clone();
+                let registry = get_ws_registry();
                 let channel_clone = channel.clone();
                 runtime_handle.block_on(async move {
-                    registry_clone
-                        .join_channel(&connection_id, &channel_clone)
-                        .await;
+                    registry.join_channel(&connection_id, &channel_clone).await;
                 });
             }
 
             // Process leave action
             if let Some(ref channel) = action.leave {
-                let registry_clone = registry.clone();
+                let registry = get_ws_registry();
                 let channel_clone = channel.clone();
                 runtime_handle.block_on(async move {
-                    registry_clone
-                        .leave_channel(&connection_id, &channel_clone)
-                        .await;
+                    registry.leave_channel(&connection_id, &channel_clone).await;
                 });
             }
 
@@ -3506,19 +3501,17 @@ fn handle_websocket_event(
             // The room is resolved here, from this connection's own rooms;
             // the other processes receive it as a named channel.
             if let Some(ref msg) = action.broadcast_room {
-                let registry_clone = registry.clone();
+                let registry = get_ws_registry();
                 let msg_clone = msg.clone();
                 let join_channel = action.join.clone();
                 let tenant = crate::serve::tenant::current_id();
                 runtime_handle.block_on(async move {
                     let target = match join_channel {
                         Some(channel) => Some(channel),
-                        None => registry_clone.most_recent_channel(&connection_id).await,
+                        None => registry.most_recent_channel(&connection_id).await,
                     };
                     if let Some(channel) = target {
-                        registry_clone
-                            .broadcast_to_channel(&channel, &msg_clone)
-                            .await;
+                        registry.broadcast_to_channel(&channel, &msg_clone).await;
                         crate::serve::realtime::publish_for(
                             tenant,
                             crate::serve::realtime::Target::WsChannel { channel },
@@ -3544,10 +3537,10 @@ fn handle_websocket_event(
 
             // Process close action
             if let Some(ref reason) = action.close {
-                let registry_clone = registry.clone();
+                let registry = get_ws_registry();
                 let reason_clone = reason.clone();
                 runtime_handle.block_on(async move {
-                    registry_clone.close(&connection_id, &reason_clone).await;
+                    registry.close(&connection_id, &reason_clone).await;
                 });
             }
 
@@ -3557,11 +3550,11 @@ fn handle_websocket_event(
                 let user_id = track_meta.get("user_id").cloned();
 
                 if let (Some(channel), Some(user_id)) = (channel, user_id) {
-                    let registry_clone = registry.clone();
+                    let registry = get_ws_registry();
                     let meta = track_meta.clone();
                     let tenant_id = crate::serve::tenant::current_id();
                     runtime_handle.block_on(async move {
-                        let (is_new_user, presence_meta) = registry_clone
+                        let (is_new_user, presence_meta) = registry
                             .track(&connection_id, &channel, &user_id, meta)
                             .await;
                         crate::serve::realtime::presence::announce_join(
@@ -3572,11 +3565,11 @@ fn handle_websocket_event(
                         );
 
                         // Get full presence state for the joining connection
-                        let presences = registry_clone.list_presence(&channel).await;
+                        let presences = registry.list_presence(&channel).await;
                         let state_msg = WebSocketRegistry::build_presence_state(&presences);
 
                         // Send full presence_state to the joining connection
-                        let _ = registry_clone.send_to(&connection_id, &state_msg).await;
+                        let _ = registry.send_to(&connection_id, &state_msg).await;
 
                         // If this is a new user (not just another tab), broadcast presence_diff
                         if is_new_user {
@@ -3594,7 +3587,7 @@ fn handle_websocket_event(
                             let diff_msg = WebSocketRegistry::build_presence_diff(&diff);
 
                             // Broadcast to all in channel except the joining connection
-                            registry_clone
+                            registry
                                 .broadcast_to_channel_except(&channel, &diff_msg, &connection_id)
                                 .await;
                         }
@@ -3604,12 +3597,12 @@ fn handle_websocket_event(
 
             // Process untrack action
             if let Some(ref channel) = action.untrack {
-                let registry_clone = registry.clone();
+                let registry = get_ws_registry();
                 let channel_clone = channel.clone();
                 let tenant_id = crate::serve::tenant::current_id();
                 runtime_handle.block_on(async move {
                     if let Some((was_last, meta)) =
-                        registry_clone.untrack(&connection_id, &channel_clone).await
+                        registry.untrack(&connection_id, &channel_clone).await
                     {
                         crate::serve::realtime::presence::announce_leave(
                             tenant_id,
@@ -3629,7 +3622,7 @@ fn handle_websocket_event(
                                     leaves,
                                 };
                                 let diff_msg = WebSocketRegistry::build_presence_diff(&diff);
-                                registry_clone
+                                registry
                                     .broadcast_to_channel(&channel_clone, &diff_msg)
                                     .await;
                             }
@@ -3644,10 +3637,10 @@ fn handle_websocket_event(
                 let state = presence_data.get("state").cloned();
 
                 if let (Some(channel), Some(state)) = (channel, state) {
-                    let registry_clone = registry.clone();
+                    let registry = get_ws_registry();
                     let tenant_id = crate::serve::tenant::current_id();
                     runtime_handle.block_on(async move {
-                        if let Some(updated_meta) = registry_clone
+                        if let Some(updated_meta) = registry
                             .set_presence(&connection_id, &channel, &state)
                             .await
                         {
@@ -3677,9 +3670,7 @@ fn handle_websocket_event(
                                     leaves: std::collections::HashMap::new(),
                                 };
                                 let diff_msg = WebSocketRegistry::build_presence_diff(&diff);
-                                registry_clone
-                                    .broadcast_to_channel(&channel, &diff_msg)
-                                    .await;
+                                registry.broadcast_to_channel(&channel, &diff_msg).await;
                             }
                         }
                     });

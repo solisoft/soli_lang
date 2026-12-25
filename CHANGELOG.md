@@ -2,10 +2,11 @@
 
 ## [Unreleased]
 
-Queries that sort numbers sort them as numbers on every SQL adapter.
+WebSockets that open and close no longer hold each other up, and queries sort numbers as numbers on every SQL adapter.
 
 ### Fixes
 
+- **Sockets that open or close at the same time waited for each other.** They took turns, and each turn had to wake a thread up. When 16,000 clients reconnect at once, after a deployment for instance, all of them now have an answer after 0.3 seconds instead of 4.6, with 16 workers on a Ryzen 9950X. Sockets that close after 10 messages exchange 1.3 million messages per second instead of 670,000. [WebSocket performance](https://soli.solisoft.net/docs/core-concepts/websockets#performance)
 - **A model with real columns sorts its numbers as numbers.** On a `table "…"` model, `.order("id", "desc").limit(6)` could answer `[9, 8, 7, 6, 50, 5]`: SQLite, Postgres and MySQL sorted the text of the number. `.first`, `.last`, `first_by`, `.paginate`, relations and sorts on several columns gave the wrong rows the same way, for whole numbers, decimals and floats. [Column-aware models](https://soli.solisoft.net/docs/database/multi-database#columns)
 - **A grouped query sorts its groups by their numbers.** On documents, `.group_by("price").order("price")` put `10` before `9` on Postgres and MySQL, and so did a sort on a `min` or a `max` on MySQL. [Where the adapters answer differently](https://soli.solisoft.net/docs/database/multi-database#differences)
 
