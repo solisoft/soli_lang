@@ -326,3 +326,69 @@ print(Post.select("ratio").order("id", "desc").limit(2).all.map { |row| row.rati
     );
     Ok(())
 }
+
+/// On a `table "…"` model each batch was the first one again, for ever, and a
+/// filter given to `join` or `includes` was looked up on the parent's table.
+#[test]
+#[cfg(feature = "sqlite")]
+fn batches_and_filtered_relations_of_a_column_table() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let conn = rusqlite::Connection::open(dir.path().join("app.sqlite3"))?;
+    conn.execute_batch(
+        "CREATE TABLE authors(id INTEGER PRIMARY KEY, name TEXT);
+         CREATE TABLE posts(id INTEGER PRIMARY KEY, author_id INTEGER, kind TEXT, price INTEGER);
+         INSERT INTO authors VALUES (1,'ada'),(2,'bob'),(9,'eve'),(10,'zoe'),(11,'max');
+         INSERT INTO posts VALUES (1,1,'a',5),(2,1,'b',50),(3,2,'a',7),(4,10,'b',9);",
+    )?;
+    drop(conn);
+    let lines = sqlite_script(
+        dir.path(),
+        r#"
+class Author < Model
+  table "authors"
+  has_many("posts")
+end
+class Post < Model
+  table "posts"
+  belongs_to("author")
+end
+seen = []
+Author.find_each(fn(a) {
+  seen.push(a.id)
+  throw "endless" if seen.length > 9
+}, {"batch_size": 2})
+print(seen)
+sizes = []
+Author.where({"name": {"ne": "bob"}}).in_batches(fn(rows) {
+  sizes.push(rows.map { |a| a.id })
+  throw "endless" if sizes.length > 9
+}, {"batch_size": 2})
+print(sizes)
+def names(rows)
+  rows.map { |a| a.name }
+end
+print(names(Author.join("posts", {"kind": "b"}).order("id").all))
+print(names(Author.join("posts", {"price": {"gt": 6}}).where({"name": {"ne": "zoe"}}).order("id").all))
+print(Author.join("posts", {"kind": "a"}).count)
+print(Author.includes("posts", {"kind": "a"}).order("id").all.map { |a| a["posts"].length })
+print(Author.includes("posts", {"price": {"gte": 9}}).order("id").all.map { |a| a["posts"].length })
+print(names(Author.join("posts", {"kind": "a"}).includes("posts", {"kind": "b"}).order("id").all))
+print(Author.join("posts", "doc.price > @p", {"p": 6}).all.length rescue "refused")
+"#,
+    );
+    assert_eq!(
+        lines,
+        [
+            "[1, 2, 9, 10, 11]",
+            "[[1, 9], [10, 11]]",
+            "[ada, zoe]",
+            "[ada, bob]",
+            "2",
+            "[1, 1, 0, 0, 0]",
+            "[1, 0, 0, 1, 0]",
+            "[ada, bob]",
+            "refused",
+        ]
+    );
+    Ok(())
+}

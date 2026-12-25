@@ -4,47 +4,8 @@
 document where n ne	sql	ne 50: got	bug: `ne` leaves a stored nil out for a text, and keeps it for a number
 document where price ne	sql	ne -10.25: got	bug: `ne` leaves a stored nil out for a text, and keeps it for a number
 document where ratio ne	sql	ne 10.25: got	bug: `ne` leaves a stored nil out for a text, and keeps it for a number
-document where n	mysql	gt -1: got	bug: a stored nil reads as the text "null", and as 0 once a number
-document where n lt	mysql	lt 50: got	bug: a stored nil reads as the text "null", and as 0 once a number
-document where n lte	mysql	lte 50: got	bug: a stored nil reads as the text "null", and as 0 once a number
-document count and exists n	mysql	count gt -1: got	bug: a stored nil reads as the text "null", and as 0 once a number
-document where price	mysql	gt -10.25: got	bug: a stored nil reads as the text "null", and as 0 once a number
-document where price lt	mysql	lt 9.05: got	bug: a stored nil reads as the text "null", and as 0 once a number
-document where price lte	mysql	lte 9.05: got	bug: a stored nil reads as the text "null", and as 0 once a number
-document count and exists price	mysql	count gt -10.25: got	bug: a stored nil reads as the text "null", and as 0 once a number
-document where ratio	mysql	gt -9.5: got	bug: a stored nil reads as the text "null", and as 0 once a number
-document where ratio lt	mysql	lt 10.25: got	bug: a stored nil reads as the text "null", and as 0 once a number
-document where ratio lte	mysql	lte 10.25: got	bug: a stored nil reads as the text "null", and as 0 once a number
-document count and exists ratio	mysql	count gt -9.5: got	bug: a stored nil reads as the text "null", and as 0 once a number
-document order word	mysql	asc all: got	bug: a stored nil reads as the text "null", and as 0 once a number
-document pages of word	mysql	all pages: got	bug: a stored nil reads as the text "null", and as 0 once a number
-document where word	mysql	gt a: got	bug: a stored nil reads as the text "null", and as 0 once a number
-document where word ne	mysql	ne a: got	bug: a stored nil reads as the text "null", and as 0 once a number
-document where word lt	mysql	lt zebra: got	bug: a stored nil reads as the text "null", and as 0 once a number
-document where word lte	mysql	lte zebra: got	bug: a stored nil reads as the text "null", and as 0 once a number
-document count and exists word	mysql	count gt a: got	bug: a stored nil reads as the text "null", and as 0 once a number
-document order day	mysql	asc all: got	bug: a stored nil reads as the text "null", and as 0 once a number
-document pages of day	mysql	all pages: got	bug: a stored nil reads as the text "null", and as 0 once a number
-document where day	mysql	gt 2026-10-01: got	bug: a stored nil reads as the text "null", and as 0 once a number
-document where day ne	mysql	ne 2026-10-01: got	bug: a stored nil reads as the text "null", and as 0 once a number
-document count and exists day	mysql	count gt 2026-10-01: got	bug: a stored nil reads as the text "null", and as 0 once a number
-document aggregates of n	mysql	avg ne nil: got	bug: a stored nil reads as the text "null", and as 0 once a number
-document aggregates of price	mysql	avg ne nil: got	bug: a stored nil reads as the text "null", and as 0 once a number
-document aggregates of ratio	mysql	avg ne nil: got	bug: a stored nil reads as the text "null", and as 0 once a number
-document bulk writes	mysql	Incorrect DECIMAL value	bug: a stored nil reads as the text "null", and as 0 once a number
-document fractions against whole numbers	mysql	gte -0.5: got	bug: a stored nil reads as the text "null", and as 0 once a number
-document order and where on times	mysql	asc: got	bug: a stored nil reads as the text "null", and as 0 once a number
 document text is compared exactly	mysql	a space: got	MySQL compares the text of a document without its last spaces
 column text is compared exactly	mysql	another case: got	the collation of the column ignores case
-column times are written and read	mysql	Incorrect datetime value	bug: MySQL refuses the `Z` that ends the dates Soli writes
-column order and where on times	mysql	asc: got []	bug: MySQL refuses the `Z` that ends the dates Soli writes
-column created_at and updated_at	mysql	Incorrect datetime value	bug: MySQL refuses the `Z` that ends the dates Soli writes
-column touch	mysql	no row to touch	bug: MySQL refuses the `Z` that ends the dates Soli writes
-column touch	sqlite,postgres	unknown field "_updated_at"	bug: touch() writes `_updated_at`, a table has `updated_at`
-column relations with a filter	sql	unknown field "n__gte	bug: the values of the filter are taken for columns of the parent
-column batches of 1	sql	the batches never end	bug: every batch is the first one again
-column batches of 7	sql	the batches never end	bug: every batch is the first one again
-column batches of 59	sql	the batches never end	bug: every batch is the first one again
-column batches of 60	sql	the batches never end	bug: every batch is the first one again
+column touch	sql	unknown field "_updated_at"	bug: touch() writes `_updated_at`, a table has `updated_at`
 column fractions against whole numbers	sql	eq 9.5: got	bug: a fraction is cut to a whole number, without a word
 column a fraction is not cut	sql	stored: got 1, want 1.25	bug: a fraction is cut to a whole number, without a word

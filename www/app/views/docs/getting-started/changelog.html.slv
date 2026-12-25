@@ -18,7 +18,14 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-400 text-sm leading-relaxed mb-8">No unreleased changes.</p>
+        <p class="text-gray-300 leading-relaxed mb-6">Models on real tables get their batches, their filtered relations and, on MySQL, their timestamps.</p>
+        <h3 id="unreleased-fixes" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Fixes</h3>
+        <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">A MySQL table with timestamps takes its rows.</strong> On a <code>table "…"</code> model, every <code>create</code> on a table with a <code>created_at</code> or an <code>updated_at</code> failed with <code>Incorrect datetime value</code>: MySQL refuses the <code>Z</code> that ends the time. Any time written to a <code>datetime</code> or <code>timestamp</code> column failed too. Times are now sent in UTC, and one with an offset is converted first. <a class="text-cyan-400 hover:underline" href="/docs/database/multi-database#columns">Column-aware models →</a></li>
+            <li><strong class="text-white"><code>find_each</code> and <code>in_batches</code> end on real tables.</strong> On a <code>table "…"</code> model that held as many rows as the batch size or more, <code>find_each</code>, <code>in_batches</code> and <code>find_in_batches</code> ran over the first batch again and again. <a class="text-cyan-400 hover:underline" href="/docs/database/query-builder#batch-iteration">Batches →</a></li>
+            <li><strong class="text-white"><code>join</code> and <code>includes</code> take a filter on real tables.</strong> <code>Author.join("posts", { "kind": "news" })</code> and <code>Author.includes("posts", { "price": { "gt": 5 } })</code> failed with <code>unknown field</code> on a <code>table "…"</code> model. <a class="text-cyan-400 hover:underline" href="/docs/database/multi-database#columns">Column-aware models →</a></li>
+            <li><strong class="text-white">A stored <code>nil</code> is no value on MySQL documents.</strong> <code>nil</code> was read as the text <code>"null"</code>, and as <code>0</code> in a comparison with a number: <code>where</code> with <code>gt</code>, <code>lt</code>, <code>ne</code> or <code>like</code> returned those rows, <code>avg</code> counted them, sorts put them among the texts, and <code>update_all</code> could fail. <a class="text-cyan-400 hover:underline" href="/docs/database/multi-database#differences">Where the adapters answer differently →</a></li>
+        </ul>
     </section>
 
     <section id="v3-10-1" class="mb-16 scroll-mt-24">

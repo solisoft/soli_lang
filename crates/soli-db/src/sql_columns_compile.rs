@@ -111,6 +111,7 @@ pub fn resolve_col<'a>(schema: &'a TableSchema, field: &str) -> Result<&'a Colum
 /// SQL NULL is never bound (the caller emits `IS NULL` / the `NULL` literal),
 /// so this returns `None` for a JSON null.
 pub fn bind_for_column(
+    d: Dialect,
     col: &ColumnDef,
     value: &serde_json::Value,
 ) -> Result<Option<SqlBind>, String> {
@@ -169,6 +170,9 @@ pub fn bind_for_column(
             _ => return Err(mismatch()),
         },
         ColType::Text | ColType::Uuid | ColType::Date | ColType::DateTime => match value {
+            serde_json::Value::String(s) if d == Dialect::Mysql => {
+                SqlBind::Text(mysql_temporal(col.ty, s))
+            }
             serde_json::Value::String(s) => SqlBind::Text(s.clone()),
             // Numbers/bools stringify rather than failing a text column.
             serde_json::Value::Number(n) => SqlBind::Text(n.to_string()),
@@ -186,6 +190,31 @@ pub fn bind_for_column(
         }
     };
     Ok(Some(bind))
+}
+
+/// A date or a time as MySQL takes it. MySQL refuses the `Z` that ends an
+/// RFC 3339 time ("Incorrect datetime value"), and shifts a numeric offset to
+/// the time zone of the session. The time is sent in UTC without either, which
+/// is how the reader takes it back. Anything else goes as it is.
+fn mysql_temporal(ty: ColType, text: &str) -> String {
+    use chrono::SubsecRound;
+    match ty {
+        // The day as written, as Postgres takes it from a full time.
+        ColType::Date => match text.split_once(['T', ' ']) {
+            Some((day, _)) if day.len() == 10 => day.to_string(),
+            _ => text.to_string(),
+        },
+        ColType::DateTime => match chrono::DateTime::parse_from_rfc3339(text) {
+            Ok(time) => time
+                .with_timezone(&chrono::Utc)
+                .trunc_subsecs(6)
+                .format("%Y-%m-%d %H:%M:%S%.f")
+                .to_string(),
+            // ignored: not a full time, so MySQL reads it or says what is wrong
+            Err(_) => text.to_string(),
+        },
+        _ => text.to_string(),
+    }
 }
 
 fn describe_json(v: &serde_json::Value) -> String {
@@ -309,7 +338,7 @@ fn compile_where(d: Dialect, q: &ColumnQuery, params: &mut Vec<SqlBind>) -> Resu
     for (field, value) in &q.eq_filters {
         let col = resolve_col(&q.schema, field)?;
         let quoted = d.quote_ident(&col.name)?;
-        match bind_for_column(col, value)? {
+        match bind_for_column(d, col, value)? {
             // `col = NULL` is never true in SQL; the caller means "is null".
             None => clauses.push(format!("{quoted} IS NULL")),
             Some(bind) => {
@@ -331,7 +360,7 @@ fn compile_where(d: Dialect, q: &ColumnQuery, params: &mut Vec<SqlBind>) -> Resu
         let mut placeholders = Vec::with_capacity(values.len());
         let mut has_null = false;
         for value in values {
-            match bind_for_column(col, value)? {
+            match bind_for_column(d, col, value)? {
                 // A JSON null in the list means "or IS NULL": SQL `IN` never
                 // matches NULL.
                 None => has_null = true,
@@ -376,7 +405,7 @@ fn compile_where(d: Dialect, q: &ColumnQuery, params: &mut Vec<SqlBind>) -> Resu
         for (field, value) in &exists.eq_filters {
             let col = resolve_col(&exists.child_schema, field)?;
             let quoted = d.quote_ident(&col.name)?;
-            match bind_for_column(col, value)? {
+            match bind_for_column(d, col, value)? {
                 None => inner.push(format!("{quoted} IS NULL")),
                 Some(bind) => {
                     params.push(bind);
@@ -711,7 +740,7 @@ pub fn compile_update_all_cols(
             continue;
         };
         let quoted = d.quote_ident(&col.name)?;
-        match bind_for_column(col, value)? {
+        match bind_for_column(d, col, value)? {
             None => assignments.push(format!("{quoted} = NULL")),
             Some(bind) => {
                 params.push(bind);
@@ -762,7 +791,7 @@ pub fn compile_increment_col(
     let pk_col = schema
         .column(&schema.pk)
         .ok_or_else(|| format!("table {:?} lost its primary key column", schema.table))?;
-    let pk_bind = bind_for_column(pk_col, pk_value)?
+    let pk_bind = bind_for_column(d, pk_col, pk_value)?
         .ok_or_else(|| "increment requires a primary-key value".to_string())?;
 
     let mut params = vec![SqlBind::I64(delta)];
@@ -803,7 +832,7 @@ pub fn compile_read_column(
     let pk_col = schema
         .column(&schema.pk)
         .ok_or_else(|| format!("table {:?} lost its primary key column", schema.table))?;
-    let pk_bind = bind_for_column(pk_col, pk_value)?
+    let pk_bind = bind_for_column(d, pk_col, pk_value)?
         .ok_or_else(|| "reading a column requires a primary-key value".to_string())?;
     let params = vec![pk_bind];
     let pk_ph = placeholder(d, 1, pk_col.ty);
@@ -939,7 +968,7 @@ pub fn compile_insert_cols(
             continue;
         }
         names.push(d.quote_ident(&col.name)?);
-        match bind_for_column(col, value)? {
+        match bind_for_column(d, col, value)? {
             None => placeholders.push("NULL".to_string()),
             Some(bind) => {
                 params.push(bind);
@@ -990,7 +1019,7 @@ pub fn compile_update_cols(
             continue;
         };
         let quoted = d.quote_ident(&col.name)?;
-        match bind_for_column(col, value)? {
+        match bind_for_column(d, col, value)? {
             None => assignments.push(format!("{quoted} = NULL")),
             Some(bind) => {
                 params.push(bind);
@@ -1012,7 +1041,7 @@ pub fn compile_update_cols(
     let pk_col = schema
         .column(&schema.pk)
         .ok_or_else(|| format!("table {:?} lost its primary key column", schema.table))?;
-    let pk_bind = bind_for_column(pk_col, pk_value)?
+    let pk_bind = bind_for_column(d, pk_col, pk_value)?
         .ok_or_else(|| "column-aware update requires a primary-key value".to_string())?;
     params.push(pk_bind);
     let pk_ph = placeholder(d, params.len(), pk_col.ty);
@@ -1039,7 +1068,7 @@ pub fn compile_get_cols(
     let pk_col = schema
         .column(&schema.pk)
         .ok_or_else(|| format!("table {:?} lost its primary key column", schema.table))?;
-    let bind = bind_for_column(pk_col, pk_value)?
+    let bind = bind_for_column(d, pk_col, pk_value)?
         .ok_or_else(|| "lookup requires a primary-key value".to_string())?;
     let table = d.quote_ident(&schema.table)?;
     let cols = select_list(d, schema)?;
@@ -1060,7 +1089,7 @@ pub fn compile_delete_cols(
     let pk_col = schema
         .column(&schema.pk)
         .ok_or_else(|| format!("table {:?} lost its primary key column", schema.table))?;
-    let bind = bind_for_column(pk_col, pk_value)?
+    let bind = bind_for_column(d, pk_col, pk_value)?
         .ok_or_else(|| "delete requires a primary-key value".to_string())?;
     let table = d.quote_ident(&schema.table)?;
     let pk_quoted = d.quote_ident(&schema.pk)?;
@@ -1296,12 +1325,14 @@ mod tests {
     fn type_mismatches_are_rejected_with_the_column_and_type() {
         let schema = orders_schema();
         let qty = schema.column("qty").unwrap();
-        let err = bind_for_column(qty, &serde_json::json!("not-a-number")).expect_err("must error");
+        let err = bind_for_column(Dialect::Postgres, qty, &serde_json::json!("not-a-number"))
+            .expect_err("must error");
         assert!(err.contains("qty") && err.contains("Int"), "{err}");
 
         // An unsupported column type names itself rather than silently dropping.
         let blob = schema.column("blob").unwrap();
-        let err = bind_for_column(blob, &serde_json::json!("x")).expect_err("must error");
+        let err = bind_for_column(Dialect::Postgres, blob, &serde_json::json!("x"))
+            .expect_err("must error");
         assert!(err.contains("blob"), "{err}");
     }
 
@@ -1404,18 +1435,52 @@ mod tests {
         let qty = schema.column("qty").unwrap();
         // Ids and numbers arriving from URLs/forms are strings.
         assert_eq!(
-            bind_for_column(qty, &serde_json::json!("42")).unwrap(),
+            bind_for_column(Dialect::Postgres, qty, &serde_json::json!("42")).unwrap(),
             Some(SqlBind::I64(42))
         );
         let active = schema.column("active").unwrap();
         assert_eq!(
-            bind_for_column(active, &serde_json::json!("true")).unwrap(),
+            bind_for_column(Dialect::Postgres, active, &serde_json::json!("true")).unwrap(),
             Some(SqlBind::Bool(true))
         );
         assert_eq!(
-            bind_for_column(active, &serde_json::json!(0)).unwrap(),
+            bind_for_column(Dialect::Postgres, active, &serde_json::json!(0)).unwrap(),
             Some(SqlBind::Bool(false))
         );
+    }
+
+    /// MySQL answers "Incorrect datetime value" to the `Z` of RFC 3339: a table
+    /// with a `created_at` took no row at all.
+    #[test]
+    fn mysql_is_sent_a_time_in_utc_without_its_zone() {
+        for (given, sent) in [
+            ("2026-12-25T15:36:42Z", "2026-12-25 15:36:42"),
+            ("2026-12-25T01:30:00.25+02:00", "2026-12-24 23:30:00.250"),
+            (
+                "2026-12-25T15:36:42.123456789Z",
+                "2026-12-25 15:36:42.123456",
+            ),
+            ("2026-12-25 15:36:42", "2026-12-25 15:36:42"),
+            ("2026-12-25", "2026-12-25"),
+            ("soon", "soon"),
+        ] {
+            assert_eq!(mysql_temporal(ColType::DateTime, given), sent);
+        }
+        for (given, sent) in [
+            ("2026-12-25T01:30:00+02:00", "2026-12-25"),
+            ("2026-12-25", "2026-12-25"),
+        ] {
+            assert_eq!(mysql_temporal(ColType::Date, given), sent);
+        }
+        let schema = orders_schema();
+        let created = schema.column("created_at");
+        let bind = |d| {
+            created.map(|col| bind_for_column(d, col, &serde_json::json!("2026-12-25T15:36:42Z")))
+        };
+        let text = |s: &str| Some(Ok(Some(SqlBind::Text(s.to_string()))));
+        assert_eq!(bind(Dialect::Mysql), text("2026-12-25 15:36:42"));
+        assert_eq!(bind(Dialect::Postgres), text("2026-12-25T15:36:42Z"));
+        assert_eq!(bind(Dialect::Sqlite), text("2026-12-25T15:36:42Z"));
     }
 
     #[test]

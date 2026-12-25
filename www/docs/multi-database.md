@@ -312,7 +312,7 @@ Problems fail the boot with a message naming the connection and table: a missing
 
 - **Exact numerics** (`numeric`/`decimal`) travel as text and are read as Float, so a value beyond f64's exact range loses precision on read. They are *written* as text, so a stored value keeps its scale.
 - **Unsupported columns** are skipped on read (they come back absent) and error clearly if you try to filter or write them — they never silently corrupt a row.
-- **MySQL has no timezone-aware timestamp**: `datetime`/`timestamp` values are interpreted as UTC.
+- **MySQL has no timezone-aware timestamp**: `datetime`/`timestamp` values are read as UTC, and a time with an offset is converted to UTC before it is written.
 - **SQLite enforces no types.** It applies *affinity* to the declared type, and any column can hold any value. Soli reads the declared type (`PRAGMA table_info`) to decide how to convert, and reads each value by what it actually is — so an `INTEGER` stored in a `TEXT` column still comes back as a number. A `DATETIME` column holding a unix timestamp (seconds or milliseconds) is converted to RFC 3339, like a stored text date is.
 - **A SQLite `INTEGER PRIMARY KEY` is generated** — it aliases the rowid, with or without `AUTOINCREMENT` — so inserts omit it. A key of any other type must be supplied.
 

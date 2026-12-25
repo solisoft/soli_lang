@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+Models on real tables get their batches, their filtered relations and, on MySQL, their timestamps.
+
+### Fixes
+
+- **A MySQL table with timestamps takes its rows.** On a `table "…"` model, every `create` on a table with a `created_at` or an `updated_at` failed with `Incorrect datetime value`: MySQL refuses the `Z` that ends the time. Any time written to a `datetime` or `timestamp` column failed too. Times are now sent in UTC, and one with an offset is converted first. [Column-aware models](https://soli.solisoft.net/docs/database/multi-database#columns)
+- **`find_each` and `in_batches` end on real tables.** On a `table "…"` model that held as many rows as the batch size or more, `find_each`, `in_batches` and `find_in_batches` ran over the first batch again and again. [Batches](https://soli.solisoft.net/docs/database/query-builder#batch-iteration)
+- **`join` and `includes` take a filter on real tables.** `Author.join("posts", { "kind": "news" })` and `Author.includes("posts", { "price": { "gt": 5 } })` failed with `unknown field` on a `table "…"` model. [Column-aware models](https://soli.solisoft.net/docs/database/multi-database#columns)
+- **A stored `nil` is no value on MySQL documents.** `nil` was read as the text `"null"`, and as `0` in a comparison with a number: `where` with `gt`, `lt`, `ne` or `like` returned those rows, `avg` counted them, sorts put them among the texts, and `update_all` could fail. [Where the adapters answer differently](https://soli.solisoft.net/docs/database/multi-database#differences)
+
 ## [3.10.1] - 2026-12-25
 
 WebSockets that open and close no longer hold each other up, and queries sort numbers as numbers on every SQL adapter.
