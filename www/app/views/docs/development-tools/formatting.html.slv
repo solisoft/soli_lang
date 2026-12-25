@@ -71,8 +71,9 @@ soli fmt --stdin &lt; in.sl &gt; out.sl</code></pre>
                 <tr><td class="px-4 py-3 text-white">Comment marker</td><td class="px-4 py-3"><code>//</code> line comments are normalized to <code>#</code></td></tr>
                 <tr><td class="px-4 py-3 text-white">Blank lines</td><td class="px-4 py-3">Multiple consecutive blank lines collapse to one</td></tr>
                 <tr><td class="px-4 py-3 text-white">Guard clauses</td><td class="px-4 py-3"><code>if cond return … end</code> with no <code>else</code> gets a trailing blank line</td></tr>
-                <tr><td class="px-4 py-3 text-white">Blocks</td><td class="px-4 py-3">A block written on one line as <code>{ |x| &hellip; }</code> with a single expression stays that way, spaced as <code>xs.map { |x| x * 2 }</code>, while it fits in 120 columns; a <code>do &hellip; end</code> block, a brace block over several lines or with several statements, and one that would overflow become <code>do |x| &hellip; end</code></td></tr>
-                <tr><td class="px-4 py-3 text-white">Postfix guards</td><td class="px-4 py-3">A one-statement <code>if</code>/<code>unless</code> block with no <code>else</code> is folded to <code>return x if cond</code> &mdash; only when the folded line fits in 120 columns, the limit <code>style/line-length</code> enforces (the two share one constant), so <code>soli fmt</code> never writes a line <code>soli lint</code> then rejects</td></tr>
+                <tr><td class="px-4 py-3 text-white">Blocks</td><td class="px-4 py-3">A block written on one line as <code>{ |x| &hellip; }</code> with a single expression stays that way, spaced as <code>xs.map { |x| x * 2 }</code>, while it fits in 120 columns; a <code>do &hellip; end</code> block, a brace block over several lines or with several statements, and one that still overflows on a line of its own become <code>do |x| &hellip; end</code></td></tr>
+                <tr><td class="px-4 py-3 text-white">Postfix guards</td><td class="px-4 py-3">A one-statement <code>if</code>/<code>unless</code> block with no <code>else</code> is folded to <code>return x if cond</code> &mdash; only when the folded line fits in 120 columns, the limit <code>style/line-length</code> enforces</td></tr>
+                <tr><td class="px-4 py-3 text-white">Long lines</td><td class="px-4 py-3">A statement over 120 characters is written over several lines. See <a href="#long-lines" class="text-amber-400 underline">Long lines</a></td></tr>
                 <tr><td class="px-4 py-3 text-white">Early returns</td><td class="px-4 py-3">A <code>return</code> is followed by a blank line, unless the next statement is another <code>return</code> or the block's <code>end</code> follows</td></tr>
                 <tr><td class="px-4 py-3 text-white">Raw strings</td><td class="px-4 py-3"><code>""" … """</code> and <code>r"…"</code> are copied from source verbatim — never re-escaped</td></tr>
                 <tr><td class="px-4 py-3 text-white">Escapes</td><td class="px-4 py-3">A <code>"…"</code> literal written with <code>\u</code>, <code>\e</code> or <code>\0</code> is kept as written; elsewhere, control and invisible characters (NBSP, zero-width, bidi) are written as <code>\e</code>, <code>\0</code> or <code>\u{…}</code>, never as raw bytes</td></tr>
@@ -108,6 +109,29 @@ end</code></pre>
     RETURN post
 """)</code></pre>
     </div>
+
+    <h2 id="long-lines" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Long Lines</h2>
+    <p class="text-gray-400 mb-6">
+        A statement longer than 120 characters, the limit of <code>style/line-length</code>, is written over several lines. The formatter breaks before the calls of a chain, at the <code>?</code> and <code>:</code> of a ternary, inside the last brackets, or puts a value under its name:
+    </p>
+
+    <div class="rounded-xl bg-[#0C0A09] ring-1 ring-white/10 overflow-hidden shadow-xl mb-6">
+        <pre data-filename="app/controllers/reports_controller.sl"><code class="language-soli text-sm">@comments = Comment.where({"commentable_type": "report", "commentable_id": @report._key})
+  .includes("author").recent.all
+
+@address = Settings.mode() == "production"
+  ? "https://payments.example.com/api/v2"
+  : "https://payments.example.com/api/v2/sandbox"
+
+render_json({
+  "ok": false,
+  "message": "This is not the expected export: it has to hold a table of all the customers."
+})</code></pre>
+    </div>
+
+    <p class="text-gray-400 mb-12">
+        A postfix <code>if</code> that is too long becomes a block. Three things stay as they are: a string, a comment or an <code>@sdbql{ &hellip; }</code> block too long on its own, a line that fits, and a statement under <code># soli-lint-disable-next-line</code>. <code>soli lint</code> still reports the first.
+    </p>
 
     <h2 class="text-2xl font-bold text-white mb-6" id="migrate-raw-strings">Migrating <code>[[ … ]]</code> strings</h2>
     <p class="text-gray-400 mb-12">

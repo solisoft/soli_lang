@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [3.9.2] - 2026-12-25
+
+Fixes to workbooks saved by LibreOffice, to typed `catch` in modules, to small chunked bodies, to `req["query"]` and to `soli fmt`.
+
+### Fixes
+
+- **`Spreadsheet.excel` refused LibreOffice workbooks.** Since 2.43.4, a file saved by LibreOffice was refused, whatever its size: "inflates to 18446744073709551615 bytes". `excel` and `excel_sheets` read it again. [Untrusted workbooks](https://soli.solisoft.net/docs/builtins/spreadsheet#section-untrusted)
+- **Typed `catch` missed the classes of a module.** Inside `module Billing`, `catch Refused e` now catches `Billing::Refused`. Elsewhere, `catch Billing::Refused e` does; it did not parse. [Classes of a module](https://soli.solisoft.net/docs/language/error-handling#typed-catch-module)
+- **Small chunked bodies used up the upload budget.** A 2-byte body sent without a length counted for 64 KiB until the response. Behind a proxy without trust proxy, 512 of them at once were enough for a `503` to everyone. A body now counts for its size. [In-flight limit](https://soli.solisoft.net/docs/builtins/hardening#in-flight-limit)
+- **`req["query"]` was `nil` on a URL without a query string.** `req["query"]["page"]` raised. `req["params"]`, `req["query"]` and `req["all"]` are now always hashes. An empty hash is truthy: replace `if req["query"]` with `if req["query"].any?`. [Individual sources](https://soli.solisoft.net/docs/core-concepts/request-params#individual-sources)
+- **`soli fmt` left lines that `soli lint` refuses.** A statement over 120 characters is now written over several lines: chains, ternaries, arguments, hashes, conditions, signatures. Only a string, a comment or an `@sdbql{ … }` block too long on its own stays. The next `soli fmt` can change files that hold such lines. [Long lines](https://soli.solisoft.net/docs/development-tools/formatting#long-lines)
+- **`soli fmt` never settled on some files.** A postfix `if` after an `@sdbql{ … }` block holding `#{…}` became a block `if` on one run and came back on the next. It stays as written. [Formatting](https://soli.solisoft.net/docs/development-tools/formatting#coverage-and-fallback)
+- **`soli lint` counted an accented letter twice.** `style/line-length` measured bytes. It measures characters. [Rules](https://soli.solisoft.net/docs/development-tools/linting#section-rules)
+
 ## [3.9.1] - 2026-12-25
 
 `--help` prints help on five commands that ran instead.

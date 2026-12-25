@@ -102,7 +102,7 @@ class MyClass end
 | Rule | What it wants |
 |---|---|
 | `style/empty-block` | a block should do something, or not exist |
-| `style/line-length` | at most 120 characters |
+| `style/line-length` | at most 120 characters, accented letters counted once. [`soli fmt`](/docs/development-tools/formatting#long-lines) breaks the lines it can |
 | `style/redundant-model-import` | no `import "../models/*.sl"` inside `app/controllers/` — models are auto-loaded |
 
 ### Code smells

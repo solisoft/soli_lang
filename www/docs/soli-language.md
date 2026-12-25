@@ -1412,11 +1412,40 @@ catch AppError e
 end
 ```
 
+**Classes of a module:** the name is read as it is anywhere else. Inside the
+module the short name is enough; elsewhere write the full one:
+
+```soli
+module Billing
+  class Refused < DomainError
+  end
+
+  class Desk
+    static def charge(amount)
+      try
+        throw Refused.new("card declined") if amount > 100
+
+        "paid"
+      catch Refused e
+        "refused: #{e.message}"
+      end
+    end
+  end
+end
+
+try
+  throw Billing::Refused.new("card declined")
+catch Billing::Refused e
+  print(e.message)
+end
+```
+
 **Rules:**
 - Typed catches only match class instances (strings, ints, etc. won't match a typed catch)
 - Put more specific types first — catches are tried in order
 - A bare `catch e` catches everything (catch-all)
 - If no typed catch matches and there is no catch-all, the exception re-throws to the outer scope
+- `catch Billing::Refused` without a variable is typed; `catch refused` alone names the variable
 
 ### Error classes: `Error` and `DomainError`
 

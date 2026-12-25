@@ -247,7 +247,7 @@ interface DataStore end</code></pre>
 
             <div class="rounded-xl bg-white/5 border border-white/10 p-5">
                 <code class="text-amber-400 font-mono text-sm">style/line-length</code>
-                <p class="text-gray-400 mt-2">Lines should not exceed 120 characters.</p>
+                <p class="text-gray-400 mt-2">Lines should not exceed 120 characters, accented letters counted once. <a href="/docs/development-tools/formatting#long-lines" class="text-amber-400 underline"><code>soli fmt</code></a> breaks the lines it can.</p>
             </div>
         </div>
 

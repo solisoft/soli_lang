@@ -58,12 +58,13 @@ default) and each parsed request would then sit in the worker queue still
 holding its payload.
 
 `SOLI_MAX_INFLIGHT_BODY_BYTES` caps the **sum** of request-body bytes reserved
-at once. A request is charged **as its bytes arrive**: it starts with a 64 KiB
-reservation and doubles it as the body grows, up to `SOLI_MAX_BODY_SIZE`,
-rather than claiming the full per-request cap up front — so a crowd of small
-bodies no longer exhausts the budget. The reservation is returned when the
-request ends — including on error paths — so a burst of large uploads is
-refused rather than swapping the box.
+at once. A request is charged **as its bytes arrive**: it starts with its
+declared length, at most 64 KiB (1 KiB for a chunked body, which declares none),
+and doubles that as the body grows, up to `SOLI_MAX_BODY_SIZE`, rather than
+claiming the full per-request cap up front. Once read, a body counts for its
+size until the response — so a crowd of small bodies does not exhaust the
+budget. The reservation is returned when the request ends — including on error
+paths — so a burst of large uploads is refused rather than swapping the box.
 
 **Default: 16 × the per-request cap** (128 MiB out of the box). Over the cap:
 `503 Service Unavailable` with `Retry-After: 1`. Set it to `0` to disable the
@@ -105,8 +106,8 @@ SOLI_BODY_BUDGET_PER_IP_BYTES=67108864   # 64 MiB per client
 > the total upload capacity by default. Enable trust proxy (with
 > `SOLI_TRUSTED_PROXIES`), raise this variable, or set it to `0`.
 >
-> Do not set it below 64 KiB: every upload claims a 64 KiB first slice, so a
-> smaller share answers every request with a body `503`.
+> Do not set it below `SOLI_MAX_BODY_SIZE`: a body larger than the share is
+> always answered `503`.
 
 ### Stalled and broken bodies
 

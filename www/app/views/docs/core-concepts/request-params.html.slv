@@ -234,7 +234,7 @@ end</code></pre>
 
     <!-- Still Available: Individual Sources -->
     <section>
-        <h2 class="flex items-center gap-3 text-2xl font-bold text-white mb-6">
+        <h2 id="individual-sources" class="scroll-mt-24 flex items-center gap-3 text-2xl font-bold text-white mb-6">
             <span class="flex items-center justify-center w-8 h-8 rounded-full bg-teal-500/20 text-teal-400 text-sm border border-teal-500/30">5</span>
             Individual Sources Still Work
         </h2>
@@ -269,6 +269,9 @@ end</code></pre>
 end</code></pre>
             </div>
         </div>
+        <p class="text-gray-300 leading-relaxed mt-6">
+            <code class="text-cyan-300">req["params"]</code>, <code class="text-cyan-300">req["query"]</code> and <code class="text-cyan-300">req["all"]</code> are always hashes. On a URL without a query string, <code class="text-cyan-300">req["query"]</code> is <code class="text-cyan-300">{}</code> and <code class="text-cyan-300">req["query"]["page"]</code> is <code class="text-cyan-300">nil</code>. An empty hash is truthy: write <code class="text-cyan-300">if req["query"].any?</code>, not <code class="text-cyan-300">if req["query"]</code>.
+        </p>
     </section>
 
     <!-- Complete Example -->
@@ -403,7 +406,7 @@ Post.create(permitted)</code></pre>
                     <tr class="hover:bg-white/5">
                         <td class="py-3 px-4 text-cyan-300 font-mono">req["query"]</td>
                         <td class="py-3 px-4 text-gray-300">Hash</td>
-                        <td class="py-3 px-4 text-gray-400">Query string parameters only</td>
+                        <td class="py-3 px-4 text-gray-400">Query string parameters only; <code class="text-cyan-300">{}</code> without a query string</td>
                     </tr>
                     <tr class="hover:bg-white/5">
                         <td class="py-3 px-4 text-cyan-300 font-mono">req["all"]</td>

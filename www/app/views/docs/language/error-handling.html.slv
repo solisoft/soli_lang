@@ -439,6 +439,37 @@ end</code></pre>
             </div>
         </section>
 
+        <section id="typed-catch-module" class="scroll-mt-20 mb-6">
+            <div class="rounded-xl bg-white/5 border border-white/10 p-5">
+                <a href="#typed-catch-module" class="group flex items-center gap-2 mb-3">
+                    <code class="text-lg font-mono text-amber-400">catch Billing::Refused e</code>
+                </a>
+                <p class="text-gray-400 mb-3">The name of a module's class is read as it is anywhere else. Inside the module the short name is enough; elsewhere write the full one. A full name without a variable (<code class="text-amber-400">catch Billing::Refused</code>) is still a type.</p>
+<pre data-filename="Example"><code class="language-soli text-sm">module Billing
+  class Refused &lt; DomainError
+  end
+
+  class Desk
+    static def charge(amount)
+      try
+        throw Refused.new("card declined") if amount &gt; 100
+
+        "paid"
+      catch Refused e
+        "refused: #{e.message}"
+      end
+    end
+  end
+end
+
+try
+  throw Billing::Refused.new("card declined")
+catch Billing::Refused e
+  print(e.message)
+end</code></pre>
+            </div>
+        </section>
+
         <section id="typed-catch-rethrow" class="scroll-mt-20 mb-6">
             <div class="rounded-xl bg-white/5 border border-white/10 p-5">
                 <a href="#typed-catch-rethrow" class="group flex items-center gap-2 mb-3">

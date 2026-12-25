@@ -163,6 +163,11 @@ def handler
 end
 ```
 
+`req["params"]`, `req["query"]` and `req["all"]` are always hashes. On a URL
+without a query string, `req["query"]` is `{}` and `req["query"]["page"]` is
+`nil`. An empty hash is truthy: write `if req["query"].any?`, not
+`if req["query"]`.
+
 ## Complete Example: Search with Pagination
 
 ```soli

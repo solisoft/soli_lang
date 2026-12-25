@@ -21,6 +21,21 @@
         <p class="text-gray-400 text-sm leading-relaxed mb-8">No unreleased changes.</p>
     </section>
 
+    <section id="v3-9-2" class="mb-16 scroll-mt-24">
+        <h2 class="text-3xl font-bold text-white mb-4">v3.9.2 <span class="text-gray-500 text-xl font-normal">&mdash; 2026-12-25</span></h2>
+        <p class="text-gray-300 leading-relaxed mb-6">Fixes to workbooks saved by LibreOffice, to typed <code>catch</code> in modules, to small chunked bodies, to <code>req["query"]</code> and to <code>soli fmt</code>.</p>
+        <h3 id="v3-9-2-fixes" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Fixes</h3>
+        <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white"><code>Spreadsheet.excel</code> refused LibreOffice workbooks.</strong> Since 2.43.4, a file saved by LibreOffice was refused, whatever its size: "inflates to 18446744073709551615 bytes". <code>excel</code> and <code>excel_sheets</code> read it again. <a class="text-cyan-400 hover:underline" href="/docs/builtins/spreadsheet#section-untrusted">Untrusted workbooks →</a></li>
+            <li><strong class="text-white">Typed <code>catch</code> missed the classes of a module.</strong> Inside <code>module Billing</code>, <code>catch Refused e</code> now catches <code>Billing::Refused</code>. Elsewhere, <code>catch Billing::Refused e</code> does; it did not parse. <a class="text-cyan-400 hover:underline" href="/docs/language/error-handling#typed-catch-module">Classes of a module →</a></li>
+            <li><strong class="text-white">Small chunked bodies used up the upload budget.</strong> A 2-byte body sent without a length counted for 64 KiB until the response. Behind a proxy without trust proxy, 512 of them at once were enough for a <code>503</code> to everyone. A body now counts for its size. <a class="text-cyan-400 hover:underline" href="/docs/builtins/hardening#in-flight-limit">In-flight limit →</a></li>
+            <li><strong class="text-white"><code>req["query"]</code> was <code>nil</code> on a URL without a query string.</strong> <code>req["query"]["page"]</code> raised. <code>req["params"]</code>, <code>req["query"]</code> and <code>req["all"]</code> are now always hashes. An empty hash is truthy: replace <code>if req["query"]</code> with <code>if req["query"].any?</code>. <a class="text-cyan-400 hover:underline" href="/docs/core-concepts/request-params#individual-sources">Individual sources →</a></li>
+            <li><strong class="text-white"><code>soli fmt</code> left lines that <code>soli lint</code> refuses.</strong> A statement over 120 characters is now written over several lines: chains, ternaries, arguments, hashes, conditions, signatures. Only a string, a comment or an <code>@sdbql{ &hellip; }</code> block too long on its own stays. The next <code>soli fmt</code> can change files that hold such lines. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/formatting#long-lines">Long lines →</a></li>
+            <li><strong class="text-white"><code>soli fmt</code> never settled on some files.</strong> A postfix <code>if</code> after an <code>@sdbql{ &hellip; }</code> block holding <code>#{&hellip;}</code> became a block <code>if</code> on one run and came back on the next. It stays as written. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/formatting#coverage-and-fallback">Formatting →</a></li>
+            <li><strong class="text-white"><code>soli lint</code> counted an accented letter twice.</strong> <code>style/line-length</code> measured bytes. It measures characters. <a class="text-cyan-400 hover:underline" href="/docs/development-tools/linting#section-rules">Rules →</a></li>
+        </ul>
+    </section>
+
     <section id="v3-9-1" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">v3.9.1 <span class="text-gray-500 text-xl font-normal">&mdash; 2026-12-25</span></h2>
         <p class="text-gray-300 leading-relaxed mb-6"><code>--help</code> prints help on five commands that ran instead.</p>

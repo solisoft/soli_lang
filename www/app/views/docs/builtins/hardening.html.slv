@@ -107,12 +107,12 @@ SOLI_TRUSTED_PROXIES=10.0.0.0/8,127.0.0.1,::1</code></pre>
 
     <!-- Aggregate in-flight limit -->
     <section class="mb-16">
-        <h2 class="text-2xl font-bold text-white mb-6">Aggregate In-Flight Limit</h2>
+        <h2 id="in-flight-limit" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Aggregate In-Flight Limit</h2>
         <p class="text-gray-400 mb-4">
             <code class="text-orange-400">SOLI_MAX_BODY_SIZE</code> bounds <strong class="text-white">one</strong> request. Upload bytes stay in memory while the request runs, so the two limits multiply: without a second bound the server buffers one body per connection (<code class="text-orange-400">SOLI_MAX_CONNECTIONS</code>, 20&nbsp;000 by default), and every parsed request then waits in the worker queue still holding its payload.
         </p>
         <p class="text-gray-400 mb-4">
-            <code class="text-orange-400">SOLI_MAX_INFLIGHT_BODY_BYTES</code> caps the <strong class="text-white">sum</strong> of request-body bytes reserved at once. A request is charged <strong class="text-white">as its bytes arrive</strong>: a 64&nbsp;KiB reservation up front, doubled as the body grows, up to <code class="text-orange-400">SOLI_MAX_BODY_SIZE</code> &mdash; rather than claiming the full cap before reading a byte, so a crowd of small bodies no longer exhausts the budget. The reservation is returned when the request ends &mdash; including on error paths &mdash; so a burst of large uploads is refused instead of swapping the box.
+            <code class="text-orange-400">SOLI_MAX_INFLIGHT_BODY_BYTES</code> caps the <strong class="text-white">sum</strong> of request-body bytes reserved at once. A request is charged <strong class="text-white">as its bytes arrive</strong>: the declared length up front, at most 64&nbsp;KiB (1&nbsp;KiB for a chunked body, which declares none), doubled as the body grows, up to <code class="text-orange-400">SOLI_MAX_BODY_SIZE</code> &mdash; rather than claiming the full cap before reading a byte. Once read, a body counts for its size until the response, so a crowd of small bodies does not exhaust the budget. The reservation is returned when the request ends &mdash; including on error paths &mdash; so a burst of large uploads is refused instead of swapping the box.
         </p>
         <div class="bg-[#171412] rounded-xl border border-gray-700 p-6 mb-6">
             <div class="flex items-center gap-3 mb-4">
@@ -151,7 +151,7 @@ SOLI_TRUSTED_PROXIES=10.0.0.0/8,127.0.0.1,::1</code></pre>
                 Without it every request comes from the proxy's address, so <strong class="text-white">all clients share one share</strong> &mdash; about a quarter of the total upload capacity by default. Enable trust proxy (with <code class="text-orange-400">SOLI_TRUSTED_PROXIES</code>), raise this variable, or set it to <code class="text-orange-400">0</code>.
             </p>
             <p class="text-gray-300 text-sm">
-                Do not set it below 64&nbsp;KiB: every upload claims a 64&nbsp;KiB first slice, so a smaller share answers every request with a body <code class="text-orange-400">503</code>.
+                Do not set it below <code class="text-orange-400">SOLI_MAX_BODY_SIZE</code>: a body larger than the share is always answered <code class="text-orange-400">503</code>.
             </p>
         </div>
         <h3 class="text-xl font-semibold text-white mt-8 mb-3">Stalled and broken bodies</h3>
