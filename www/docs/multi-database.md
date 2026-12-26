@@ -225,7 +225,9 @@ per stale connection.
 Two more round trips are saved per query:
 
 - **Statements are prepared once per connection** (Postgres, SQLite), not once per query. SQLite
-  prepares one again when its plan depends on a value: a filter on a column that is not the key.
+  prepares one again when its plan depends on a value: in a database with a partial index, a
+  `NOCASE` column or index, or `sqlite_stat4`. After adding the first of these, restart the server:
+  connections opened before keep the plans they had.
 - **A table known to exist is read directly.** A read on a table that may not exist answers empty
   (`find_by` → `nil`, `where` → `[]`); the first read checks, later ones skip the check. A table
   dropped from outside the app still reads as empty: the error is recognised and the check comes
