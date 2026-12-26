@@ -444,7 +444,7 @@ use crate::interpreter::builtins::controller::controller::ControllerInfo;
 use crate::interpreter::builtins::controller::CONTROLLER_REGISTRY;
 use crate::interpreter::builtins::session::set_current_session_id;
 use crate::interpreter::builtins::template::{clear_template_cache, init_templates};
-use crate::interpreter::value::{HashKey, HashPairs, StrKey};
+use crate::interpreter::value::{copied_str, HashKey, HashPairs, StrKey};
 use crate::interpreter::value_json::{
     json_ref_to_value_or_null as json_to_value, value_to_json_or_null as value_to_json,
 };
@@ -5558,8 +5558,8 @@ fn call_oop_controller_action(
             vm,
             info,
             action_name,
-            request_hash.clone(),
-            &response,
+            request_hash,
+            response,
         ));
     }
 
@@ -5794,9 +5794,21 @@ fn execute_after_actions(
     mut vm: Option<&mut crate::vm::Vm>,
     controller_info: &ControllerInfo,
     action_name: &str,
-    req: Value,
-    response: &ResponseData,
+    req: &Value,
+    response: ResponseData,
 ) -> ResponseData {
+    // Most controllers that get here have a `before_action` only. The hash
+    // below copies the headers and the whole body, which was over half the CPU
+    // time of a 420 KB page.
+    let mut hooks = controller_info
+        .after_actions
+        .iter()
+        .filter(|hook| hook.actions.is_empty() || hook.actions.iter().any(|a| a == action_name))
+        .peekable();
+    if hooks.peek().is_none() {
+        return response;
+    }
+
     let headers_map: HashPairs = response
         .headers
         .iter()
@@ -5819,7 +5831,7 @@ fn execute_after_actions(
     response_map.insert(
         HashKey::String("body".into()),
         match std::str::from_utf8(&response.body) {
-            Ok(s) => Value::String(s.to_string().into()),
+            Ok(s) => Value::String(copied_str(s)),
             Err(_) => Value::Array(Rc::new(RefCell::new(
                 response
                     .body
@@ -5831,13 +5843,7 @@ fn execute_after_actions(
     );
     let response_value = Value::Hash(Rc::new(RefCell::new(response_map)));
 
-    for after_action in &controller_info.after_actions {
-        // Check if this after_action applies to this action
-        if !after_action.actions.is_empty() && after_action.actions.iter().all(|a| a != action_name)
-        {
-            continue;
-        }
-
+    for after_action in hooks {
         let _aa_span = span_log::SpanGuard::start_with_meta(
             "after_action",
             span_log::SpanKind::AfterAction,
@@ -5862,7 +5868,7 @@ fn execute_after_actions(
             }
         }
     }
-    response.clone()
+    response
 }
 
 /// Check if a before_action result is a response (short-circuit).

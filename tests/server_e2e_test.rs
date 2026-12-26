@@ -692,6 +692,74 @@ fn a_hook_keeps_off_the_younger_globals_on_the_tree_walker() {
     a_hook_keeps_off_the_globals_younger_than_its_controller(true);
 }
 
+/// A hook set for one action leaves the answers of the others alone, and
+/// still gets the whole answer of its own.
+#[test]
+fn an_after_action_runs_for_its_own_actions_only() {
+    let app = tempfile::tempdir().expect("temp app dir");
+    let server = serve_app_with_args(
+        app.path(),
+        &[
+            (
+                "config/routes.sl",
+                "get(\"/ping\", \"home#ping\")\nget(\"/hooked\", \"pages#hooked\")\nget(\"/plain\", \"pages#plain\")\n",
+            ),
+            (
+                "app/controllers/home_controller.sl",
+                HOME_CONTROLLER_WITH_PING,
+            ),
+            (
+                "app/controllers/pages_controller.sl",
+                "class PagesController < Controller
+  static {
+    this.after_action(:hooked) = fn(req, response) {
+      response[\"headers\"][\"X-Hook\"] = str(response[\"body\"].length)
+      response[\"body\"] = response[\"body\"] + \"!\"
+      response
+    }
+  }
+
+  # GET /hooked
+  def hooked(req)
+    {\"status\": 201, \"headers\": {\"X-Action\": \"hooked\"}, \"body\": \"a body longer than fifteen bytes\"}
+  end
+
+  # GET /plain
+  def plain(req)
+    {\"status\": 202, \"headers\": {\"X-Action\": \"plain\"}, \"body\": \"a body longer than fifteen bytes\"}
+  end
+end
+",
+            ),
+        ],
+        &[],
+        &[],
+    );
+    let answer = |path: &str| {
+        let response = ureq::get(&server.url(path))
+            .timeout(Duration::from_secs(10))
+            .call()
+            .expect("answers");
+        let header = |name: &str| response.header(name).map(str::to_string);
+        let (action, hook) = (header("X-Action"), header("X-Hook"));
+        (response.status(), action, hook, body_string(response))
+    };
+    let text = "a body longer than fifteen bytes";
+    assert_eq!(
+        answer("/hooked"),
+        (
+            201,
+            Some("hooked".to_string()),
+            Some("32".to_string()),
+            format!("{text}!")
+        )
+    );
+    assert_eq!(
+        answer("/plain"),
+        (202, Some("plain".to_string()), None, text.to_string())
+    );
+}
+
 /// An action of a controller the VM loaded has no tree-walker body to re-run:
 /// its error is the request's answer (a 500), and the next request runs it on
 /// the VM again — nothing is demoted. (The interpreter used to load the app,
