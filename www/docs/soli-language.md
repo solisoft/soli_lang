@@ -345,18 +345,21 @@ const PI = 3.14159265359;
 
 ### Scope
 
-Variables in Soli are block-scoped:
+A variable belongs to the block where it is first assigned. The blocks inside
+that one read and change it:
 
 ```soli
-x = 1;
+x = 1
 
 if true
-  y = 2;      # y is only visible in this block
-  x = 3;      # This shadows the outer x
-  print(x);       # Output: 3 (inner x)
+  y = 2                          # born here: only visible in this block
+  x = 3                          # the outer x
+  [1, 2].each { |i| y = y + i }  # a nested block changes the same y
+  print(y)                       # Output: 5
 end
 
-print(x);           # Output: 1 (outer x)
+print(x)                         # Output: 3
+# print(y)                       # Error: Undefined variable 'y'
 
 # Loop scope
 for i in range(0, 3)
@@ -367,24 +370,18 @@ end
 
 ### Shadowing
 
-Variable shadowing allows inner blocks to redefine outer variables:
+A bare assignment changes the outer variable. `let` makes another one of the
+same name, for the block only:
 
 ```soli
-message = "outer";
+message = "outer"
 
 if true
-  message = "inner";
-  print(message);  # "inner"
+  let message = "inner"
+  print(message)     # "inner"
 end
 
-print(message);      # "outer"
-
-# Common use case: transforming data
-data = get_data();
-if data != null
-  data = process(data);  # Transform while keeping same name
-  print(data);
-end
+print(message)       # "outer"
 ```
 
 ### A builtin's name inside a function

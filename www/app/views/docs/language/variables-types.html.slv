@@ -252,18 +252,34 @@ const PI = 3.14159265359
     <!-- Scope -->
     <section id="section-scope" class="scroll-mt-20 mb-12">
         <h2 class="text-2xl font-bold text-white mb-4">Scope</h2>
-        <p class="text-gray-400 mb-4">Variables in Soli are block-scoped:</p>
+        <p class="text-gray-400 mb-4">A variable belongs to the block where it is first assigned. The blocks inside that one read and change it:</p>
         <div class="rounded-xl bg-[#0C0A09] ring-1 ring-white/10 overflow-hidden shadow-xl mb-6">
             <div class="p-4 overflow-x-auto">
 <pre><code class="language-soli text-sm">x = 1
 
 if true
-  y = 2      # y only visible in this block
-  x = 3      # shadows outer x
-  print(x)       # Output: 3 (inner x)
+  y = 2                          # born here: only visible in this block
+  x = 3                          # the outer x
+  [1, 2].each { |i| y = y + i }  # a nested block changes the same y
+  print(y)                       # Output: 5
 end
 
-print(x)           # Output: 1 (outer x)</code></pre>
+print(x)                         # Output: 3
+# print(y)                       # Error: Undefined variable &#39;y&#39;</code></pre>
+            </div>
+        </div>
+        <h3 class="text-xl font-semibold text-white mt-8 mb-3">Shadowing</h3>
+        <p class="text-gray-400 mb-4">A bare assignment changes the outer variable. <code>let</code> makes another one of the same name, for the block only:</p>
+        <div class="rounded-xl bg-[#0C0A09] ring-1 ring-white/10 overflow-hidden shadow-xl mb-6">
+            <div class="p-4 overflow-x-auto">
+<pre><code class="language-soli text-sm">message = "outer"
+
+if true
+  let message = "inner"
+  print(message)     # "inner"
+end
+
+print(message)       # "outer"</code></pre>
             </div>
         </div>
         <h3 class="text-xl font-semibold text-white mt-8 mb-3">A builtin&rsquo;s name inside a function</h3>

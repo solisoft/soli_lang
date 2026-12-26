@@ -400,3 +400,101 @@ fn a_body_too_long_for_a_jump_is_refused() {
         assert!(run.stderr.contains("too long for the VM"), "{}", run.stderr);
     }
 }
+
+/// A variable born in a block of the top level is the one the blocks and
+/// functions written in there read and write, and no other's.
+#[test]
+fn a_variable_born_in_a_block_is_changed_by_the_blocks_in_it() {
+    let source = r##"
+if true
+  each_do = []
+  [1, 2].each do |i|
+    each_do = each_do + [i]
+  end
+  print("do #{each_do.length}")
+end
+if true
+  text = "s"
+  [1, 2].each { |i| text = text + i.to_s }
+  print("brace #{text}")
+end
+if false
+  other = 0
+else
+  other = 1
+  [1, 2].each { |i| other += i }
+  print("else #{other}")
+end
+for x in [1, 2]
+  sum = x
+  bump = fn() { sum = sum + 10 }
+  bump()
+  print("for #{sum}")
+end
+n = 0
+while n < 1
+  n = n + 1
+  seen = nil
+  [7].each { |i| seen ||= i }
+  print("while #{seen}")
+end
+try
+  tried = 1
+  [1].each { |i| [1].each { |j| tried = tried + j } }
+  print("try #{tried}")
+catch e
+  print(e)
+end
+if true
+  outer = 1
+  if true
+    inner = 1
+    [1].each do |i|
+      outer = outer + 1
+      inner = inner + 1
+    end
+    print("inner #{inner}")
+  end
+  [1].each { |i| outer = outer + 1 }
+  print("outer #{outer}")
+end
+"##;
+    let dir = script(source);
+    let run = soli(dir.path(), &["s.sl"], true);
+    let printed: Vec<&str> = run.stdout.lines().collect();
+    let expected = [
+        "do 2",
+        "brace s12",
+        "else 4",
+        "for 11",
+        "for 12",
+        "while 7",
+        "try 2",
+        "inner 2",
+        "outer 3",
+    ];
+    assert_eq!(printed, expected, "{}", run.stderr);
+}
+
+/// Once its block is over, the name is free: a function that assigns it has a
+/// local of its own, which a recursive call does not overwrite.
+#[test]
+fn a_variable_born_in_a_block_is_forgotten_after_it() {
+    let source = r##"
+if true
+  depth = 100
+  [1].each { |i| depth = depth + 1 }
+  print(depth)
+end
+def walk(n)
+  depth = n
+  walk(n - 1) if n > 0
+  depth
+end
+print(walk(3))
+"##;
+    let dir = script(source);
+    let run = soli(dir.path(), &["s.sl"], true);
+    let printed: Vec<&str> = run.stdout.lines().collect();
+    assert_eq!(printed, ["101", "3"], "{}", run.stderr);
+}

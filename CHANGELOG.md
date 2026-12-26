@@ -2,11 +2,16 @@
 
 ## [Unreleased]
 
-A setting lets each worker read its own connections, so that short requests cost less.
+A setting lets each worker read its own connections, so that short requests cost less. In a script, a block changes the variables of the `if` or the loop around it.
 
 ### Performance
 
 - **Workers can read their own connections.** With `SOLI_WORKER_IO=1`, on Linux in production, a request no longer goes from a network thread to a worker and back. With 2 workers under full load, on SQLite, an application answered 18 % more plain-text requests, 23 % more JSON lists, 19 % more pages and created 18 % more records; with 8 workers, 3 to 13 % more. On SoliDB with 2 workers: 4 to 11 % more. The slowest reads wait less, the slowest 1 % of SQLite writes can take longer. Off unless set. [Workers that read their connections](https://soli.solisoft.net/docs/getting-started/configuration#workers-that-read-their-connections)
+
+### Fixes
+
+- **A script's block changes the variable born in the `if` around it.** Outside of any function, a variable first assigned in an `if`, a loop or a `try`, then assigned in an `each` block or a lambda written there, kept its former value, or was `nil` in the block: `total = 0` in an `if`, then `items.each { |i| total = total + i }` raised `Cannot add null and int`. Functions, actions and views were not concerned. [Scope](https://soli.solisoft.net/docs/language/variables-types#section-scope)
+- **The documentation says what an assignment in a block does.** It said that `x = 3` in an `if` left the outer `x` alone. It changes it, and `let x = 3` makes another variable. [Scope](https://soli.solisoft.net/docs/language/variables-types#section-scope)
 
 ## [3.11.0] - 2026-12-26
 

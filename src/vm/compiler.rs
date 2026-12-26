@@ -160,6 +160,11 @@ pub struct Compiler {
     /// VM's full global table, so the decision matches the tree-walker exactly;
     /// for whole-program compiles it accumulates top-level names as they appear.
     pub known_globals: Rc<RefCell<HashSet<String>>>,
+    /// The `known_globals` a bare assignment made inside a block of the
+    /// program's top level (`if`, `for`, `try`…), with the depth of that
+    /// block: known to the functions and blocks written in it, as a variable
+    /// of the top level is, and forgotten when it ends (`end_scope`).
+    block_globals: Vec<(i32, String)>,
     /// A read-only set of names that count as known globals too, shared by
     /// every compiler that is handed it: a worker's whole global table, built
     /// once per worker rather than copied into `known_globals` for each of
@@ -353,6 +358,7 @@ impl Compiler {
             widen_return_to_float: false,
             class_namespace: Vec::new(),
             known_globals: Rc::new(RefCell::new(HashSet::new())),
+            block_globals: Vec::new(),
             base_globals: None,
             program_consts: Rc::new(RefCell::new(HashSet::new())),
             compile_depth: 0,
@@ -848,6 +854,12 @@ impl Compiler {
 
     pub fn end_scope(&mut self, line: usize) {
         self.scope_depth -= 1;
+        while let Some((_, name)) = self
+            .block_globals
+            .pop_if(|(depth, _)| *depth > self.scope_depth)
+        {
+            self.known_globals.borrow_mut().remove(&name);
+        }
         // Pop locals that go out of scope
         while let Some(local) = self.locals.last() {
             if local.depth <= self.scope_depth {
@@ -981,6 +993,22 @@ impl Compiler {
                 .base_globals
                 .as_ref()
                 .is_some_and(|base| base.contains(name))
+    }
+
+    /// A bare assignment stores to the global `name`. At the top level that
+    /// declares it for the rest of the program, and in a block of the top level
+    /// for the rest of that block.
+    pub(super) fn note_global_assignment(&mut self, name: &str) {
+        if self.scope_depth == 0 {
+            self.known_globals.borrow_mut().insert(name.to_string());
+        } else if self.function_type == FunctionType::Script
+            && self.def_scope.is_none()
+            && !self.is_known_global(name)
+        {
+            self.known_globals.borrow_mut().insert(name.to_string());
+            self.block_globals
+                .push((self.scope_depth, name.to_string()));
+        }
     }
 
     /// Whether a bare assignment to the global `name`, in a function, is made

@@ -1603,9 +1603,7 @@ impl Compiler {
                             VariableAccess::Local(slot) => Op::AddAssignLocal(slot),
                             VariableAccess::Upvalue(idx) => Op::AddAssignUpvalue(idx),
                             VariableAccess::Global(global_name) => {
-                                if self.scope_depth == 0 {
-                                    self.known_globals.borrow_mut().insert(global_name.clone());
-                                }
+                                self.note_global_assignment(&global_name);
                                 Op::AddAssignGlobal(self.add_string_constant(&global_name))
                             }
                         };
@@ -1647,8 +1645,8 @@ impl Compiler {
                                 target.span,
                             ));
                         }
+                        self.note_global_assignment(&name);
                         if self.scope_depth == 0 {
-                            self.known_globals.borrow_mut().insert(name.clone());
                             self.program_globals.borrow_mut().insert(name.clone());
                             self.program_variables.borrow_mut().insert(name.clone());
                         }
