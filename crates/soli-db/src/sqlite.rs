@@ -46,12 +46,14 @@ struct SqManager {
     /// A `{tenant}` database: it has no checkpointer thread, so its commits
     /// checkpoint.
     tenant: bool,
+    writers: super::sqlite_writers::Writers,
 }
 
 impl Manager for SqManager {
     type Conn = rusqlite::Connection;
 
     fn connect(&self) -> Result<rusqlite::Connection, String> {
+        prepare_library();
         let mut conn = match &self.target {
             Target::File(path) => rusqlite::Connection::open(path),
             Target::Memory => rusqlite::Connection::open_in_memory(),
@@ -237,6 +239,22 @@ impl Aggregate<Option<i128>, Option<i64>> for IntegerSum {
 
 fn document_sum(expr: String) -> String {
     format!("CASE WHEN COUNT({expr}) > 0 THEN COALESCE(soli_int_sum({expr}), TOTAL({expr})) END")
+}
+
+/// Settings of the SQLite library itself, which it takes before the process
+/// opens its first connection.
+///
+/// It counts the memory it allocates, for figures nothing here reads, and takes
+/// one lock for all connections to do so. Without the count, workers do not
+/// meet there.
+pub fn prepare_library() {
+    static PREPARED: std::sync::Once = std::sync::Once::new();
+    PREPARED.call_once(|| {
+        const OFF: std::ffi::c_int = 0;
+        // SAFETY: MEMSTATUS reads one int. A library that has already started
+        // refuses, and goes on counting: slower, nothing else.
+        unsafe { rusqlite::ffi::sqlite3_config(rusqlite::ffi::SQLITE_CONFIG_MEMSTATUS, OFF) };
+    });
 }
 
 /// Per-connection setup. WAL gives concurrent readers during a write, and the
@@ -541,6 +559,7 @@ fn pool_for_active_uncached() -> Result<SqPool, String> {
             // process: one per tenant would grow without bound. A tenant
             // database is checkpointed by its commits (`tenant_wal_grew`).
             if !super::tenancy::active_is_template() {
+                prepare_library();
                 spawn_checkpointer(path.clone());
             }
             spec.pool_size.unwrap_or(5).max(1)
@@ -553,6 +572,7 @@ fn pool_for_active_uncached() -> Result<SqPool, String> {
     let manager = SqManager {
         target,
         tenant: super::tenancy::active_is_template(),
+        writers: Default::default(),
     };
     let pool = Pool::new(manager, max, Duration::from_secs(10), None);
     // Open the first connection now, so a bad path fails here rather than on
@@ -737,6 +757,22 @@ fn with_conn<T>(f: impl FnOnce(&mut SqConn) -> Result<T, String>) -> Result<T, S
     f(&mut conn)
 }
 
+/// Run `f`, a single statement that writes, and share its commit with the writes
+/// of other threads that wait at the same time ([`Writers`](super::sqlite_writers)).
+/// Inside a transaction it joins that transaction, as any statement does.
+fn with_write_conn<T: Send>(
+    f: impl Fn(&mut rusqlite::Connection) -> Result<T, String> + Sync,
+) -> Result<T, String> {
+    let name = active_connection_name();
+    let joins = ACTIVE_CONN.with(|c| c.borrow().as_ref().is_some_and(|(_, n)| *n == name))
+        || TX.with(|c| c.borrow().as_ref().is_some_and(|tx| tx.name == name));
+    if joins {
+        return with_conn(|conn| f(conn));
+    }
+    let pool = pool_for_active()?;
+    pool.manager().writers.write(&pool, f)
+}
+
 /// Run `f` holding SQLite's write lock, unless a transaction is already open on
 /// this connection (then `f` simply joins it).
 fn in_write_tx<T>(
@@ -793,7 +829,11 @@ fn value_to_json(raw: ValueRef<'_>) -> serde_json::Value {
 /// SELECT one doc on an already-checked-out connection. Write paths use this
 /// instead of `get` — a second pool checkout while holding a connection stalls
 /// (and on a memory database, which has a single connection, deadlocks).
-fn get_on(conn: &mut SqConn, table: &str, key: &str) -> Result<Option<serde_json::Value>, String> {
+fn get_on(
+    conn: &mut rusqlite::Connection,
+    table: &str,
+    key: &str,
+) -> Result<Option<serde_json::Value>, String> {
     let table_q = Dialect::Sqlite.quote_ident(table)?;
     let sql = format!("SELECT doc FROM {table_q} WHERE _key = ?");
     // Traced here rather than in `get`: this is the per-key lookup a loop turns
@@ -880,7 +920,7 @@ fn insert_into_existing(
     let sql = format!("INSERT INTO {table_q} (_key, doc) VALUES (?, json(?)){conflict}");
     let doc_str = document.to_string();
     let _trace = super::trace::start_plain(&sql);
-    with_conn(|conn| {
+    with_write_conn(|conn| {
         conn.prepare_cached(&sql)
             .and_then(|mut stmt| stmt.execute(rusqlite::params![&key, &doc_str]))
             .map_err(|e| lite_error("sqlite insert", &e))?;
@@ -902,7 +942,7 @@ fn insert_many_into_existing(
 ) -> Result<u64, String> {
     let compiled = compile_insert_many_d(Dialect::Sqlite, table, rows)?;
     let _trace = super::trace::start(&compiled.sql, &compiled.params);
-    with_conn(|conn| {
+    with_write_conn(|conn| {
         let params = to_sqlite_params(&compiled.params);
         let n = conn
             .prepare_cached(&compiled.sql)
@@ -1020,7 +1060,7 @@ fn update_existing(
         };
         let sql = format!("UPDATE {table_q} SET {set} WHERE _key = ?1");
         let _trace = super::trace::start_plain(&sql);
-        return with_conn(|conn| {
+        return with_write_conn(|conn| {
             let changed = conn
                 .prepare_cached(&sql)
                 .and_then(|mut stmt| stmt.execute(rusqlite::params![key, &doc_str]))
@@ -1036,7 +1076,7 @@ fn update_existing(
          ON CONFLICT(_key) DO UPDATE SET {set}"
     );
     let _trace = super::trace::start_plain(&sql);
-    with_conn(|conn| {
+    with_write_conn(|conn| {
         conn.prepare_cached(&sql)
             .and_then(|mut stmt| stmt.execute(rusqlite::params![key, &doc_str]))
             .map_err(|e| lite_error("sqlite update", &e))?;
@@ -1054,8 +1094,9 @@ pub fn delete(table: &str, key: &str) -> Result<bool, String> {
             let table_q = Dialect::Sqlite.quote_ident(table)?;
             let sql = format!("DELETE FROM {table_q} WHERE _key = ?");
             let _trace = super::trace::start_plain(&sql);
-            with_conn(|conn| {
-                conn.execute(&sql, [key])
+            with_write_conn(|conn| {
+                conn.prepare_cached(&sql)
+                    .and_then(|mut stmt| stmt.execute([key]))
                     .map(|n| n > 0)
                     .map_err(|e| lite_error("sqlite delete", &e))
             })
@@ -1254,7 +1295,7 @@ pub fn delete_all(q: &ListQuery) -> Result<u64, String> {
         || {
             let compiled = compile_delete_all_d(Dialect::Sqlite, q)?;
             let _trace = super::trace::start(&compiled.sql, &compiled.params);
-            with_conn(|conn| {
+            with_write_conn(|conn| {
                 let params = to_sqlite_params(&compiled.params);
                 let n = conn
                     .prepare_cached(&compiled.sql)
@@ -1275,7 +1316,7 @@ pub fn update_all(q: &ListQuery, patch: serde_json::Value) -> Result<u64, String
         || {
             let compiled = compile_update_all_d(Dialect::Sqlite, q, &patch)?;
             let _trace = super::trace::start(&compiled.sql, &compiled.params);
-            with_conn(|conn| {
+            with_write_conn(|conn| {
                 let params = to_sqlite_params(&compiled.params);
                 let n = conn
                     .prepare_cached(&compiled.sql)
@@ -1485,9 +1526,12 @@ pub fn increment_field(
                 Dialect::Sqlite.json_is_countable(field)
             );
             let _trace = super::trace::start_plain(&sql);
-            with_conn(|conn| {
+            with_write_conn(|conn| {
                 let value: Option<Option<String>> = conn
-                    .query_row(&sql, rusqlite::params![delta, key], |r| r.get(0))
+                    .prepare_cached(&sql)
+                    .and_then(|mut stmt| {
+                        stmt.query_row(rusqlite::params![delta, key], |r| r.get(0))
+                    })
                     .optional()
                     .map_err(|e| lite_error("sqlite increment", &e))?;
                 Ok(value.flatten().and_then(|t| super::parse_counter(&t)))
@@ -1516,9 +1560,12 @@ pub fn list_field(
             let sql = Dialect::Sqlite.list_op_sql(&table_q, field, op);
             let _trace = super::trace::start_plain(&sql);
             let value = value.to_string();
-            let text = with_conn(|conn| {
+            let text = with_write_conn(|conn| {
                 let text: Option<Option<String>> = conn
-                    .query_row(&sql, rusqlite::params![value, key], |r| r.get(0))
+                    .prepare_cached(&sql)
+                    .and_then(|mut stmt| {
+                        stmt.query_row(rusqlite::params![value, key], |r| r.get(0))
+                    })
                     .optional()
                     .map_err(|e| lite_error("sqlite list update", &e))?;
                 Ok(text.flatten())
@@ -1838,7 +1885,7 @@ fn unix_to_iso(value: i64) -> String {
 
 /// Run a compiled column query and give each of its rows to `each`.
 fn each_col_row(
-    conn: &mut SqConn,
+    conn: &mut rusqlite::Connection,
     sql: &str,
     params: &[SqlBind],
     what: &str,
@@ -1862,7 +1909,7 @@ fn each_col_row(
 
 /// Run a compiled column query and map its rows.
 fn col_rows(
-    conn: &mut SqConn,
+    conn: &mut rusqlite::Connection,
     schema: &TableSchema,
     columns: &[String],
     sql: &str,
@@ -1892,8 +1939,8 @@ pub fn col_get_cells<T>(
     make: impl Fn(ColumnValue) -> T,
 ) -> Result<ColumnRows<T>, String> {
     let compiled = cols::compile_get_cols(Dialect::Sqlite, schema, pk)?;
-    let columns = cols::selected_columns(schema, &None)?;
-    read_cells(schema, &columns, &compiled, "get", make)
+    let columns = cols::readable_columns(schema);
+    read_cells(schema, columns, &compiled, "get", make)
 }
 
 fn read_cells<T>(
@@ -1932,11 +1979,10 @@ pub fn col_get(
     let compiled = cols::compile_get_cols(Dialect::Sqlite, schema, pk)?;
     let _trace = super::trace::start(&compiled.sql, &compiled.params);
     with_conn(|conn| {
-        let columns = cols::selected_columns(schema, &None)?;
         let rows = col_rows(
             conn,
             schema,
-            &columns,
+            cols::readable_columns(schema),
             &compiled.sql,
             &compiled.params,
             "get",
@@ -1954,12 +2000,11 @@ pub fn col_insert(
     // from the insert itself.
     let compiled = cols::compile_insert_cols(Dialect::Sqlite, schema, doc)?;
     let _trace = super::trace::start(&compiled.sql, &compiled.params);
-    with_conn(|conn| {
-        let columns = cols::selected_columns(schema, &None)?;
+    with_write_conn(|conn| {
         let rows = col_rows(
             conn,
             schema,
-            &columns,
+            cols::readable_columns(schema),
             &compiled.sql,
             &compiled.params,
             "insert",
@@ -1980,12 +2025,11 @@ pub fn col_update(
 ) -> Result<serde_json::Value, String> {
     let compiled = cols::compile_update_cols(Dialect::Sqlite, schema, pk, patch)?;
     let _trace = super::trace::start(&compiled.sql, &compiled.params);
-    with_conn(|conn| {
-        let columns = cols::selected_columns(schema, &None)?;
+    with_write_conn(|conn| {
         let rows = col_rows(
             conn,
             schema,
-            &columns,
+            cols::readable_columns(schema),
             &compiled.sql,
             &compiled.params,
             "update",
@@ -2002,7 +2046,7 @@ pub fn col_delete(
 ) -> Result<bool, String> {
     let compiled = cols::compile_delete_cols(Dialect::Sqlite, schema, pk)?;
     let _trace = super::trace::start(&compiled.sql, &compiled.params);
-    with_conn(|conn| {
+    with_write_conn(|conn| {
         let params = to_sqlite_params(&compiled.params);
         conn.prepare_cached(&compiled.sql)
             .and_then(|mut stmt| stmt.execute(params_from_iter(params.iter())))
@@ -2022,7 +2066,7 @@ pub fn col_increment(
     delta: i64,
 ) -> Result<Option<serde_json::Number>, String> {
     let (sql, params) = cols::compile_increment_col(Dialect::Sqlite, schema, pk, column, delta)?;
-    with_conn(|conn| {
+    with_write_conn(|conn| {
         let params = to_sqlite_params(&params);
         let value: Option<Option<String>> = conn
             .prepare_cached(&sql)
@@ -2073,7 +2117,7 @@ pub fn col_group_by(
 pub fn col_delete_all(q: &cols::ColumnQuery) -> Result<u64, String> {
     let compiled = cols::compile_delete_all_cols(Dialect::Sqlite, q)?;
     let _trace = super::trace::start(&compiled.sql, &compiled.params);
-    with_conn(|conn| {
+    with_write_conn(|conn| {
         let params = to_sqlite_params(&compiled.params);
         let n = conn
             .prepare_cached(&compiled.sql)
@@ -2086,7 +2130,7 @@ pub fn col_delete_all(q: &cols::ColumnQuery) -> Result<u64, String> {
 pub fn col_update_all(q: &cols::ColumnQuery, patch: &serde_json::Value) -> Result<u64, String> {
     let compiled = cols::compile_update_all_cols(Dialect::Sqlite, q, patch)?;
     let _trace = super::trace::start(&compiled.sql, &compiled.params);
-    with_conn(|conn| {
+    with_write_conn(|conn| {
         let params = to_sqlite_params(&compiled.params);
         let n = conn
             .prepare_cached(&compiled.sql)
@@ -2096,11 +2140,22 @@ pub fn col_update_all(q: &cols::ColumnQuery, patch: &serde_json::Value) -> Resul
     })
 }
 
+/// Whether `sql` says from its first word that it writes. Another one that does
+/// (`WITH … INSERT`) commits by itself.
+fn is_one_write(sql: &str) -> bool {
+    let sql = sql.trim_start();
+    let end = sql.find(|c: char| !c.is_ascii_alphabetic());
+    let word = &sql[..end.unwrap_or(sql.len())];
+    ["INSERT", "UPDATE", "DELETE", "REPLACE"]
+        .iter()
+        .any(|write| word.eq_ignore_ascii_case(write))
+}
+
 /// Run a caller-supplied `SELECT` and return its rows as JSON. See the Postgres
 /// twin for the single-`doc`-column convention.
 pub fn query_raw(sql: &str, params: &[SqlBind]) -> Result<Vec<serde_json::Value>, String> {
     let _trace = super::trace::start(sql, params);
-    with_conn(|conn| {
+    let run = |conn: &mut rusqlite::Connection| {
         let bound = to_sqlite_params(params);
         let mut stmt = conn
             .prepare_cached(sql)
@@ -2130,7 +2185,12 @@ pub fn query_raw(sql: &str, params: &[SqlBind]) -> Result<Vec<serde_json::Value>
             out.push(serde_json::Value::Object(map));
         }
         Ok(out)
-    })
+    };
+    if is_one_write(sql) {
+        with_write_conn(run)
+    } else {
+        with_conn(|conn| run(conn))
+    }
 }
 
 pub fn col_select(q: &cols::ColumnQuery) -> Result<Vec<serde_json::Value>, String> {
@@ -3483,6 +3543,34 @@ mod tests {
             // A different value still inserts.
             insert(table, Some("c"), serde_json::json!({ "email": "c@b.c" })).expect("insert");
         });
+    }
+
+    #[test]
+    fn a_raw_write_is_told_by_its_first_word() {
+        for sql in [
+            "INSERT INTO t VALUES (1)",
+            "\n  update t SET a = 1",
+            "Delete FROM t",
+            "REPLACE INTO t VALUES (1)",
+        ] {
+            assert!(is_one_write(sql), "{sql}");
+        }
+        for sql in [
+            "",
+            "SELECT 1",
+            "WITH a AS (SELECT 1) INSERT INTO t SELECT * FROM a",
+        ] {
+            assert!(!is_one_write(sql), "{sql}");
+        }
+        for sql in [
+            "INSERTED",
+            "updates",
+            "PRAGMA user_version",
+            "BEGIN",
+            "-- INSERT",
+        ] {
+            assert!(!is_one_write(sql), "{sql}");
+        }
     }
 
     /// Concurrency is the whole point of doing the arithmetic in SQL, so the

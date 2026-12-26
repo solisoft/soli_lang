@@ -162,6 +162,8 @@ impl Store {
     #[cfg(feature = "sqlite")]
     fn open(path: &std::path::Path, capacity: usize) -> rusqlite::Result<Store> {
         use rusqlite::OpenFlags;
+        // This is the first connection of a server.
+        crate::db::sqlite::prepare_library();
         let conn = rusqlite::Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,

@@ -35,7 +35,7 @@ pub(crate) fn now_iso() -> String {
 pub(crate) fn iso_from_unix(unix_seconds: i64) -> String {
     use chrono::{DateTime, Utc};
     let dt = DateTime::<Utc>::from_timestamp(unix_seconds, 0).unwrap_or_else(Utc::now);
-    dt.format("%Y-%m-%dT%H:%M:%SZ").to_string()
+    dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
 mod adapter;
@@ -65,6 +65,8 @@ pub mod sql_columns_compile;
 pub mod sql_compile;
 #[cfg(feature = "sqlite")]
 pub mod sqlite;
+#[cfg(feature = "sqlite")]
+mod sqlite_writers;
 pub mod tenancy;
 #[cfg(any(feature = "postgres", feature = "mysql"))]
 pub mod tls;

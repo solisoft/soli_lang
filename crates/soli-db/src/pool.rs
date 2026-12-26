@@ -123,6 +123,10 @@ impl<M: Manager> Pool<M> {
         }))
     }
 
+    pub fn manager(&self) -> &M {
+        &self.0.manager
+    }
+
     pub fn get(&self) -> Result<Pooled<M>, String> {
         let shared = &self.0;
         let deadline = Instant::now() + shared.timeout;

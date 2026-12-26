@@ -437,15 +437,20 @@ pub fn group_key_numeric_flags(schema: &TableSchema, group_fields: &[String]) ->
 /// didn't set them. Column mode never invents columns, so this is a no-op on a
 /// table without those names.
 pub fn apply_timestamps(schema: &TableSchema, doc: &mut serde_json::Value, inserting: bool) {
-    let now = crate::now_iso();
     let Some(obj) = doc.as_object_mut() else {
         return;
     };
-    if inserting && schema.has_created_at && !obj.contains_key("created_at") {
-        obj.insert("created_at".to_string(), serde_json::json!(now));
+    let created = inserting && schema.has_created_at && !obj.contains_key("created_at");
+    let updated = schema.has_updated_at && !obj.contains_key("updated_at");
+    if !created && !updated {
+        return;
     }
-    if schema.has_updated_at && !obj.contains_key("updated_at") {
-        obj.insert("updated_at".to_string(), serde_json::json!(now));
+    let now = serde_json::Value::String(crate::now_iso());
+    if created {
+        obj.insert("created_at".to_string(), now.clone());
+    }
+    if updated {
+        obj.insert("updated_at".to_string(), now);
     }
 }
 
@@ -678,6 +683,21 @@ mod tests {
         apply_timestamps(&schema, &mut doc, false);
         assert!(doc.get("created_at").is_none(), "created_at is insert-only");
         assert!(doc["updated_at"].is_string());
+    }
+
+    #[test]
+    fn a_timestamp_given_leaves_the_other_to_be_stamped() {
+        let schema = schema_with(&[("created_at", "timestamptz"), ("updated_at", "timestamptz")]);
+        for (given, stamped) in [("created_at", "updated_at"), ("updated_at", "created_at")] {
+            let mut doc = serde_json::json!({ given: "2020-01-01T00:00:00Z" });
+            apply_timestamps(&schema, &mut doc, true);
+            assert_eq!(doc[given], "2020-01-01T00:00:00Z");
+            let now = doc[stamped].as_str().unwrap_or_default();
+            assert!(
+                now > "2026" && now.len() == 20 && now.ends_with('Z'),
+                "{doc}"
+            );
+        }
     }
 
     #[test]

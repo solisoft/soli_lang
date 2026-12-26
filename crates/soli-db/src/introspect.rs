@@ -98,6 +98,11 @@ pub struct TableSchema {
     pub has_updated_at: bool,
     /// The statement that reads one row by its key, once it has been written.
     pub(crate) by_key: OnceLock<super::sql_columns_compile::ByKey>,
+    /// The names of the columns Soli can read, once they have been asked for.
+    pub(crate) readable: OnceLock<Vec<String>>,
+    /// The statements that insert and update a row, once they have been written.
+    pub(crate) inserts: super::sql_columns_compile::Shapes,
+    pub(crate) updates: super::sql_columns_compile::Shapes,
 }
 
 impl TableSchema {
@@ -240,6 +245,9 @@ pub fn build_schema(
         has_created_at,
         has_updated_at,
         by_key: OnceLock::new(),
+        readable: OnceLock::new(),
+        inserts: Default::default(),
+        updates: Default::default(),
     })
 }
 

@@ -255,6 +255,11 @@ foreign keys on.
 
 - **One writer at a time.** WAL lets readers run during a write, but writers
   serialize. A busy write path across many processes belongs on Postgres.
+- **Writes that wait together share a commit.** Within one process, when three
+  requests or more write at the same moment, those that wait go into a single
+  transaction. Each request still gets its answer once its own write is
+  committed, and a write the database refuses fails alone. A write inside a
+  `transaction` block stays in that transaction. There is nothing to set.
 - **No exact numeric type.** A `DECIMAL`/`NUMERIC` column has NUMERIC
   *affinity*, not an exact type: SQLite converts the value to a `REAL`, so a
   stored `19.90` reads back as `19.9` and a value beyond f64's exact range loses

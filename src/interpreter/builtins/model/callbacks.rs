@@ -19,6 +19,21 @@ pub struct ModelCallbacks {
 }
 
 impl ModelCallbacks {
+    /// The methods of one kind, none for a kind that does not exist.
+    fn list(&self, callback_type: &str) -> &[String] {
+        match callback_type {
+            "before_save" => &self.before_save,
+            "after_save" => &self.after_save,
+            "before_create" => &self.before_create,
+            "after_create" => &self.after_create,
+            "before_update" => &self.before_update,
+            "after_update" => &self.after_update,
+            "before_delete" => &self.before_delete,
+            "after_delete" => &self.after_delete,
+            _ => &[],
+        }
+    }
+
     /// The list of one kind, `None` for a kind that does not exist.
     fn list_mut(&mut self, callback_type: &str) -> Option<&mut Vec<String>> {
         Some(match callback_type {
@@ -40,6 +55,18 @@ thread_local! {
     /// a stack, as a model class can declare another inside it. See
     /// [`Declaration`].
     static DECLARING: RefCell<Vec<Declaring>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The methods registered on `class_name` for `kinds`, in that order.
+pub(crate) fn callback_names_for(class_name: &str, kinds: &[&str]) -> Vec<String> {
+    MODEL_REGISTRY.read(|registry| match registry.get(class_name) {
+        Some(metadata) => kinds
+            .iter()
+            .flat_map(|kind| metadata.callbacks.list(kind))
+            .cloned()
+            .collect(),
+        None => Vec::new(),
+    })
 }
 
 /// What one model class body has declared so far.

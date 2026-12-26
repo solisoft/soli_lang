@@ -1,6 +1,7 @@
 //! Function call evaluation.
 
 use crate::error::RuntimeError;
+pub(crate) use crate::interpreter::builtins::model::callbacks::callback_names_for;
 use crate::interpreter::environment::Environment;
 use crate::interpreter::executor::{Interpreter, RuntimeResult};
 use crate::interpreter::value::{HashKey, Instance, Value};
@@ -111,26 +112,6 @@ pub(crate) fn persisted_record_for_after_callbacks(
         }
         _ => None,
     }
-}
-
-/// Method-name callbacks registered for `events` on `class_name`.
-pub(crate) fn callback_names_for(class_name: &str, events: &[&str]) -> Vec<String> {
-    use crate::interpreter::builtins::model::get_or_create_metadata;
-    let metadata = get_or_create_metadata(class_name);
-    events
-        .iter()
-        .flat_map(|ev| match *ev {
-            "before_save" => metadata.callbacks.before_save.clone(),
-            "before_create" => metadata.callbacks.before_create.clone(),
-            "before_update" => metadata.callbacks.before_update.clone(),
-            "after_save" => metadata.callbacks.after_save.clone(),
-            "after_create" => metadata.callbacks.after_create.clone(),
-            "after_update" => metadata.callbacks.after_update.clone(),
-            "before_delete" => metadata.callbacks.before_delete.clone(),
-            "after_delete" => metadata.callbacks.after_delete.clone(),
-            _ => Vec::new(),
-        })
-        .collect()
 }
 
 /// Hash method names eligible for the direct `h.method(args)` dispatch in

@@ -247,6 +247,14 @@ fn select_expr(d: Dialect, col: &ColumnDef) -> Result<String, String> {
     Ok(quoted)
 }
 
+/// The whole row, minus columns Soli cannot read (they are not selected).
+pub(crate) fn readable_columns(schema: &TableSchema) -> &[String] {
+    schema.readable.get_or_init(|| {
+        let readable = schema.columns.iter().filter(|c| c.ty != ColType::Unknown);
+        readable.map(|c| c.name.clone()).collect()
+    })
+}
+
 /// The columns a `SELECT` for this query actually returns, **in order**.
 ///
 /// The reader walks results positionally, so it must derive its column list from
@@ -257,13 +265,7 @@ pub fn selected_columns(
     select_fields: &Option<Vec<String>>,
 ) -> Result<Vec<String>, String> {
     let Some(fields) = select_fields else {
-        // The whole row, minus columns Soli cannot read (they are not selected).
-        return Ok(schema
-            .columns
-            .iter()
-            .filter(|c| c.ty != ColType::Unknown)
-            .map(|c| c.name.clone())
-            .collect());
+        return Ok(readable_columns(schema).to_vec());
     };
     let mut out: Vec<String> = Vec::with_capacity(fields.len() + 1);
     for field in fields {
@@ -956,26 +958,17 @@ pub fn compile_insert_cols(
         .as_object()
         .ok_or_else(|| "column-aware insert expects a hash of fields".to_string())?;
 
-    let mut names = Vec::new();
-    let mut placeholders = Vec::new();
-    let mut params = Vec::new();
-    for col in &schema.columns {
+    let mut row = Row::of(schema);
+    for (at, col) in schema.columns.iter().enumerate() {
         let Some(value) = obj.get(&col.name) else {
             continue;
         };
         if col.name == schema.pk && schema.pk_auto && value.is_null() {
             continue;
         }
-        names.push(d.quote_ident(&col.name)?);
-        match bind_for_column(d, col, value)? {
-            None => placeholders.push("NULL".to_string()),
-            Some(bind) => {
-                params.push(bind);
-                placeholders.push(placeholder(d, params.len(), col.ty));
-            }
-        }
+        row.set(at, bind_for_column(d, col, value)?);
     }
-    if names.is_empty() {
+    if row.columns.is_empty() {
         return Err(format!(
             "column-aware insert into {:?} had no writable fields. Columns: {}",
             schema.table,
@@ -983,17 +976,125 @@ pub fn compile_insert_cols(
         ));
     }
 
-    let table = d.quote_ident(&schema.table)?;
-    let mut sql = format!(
-        "INSERT INTO {table} ({}) VALUES ({})",
-        names.join(", "),
-        placeholders.join(", ")
-    );
-    // Postgres and SQLite both support RETURNING; MySQL reads the row back.
-    if matches!(d, Dialect::Postgres | Dialect::Sqlite) {
-        sql.push_str(&format!(" RETURNING {}", select_list(d, schema)?));
+    let sql = row.statement(d, &schema.inserts, |values| {
+        let mut names = Vec::with_capacity(values.len());
+        let mut placeholders = Vec::with_capacity(values.len());
+        for (at, value) in values {
+            names.push(d.quote_ident(&schema.columns[at].name)?);
+            placeholders.push(value);
+        }
+        let mut sql = format!(
+            "INSERT INTO {} ({}) VALUES ({})",
+            d.quote_ident(&schema.table)?,
+            names.join(", "),
+            placeholders.join(", ")
+        );
+        // Postgres and SQLite both support RETURNING; MySQL reads the row back.
+        if matches!(d, Dialect::Postgres | Dialect::Sqlite) {
+            sql.push_str(&format!(" RETURNING {}", select_list(d, schema)?));
+        }
+        Ok(sql)
+    })?;
+    Ok(CompiledSql {
+        sql,
+        params: row.params,
+    })
+}
+
+/// The values one write gives a table's columns.
+struct Row<'s> {
+    schema: &'s TableSchema,
+    /// The columns written, by position in the table, and whether to NULL.
+    columns: Vec<(usize, bool)>,
+    params: Vec<SqlBind>,
+}
+
+/// Which columns a write sets, and which of those to NULL, a bit for each:
+/// two writes of the same shape are the same statement.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Shape {
+    written: u64,
+    null: u64,
+}
+
+/// A statement written for one shape.
+#[derive(Clone, Debug)]
+pub(crate) struct ByShape {
+    dialect: Dialect,
+    shape: Shape,
+    sql: String,
+}
+
+/// The first shapes a table was written in, most often the only ones: a form
+/// sends the same columns each time. Other statements are written each time.
+pub(crate) type Shapes = [std::sync::OnceLock<ByShape>; 4];
+
+impl<'s> Row<'s> {
+    fn of(schema: &'s TableSchema) -> Self {
+        Self {
+            schema,
+            columns: Vec::with_capacity(schema.columns.len()),
+            params: Vec::with_capacity(schema.columns.len() + 1),
+        }
     }
-    Ok(CompiledSql { sql, params })
+
+    fn set(&mut self, at: usize, value: Option<SqlBind>) {
+        self.columns.push((at, value.is_none()));
+        self.params.extend(value);
+    }
+
+    /// `None` when a column written has no bit: past the 64th.
+    fn shape(&self) -> Option<Shape> {
+        let mut shape = Shape::default();
+        for (at, null) in &self.columns {
+            let bit = 1u64.checked_shl(*at as u32)?;
+            shape.written |= bit;
+            if *null {
+                shape.null |= bit;
+            }
+        }
+        Some(shape)
+    }
+
+    /// The statement for this shape: the one `kept`, or what `write` makes of
+    /// the columns and the SQL that stands for each value.
+    fn statement(
+        &self,
+        d: Dialect,
+        kept: &Shapes,
+        write: impl FnOnce(Vec<(usize, String)>) -> Result<String, String>,
+    ) -> Result<String, String> {
+        let shape = self.shape();
+        if let Some(found) = kept
+            .iter()
+            .map_while(|slot| slot.get())
+            .find(|written| written.dialect == d && Some(written.shape) == shape)
+        {
+            return Ok(found.sql.clone());
+        }
+        let mut bound = 0;
+        let values = self.columns.iter().map(|(at, null)| {
+            if *null {
+                return (*at, "NULL".to_string());
+            }
+            bound += 1;
+            (*at, placeholder(d, bound, self.schema.columns[*at].ty))
+        });
+        let sql = write(values.collect())?;
+        if let Some(shape) = shape {
+            let written = ByShape {
+                dialect: d,
+                shape,
+                sql: sql.clone(),
+            };
+            for slot in kept {
+                if slot.set(written.clone()).is_ok() {
+                    break;
+                }
+            }
+        }
+        Ok(sql)
+    }
 }
 
 /// `UPDATE t SET … WHERE pk = ?`, returning the updated row on Postgres.
@@ -1007,9 +1108,8 @@ pub fn compile_update_cols(
         .as_object()
         .ok_or_else(|| "column-aware update expects a hash of fields".to_string())?;
 
-    let mut assignments = Vec::new();
-    let mut params = Vec::new();
-    for col in &schema.columns {
+    let mut row = Row::of(schema);
+    for (at, col) in schema.columns.iter().enumerate() {
         // The primary key is the row's identity, not a field to rewrite.
         if col.name == schema.pk {
             continue;
@@ -1017,19 +1117,9 @@ pub fn compile_update_cols(
         let Some(value) = obj.get(&col.name) else {
             continue;
         };
-        let quoted = d.quote_ident(&col.name)?;
-        match bind_for_column(d, col, value)? {
-            None => assignments.push(format!("{quoted} = NULL")),
-            Some(bind) => {
-                params.push(bind);
-                assignments.push(format!(
-                    "{quoted} = {}",
-                    placeholder(d, params.len(), col.ty)
-                ));
-            }
-        }
+        row.set(at, bind_for_column(d, col, value)?);
     }
-    if assignments.is_empty() {
+    if row.columns.is_empty() {
         return Err(format!(
             "column-aware update of {:?} had no writable fields. Columns: {}",
             schema.table,
@@ -1042,20 +1132,30 @@ pub fn compile_update_cols(
         .ok_or_else(|| format!("table {:?} lost its primary key column", schema.table))?;
     let pk_bind = bind_for_column(d, pk_col, pk_value)?
         .ok_or_else(|| "column-aware update requires a primary-key value".to_string())?;
-    params.push(pk_bind);
-    let pk_ph = placeholder(d, params.len(), pk_col.ty);
-
-    let table = d.quote_ident(&schema.table)?;
-    let pk_quoted = d.quote_ident(&schema.pk)?;
-    let mut sql = format!(
-        "UPDATE {table} SET {} WHERE {pk_quoted} = {pk_ph}",
-        assignments.join(", ")
-    );
-    // Postgres and SQLite both support RETURNING; MySQL reads the row back.
-    if matches!(d, Dialect::Postgres | Dialect::Sqlite) {
-        sql.push_str(&format!(" RETURNING {}", select_list(d, schema)?));
-    }
-    Ok(CompiledSql { sql, params })
+    row.params.push(pk_bind);
+    let sql = row.statement(d, &schema.updates, |values| {
+        let mut assignments = Vec::with_capacity(values.len());
+        for (at, value) in values {
+            let quoted = d.quote_ident(&schema.columns[at].name)?;
+            assignments.push(format!("{quoted} = {value}"));
+        }
+        let mut sql = format!(
+            "UPDATE {} SET {} WHERE {} = {}",
+            d.quote_ident(&schema.table)?,
+            assignments.join(", "),
+            d.quote_ident(&schema.pk)?,
+            placeholder(d, row.params.len(), pk_col.ty)
+        );
+        // Postgres and SQLite both support RETURNING; MySQL reads the row back.
+        if matches!(d, Dialect::Postgres | Dialect::Sqlite) {
+            sql.push_str(&format!(" RETURNING {}", select_list(d, schema)?));
+        }
+        Ok(sql)
+    })?;
+    Ok(CompiledSql {
+        sql,
+        params: row.params,
+    })
 }
 
 /// `SELECT <columns> FROM t WHERE pk = ?`
@@ -1544,6 +1644,70 @@ mod tests {
             "{:?}",
             c.params
         );
+    }
+
+    /// A table keeps the statements it wrote: each write must get the one a
+    /// table asked for the first time would write, whatever came before.
+    #[test]
+    fn a_kept_statement_is_the_one_a_new_table_writes() -> Result<(), String> {
+        use serde_json::json;
+        let kept = orders_schema();
+        let rows = [
+            json!({"name": "a", "qty": 1}),
+            json!({"name": "b", "qty": null}),
+            json!({"name": "c"}),
+            json!({"name": null, "qty": 1}),
+            json!({"qty": 2, "name": "d"}),
+            // Past what is kept.
+            json!({"name": "e", "total": "1.50", "active": true}),
+            json!({"id": 9, "name": "f", "meta": {"a": 1}}),
+            json!({"id": null, "name": "g"}),
+        ];
+        for _ in 0..2 {
+            for d in [Dialect::Sqlite, Dialect::Postgres, Dialect::Mysql] {
+                for row in &rows {
+                    let new = orders_schema();
+                    let key = json!(7);
+                    for (kept, new) in [
+                        (
+                            compile_insert_cols(d, &kept, row)?,
+                            compile_insert_cols(d, &new, row)?,
+                        ),
+                        (
+                            compile_update_cols(d, &kept, &key, row)?,
+                            compile_update_cols(d, &new, &key, row)?,
+                        ),
+                    ] {
+                        assert_eq!(kept.sql, new.sql, "{row}");
+                        assert_eq!(kept.params, new.params, "{row}");
+                    }
+                }
+            }
+        }
+        assert!(kept.inserts.iter().all(|slot| slot.get().is_some()));
+        Ok(())
+    }
+
+    #[test]
+    fn a_table_wider_than_a_shape_is_written_whole() -> Result<(), String> {
+        let column = |n: usize| (format!("c{n}"), "int8".into(), String::new(), true, n == 0);
+        let raw = RawColumns {
+            columns: (0..70).map(column).collect(),
+            pk: vec!["c0".into()],
+        };
+        let wide = build_schema("legacy", "wide", raw, |t, _| pg_coltype(t))?;
+        let insert = |name: &str| {
+            compile_insert_cols(Dialect::Sqlite, &wide, &serde_json::json!({ name: 1 }))
+        };
+        for _ in 0..2 {
+            for name in ["c1", "c63", "c64", "c65", "c69"] {
+                let sql = insert(name)?.sql;
+                assert!(sql.starts_with(&format!("INSERT INTO \"wide\" (\"{name}\") ")));
+            }
+        }
+        // The last two that fit; the others are written each time.
+        assert_eq!(wide.inserts.iter().filter(|s| s.get().is_some()).count(), 2);
+        Ok(())
     }
 
     #[test]
