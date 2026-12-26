@@ -169,6 +169,21 @@ jobs:
           cargo test --workspace --exclude printpdf --locked --no-fail-fast 2>&1 | tee /tmp/rust-tests.log
           scripts/test_floor.sh rust /tmp/rust-tests.log
 
+      # The other way a request reaches a worker (src/serve/worker_io.rs). The
+      # binaries are built by the step above.
+      - name: Served applications, workers reading their connections
+        env:
+          SOLI_WORKER_IO: "1"
+          SOLI_REQUIRE: "all,-es"
+          SOLIKV_TEST_HOST: 127.0.0.1:6380
+          SOLI_TEST_SOLIDB: /tmp/solidb/solidb
+        run: |
+          cargo test --workspace --exclude printpdf --locked --no-fail-fast \
+            --test server_e2e_test --test serve_audit_test --test served_faults_test \
+            --test serve_hooks_test --test controller_hooks_served_test \
+            --test operator_access_test --test overview_e2e_test --test read_replica_test \
+            --test eui_two_tabs_test --test context_matrix_test
+
       - name: Rust tests that did not run
         if: always()
         run: sort -u /tmp/skipped-tests.tsv 2>/dev/null || echo "every test ran"

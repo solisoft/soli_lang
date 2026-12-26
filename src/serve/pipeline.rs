@@ -654,6 +654,9 @@ pub(super) async fn enqueue(
         data.enqueued_at.get_or_insert_with(Instant::now);
     }
     let Some(timeout) = request_tx.timeout else {
+        let Some(data) = request_tx.lanes.keep(data) else {
+            return Ok(());
+        };
         return send_to_queue(
             request_tx,
             QueuedRequest {
@@ -695,16 +698,20 @@ pub(super) fn claim(queued: QueuedRequest) -> Option<RequestData> {
             return None;
         }
     }
-    let data = queued.data;
+    record_wait(&queued.data);
+    Some(queued.data)
+}
+
+/// How long the request waited for a worker, for whoever reads the metrics.
+pub(super) fn record_wait(data: &RequestData) {
     if let Some(start) = data.enqueued_at {
         if crate::metrics::metrics_enabled() && data.path != "/up" {
             crate::metrics::Metrics::global().record_http_queue(start.elapsed());
         }
     }
-    Some(data)
 }
 
-async fn send_to_queue(
+pub(super) async fn send_to_queue(
     request_tx: &WorkerSender,
     data: QueuedRequest,
 ) -> Result<(), EarlyResponse> {
@@ -882,6 +889,55 @@ pub(super) async fn await_worker(
     }
 }
 
+pub(super) fn internal_error() -> Response<ResponseBody> {
+    finish_response(
+        Response::builder()
+            .status(StatusCode::INTERNAL_SERVER_ERROR)
+            .header("Server", "soliMVC"),
+        Bytes::from_static(b"Internal Server Error"),
+    )
+}
+
+/// Whether [`assemble`] has a long body to compress on a thread that reads
+/// connections and cannot be stood in for meanwhile.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn takes_long(worker_response: &WorkerResponse) -> bool {
+    let WorkerResponse::Buffered(data) = worker_response else {
+        return false;
+    };
+    compression::holds_its_runtime(&data.body)
+        && compression::settings().is_some_and(|settings| {
+            compression::compressible(data.status, &data.headers, data.body.len(), settings)
+        })
+}
+
+/// [`assemble`] with gzip, away from the thread that reads the other
+/// connections.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) async fn assemble_apart(
+    worker_response: WorkerResponse,
+    if_none_match: Option<String>,
+    is_prefetch: bool,
+    dev_mode: bool,
+    live_reload: bool,
+) -> Response<ResponseBody> {
+    tokio::task::spawn_blocking(move || {
+        assemble(
+            worker_response,
+            if_none_match.as_deref(),
+            is_prefetch,
+            dev_mode,
+            live_reload,
+            true,
+        )
+    })
+    .await
+    .unwrap_or_else(|e| {
+        eprintln!("[serve] an answer could not be compressed: {e}");
+        internal_error()
+    })
+}
+
 /// Turn the worker's reply into the HTTP response.
 ///
 /// `if_none_match`, `is_prefetch` and `accepts_gzip` come from [`Intake`]: the
@@ -924,11 +980,7 @@ pub(super) fn assemble(
         // `.await`); reaching this arm is a wiring bug, not a client error.
         WorkerResponse::Blob { .. } => {
             eprintln!("[soli] blob stream response reached assemble(); replying 500");
-            return Response::builder()
-                .status(StatusCode::INTERNAL_SERVER_ERROR)
-                .header("Server", "soliMVC")
-                .body(full(Bytes::from_static(b"Internal Server Error")))
-                .unwrap_or_else(|_| Response::new(full(Bytes::new())));
+            return internal_error();
         }
     };
     // Conditional-GET short-circuit: if the controller produced an

@@ -159,6 +159,8 @@ struct WakeFlag {
     id: u64,
     woken: AtomicBool,
     tx: channel::Sender<u64>,
+    /// Where the worker sleeps when it reads its own connections.
+    lane: Option<Arc<super::worker_io::Lane>>,
 }
 
 impl Wake for WakeFlag {
@@ -168,6 +170,9 @@ impl Wake for WakeFlag {
     fn wake_by_ref(self: &Arc<Self>) {
         if !self.woken.swap(true, Ordering::AcqRel) {
             let _ = self.tx.send(self.id);
+            if let Some(lane) = &self.lane {
+                lane.ring();
+            }
         }
     }
 }
@@ -221,6 +226,7 @@ pub(crate) fn drive<F: Future>(handle: &tokio::runtime::Handle, future: F) -> F:
         id: current.id,
         woken: AtomicBool::new(false),
         tx,
+        lane: super::worker_io::current(),
     });
     let waker = Waker::from(flag.clone());
     let mut cx = Context::from_waker(&waker);

@@ -442,7 +442,8 @@ fn net_threads(server: &Process) -> Fallible<usize> {
 #[test]
 fn connections_are_spread_over_one_runtime_per_worker() -> Outcome {
     let dir = app()?;
-    let server = serve(dir.path(), &[])?;
+    // Not the workers' own runtimes, which have no threads.
+    let server = serve(dir.path(), &[("SOLI_WORKER_IO", "0")])?;
     assert!(net_threads(&server)? >= 8);
     let clients: Vec<_> = (0..32)
         .map(|n| {

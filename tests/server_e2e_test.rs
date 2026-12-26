@@ -3507,6 +3507,7 @@ fn a_plain_folder_gets_one_worker_unless_told_otherwise() {
             .arg("--port")
             .arg(port.to_string())
             .env_remove("SOLI_WORKERS")
+            .env_remove("SOLI_WORKER_IO")
             .stdout(std::fs::File::create(&stdout_path).expect("stdout file"))
             .stderr(Stdio::null());
         if let Some(count) = flag {

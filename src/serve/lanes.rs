@@ -19,9 +19,11 @@ use std::net::SocketAddr;
 use tokio::net::TcpListener;
 use tokio::runtime::{Builder, Handle, Runtime};
 
-/// Blocking threads (file reads, gzip) of all the lanes together: tokio's own
-/// limit for one runtime.
-const MAX_BLOCKING_THREADS: usize = 512;
+/// Blocking threads (file reads, gzip) for each of `count` lanes: together,
+/// tokio's own limit for one runtime.
+pub(super) fn blocking_threads(count: usize) -> usize {
+    (512 / count).max(8)
+}
 
 /// Start `count` runtimes, or as many as the system gives. None for a count of
 /// one: the connections then stay on the server's main runtime.
@@ -36,7 +38,7 @@ pub(super) fn start(count: usize) -> Vec<Runtime> {
     for _ in 0..count {
         let runtime = Builder::new_multi_thread()
             .worker_threads(1)
-            .max_blocking_threads((MAX_BLOCKING_THREADS / count).max(8))
+            .max_blocking_threads(blocking_threads(count))
             .thread_name("soli-net")
             .enable_all()
             .build();
