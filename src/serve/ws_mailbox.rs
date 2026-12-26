@@ -21,6 +21,18 @@ const WAITING_BYTES: usize = 1024 * 1024;
 /// Events a worker handles before it gives the other sockets their turn.
 const TURN: usize = 16;
 
+/// Where a socket with events waits for a worker.
+pub(super) trait Turns<T> {
+    /// Put the socket behind the others. Never waits for room.
+    fn try_send(&self, socket: Arc<Mailbox<T>>) -> Result<(), TrySendError<Arc<Mailbox<T>>>>;
+}
+
+impl<T> Turns<T> for Sender<Arc<Mailbox<T>>> {
+    fn try_send(&self, socket: Arc<Mailbox<T>>) -> Result<(), TrySendError<Arc<Mailbox<T>>>> {
+        Sender::try_send(self, socket)
+    }
+}
+
 pub(super) struct Mailbox<T>(Mutex<State<T>>);
 
 struct State<T> {
@@ -51,7 +63,7 @@ impl<T> Mailbox<T> {
         self: &Arc<Self>,
         event: T,
         size: Option<usize>,
-        turns: &Sender<Arc<Self>>,
+        turns: &impl Turns<T>,
     ) -> Result<(), TrySendError<T>> {
         let mut state = self.state();
         let bytes = state.bytes.saturating_add(size.unwrap_or(0));
@@ -90,7 +102,7 @@ impl<T> Mailbox<T> {
     /// Take the socket's turn. Returns how many events were handled.
     pub(super) fn run(
         self: &Arc<Self>,
-        turns: &Sender<Arc<Self>>,
+        turns: &impl Turns<T>,
         mut handle: impl FnMut(&T),
     ) -> usize {
         let _on_panic = LetGo(self);

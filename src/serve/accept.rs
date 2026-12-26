@@ -413,10 +413,10 @@ async fn serve_connection<S>(
         let in_flight = InFlight::start(service_connection.clone());
         // In a box: each `async fn` it goes through would copy it, and keep room
         // for it beside what it hands on.
-        let req = Box::new(req);
+        let mut req = Box::new(req);
         async move {
             let connection = &in_flight.0;
-            let Some(common) = worker_io::answered_elsewhere(&req) else {
+            let Some(common) = worker_io::answered_elsewhere(&mut req) else {
                 return dispatch(req, connection).await;
             };
             let connection = connection.clone();

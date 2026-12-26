@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use tokio::sync::oneshot;
 
-use super::{RequestData, WorkerResponse};
+use super::websocket::Outbox;
+use super::{RequestData, WorkerResponse, WsMailbox};
 
 pub(super) enum Lane {}
 
@@ -18,6 +19,21 @@ pub(super) fn answer(to: oneshot::Sender<WorkerResponse>, answer: WorkerResponse
     let _ = to.send(answer);
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct HomeId;
+
+impl HomeId {
+    pub(super) fn here() -> Self {
+        Self
+    }
+
+    pub(super) fn flushes(self, _outbox: &Outbox) -> bool {
+        false
+    }
+
+    pub(super) fn flush_soon(self) {}
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Lanes;
 
@@ -26,7 +42,13 @@ impl Lanes {
         Some(data)
     }
 
+    pub(super) fn keep_socket(&self, socket: Arc<WsMailbox>) -> Option<Arc<WsMailbox>> {
+        Some(socket)
+    }
+
     pub(super) fn wake_one(&self) {}
+
+    pub(super) fn wake_one_for_sockets(&self) {}
 
     pub(super) fn queue_stats(&self) -> (usize, usize) {
         (0, 0)

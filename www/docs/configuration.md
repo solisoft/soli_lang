@@ -320,7 +320,8 @@ SOLI_WORKER_IO=1 soli serve . --workers 4
 The startup line then says `Worker pool: 4 HTTP, reading their own connections + 1 realtime (WS/LiveView)`.
 
 - **A slow action does not hold up the others.** When a worker spends more than a millisecond or two on its requests, another thread takes over its connections, and any free worker answers them.
-- **WebSockets and LiveViews have workers of their own**, added to those you ask for: a quarter as many, at least one, or `SOLI_WS_WORKERS`. That took 1 to 2 MB more at rest with 2 workers, 6 MB with 8.
+- **A WebSocket stays with the worker that accepted it.** With `SOLI_WS_WORKERS=0`, or fewer than 4 workers, that worker runs its messages too, and a slow handler leaves the other sockets to the workers that are free. Otherwise the messages go to the workers reserved for realtime events, which costs more per message but keeps a burst of them away from HTTP.
+- **Realtime workers are added to those you ask for**, instead of being taken from them: a quarter as many, at least one, or `SOLI_WS_WORKERS`. LiveViews always need one. That took 1 to 2 MB more at rest with 2 workers, 6 MB with 8. With `SOLI_WS_WORKERS=0` and 4,096 sockets that all talk, a server with 16 workers held 286 MB instead of 217.
 - **It gains most on short requests**: plain text, JSON, one row read, small pages. A page that takes several milliseconds to render gains little. With 2 workers under full load, on SQLite, an application answered 18 % more plain-text requests, 23 % more JSON lists and 19 % more pages; with 8 workers, 13 %, 4 % and 4 %.
 - **The slowest writes on SQLite can take longer.** In the same test with 2 workers, 18 % more records were created and nine in ten were faster, but the slowest 1 % went from 13 to 25 ms. With 8 workers they did not change.
 - **With `SOLI_HTTP_QUEUE_TIMEOUT_MS`**, the requests go through the shared queue as before, since that is where their wait is measured.

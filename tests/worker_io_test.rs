@@ -16,7 +16,37 @@ get("/ping", "home#ping")
 get("/busy", "home#busy")
 get("/long", "home#long")
 post("/size", "home#size")
+websocket("/ws", "talk#handle")
 "#;
+
+const TALK: &str = r##"# ws /ws
+def handle(event)
+  return {} if event["type"] != "message"
+
+  id = event["connection_id"]
+  words = event["message"].split(" ")
+  case words[0]
+  when "join"
+    return {"join": "room", "send": "joined"}
+  when "room"
+    return {"broadcast_room": words[1]}
+  when "busy"
+    finish = clock() + words[1].to_f
+    turns = 0
+    while clock() < finish
+      turns += 1
+    end
+    return {"send": "done"}
+  when "burst"
+    (1..words[1].to_i).each { |i| ws_send(id, "#{i}") }
+    return {"send": "end"}
+  when "both"
+    ws_send(id, "#{words[1]} first")
+    return {"send": "#{words[1]} second"}
+  end
+  {"send": event["message"]}
+end
+"##;
 
 const HOME: &str = r#"class HomeController < Controller
   # GET /ping
@@ -67,6 +97,7 @@ impl Server {
         for (path, body) in [
             ("config/routes.sl", ROUTES),
             ("app/controllers/home_controller.sl", HOME),
+            ("app/controllers/talk_controller.sl", TALK),
         ] {
             let file = root.join(path);
             std::fs::create_dir_all(file.parent().ok_or("no parent")?)?;
@@ -113,6 +144,38 @@ impl Server {
         let after_name = stat.rsplit(')').next().ok_or("no name")?;
         let fields: Vec<&str> = after_name.split_whitespace().collect();
         Ok(fields[11].parse::<u64>()? + fields[12].parse::<u64>()?)
+    }
+}
+
+type Socket = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>>;
+
+/// `count` WebSockets, each of which has had an answer.
+fn sockets(server: &Server, count: usize) -> Fallible<Vec<Socket>> {
+    let mut open = Vec::new();
+    for _ in 0..count {
+        let url = format!("ws://127.0.0.1:{}/ws", server.port);
+        let (mut socket, _) = tungstenite::connect(url)?;
+        if let tungstenite::stream::MaybeTlsStream::Plain(stream) = socket.get_ref() {
+            stream.set_read_timeout(Some(Duration::from_secs(20)))?;
+        }
+        say(&mut socket, "hello")?;
+        assert_eq!(hear(&mut socket)?, "hello");
+        open.push(socket);
+    }
+    Ok(open)
+}
+
+fn say(socket: &mut Socket, text: &str) -> Outcome {
+    Ok(socket.send(tungstenite::Message::text(text))?)
+}
+
+fn hear(socket: &mut Socket) -> Fallible<String> {
+    loop {
+        match socket.read()? {
+            tungstenite::Message::Text(text) => return Ok(text.to_string()),
+            tungstenite::Message::Ping(_) => {}
+            other => return Err(format!("not a text: {other:?}").into()),
+        }
     }
 }
 
@@ -329,5 +392,138 @@ fn the_realtime_workers_are_added_and_the_queues_counted() -> Outcome {
 fn without_the_setting_the_connections_have_threads_of_their_own() -> Outcome {
     let server = Server::start(2, &[("SOLI_WORKER_IO", "0")])?;
     assert!(!server.log()?.contains("their own connections"));
+    Ok(())
+}
+
+/// The workers of a pool this small run the events of their own sockets; with
+/// some reserved for realtime, those do. Either way, a socket hears its answers
+/// in the order of its messages, whichever way each was sent.
+#[test]
+fn a_socket_hears_its_answers_in_order() -> Outcome {
+    for reserved in ["0", "1"] {
+        let server = Server::start(2, &[("SOLI_WS_WORKERS", reserved)])?;
+        let mut open = sockets(&server, 24)?;
+        for socket in &mut open {
+            for n in 0..40 {
+                say(socket, &format!("{n}"))?;
+                say(socket, &format!("both {n}"))?;
+            }
+        }
+        for socket in &mut open {
+            for n in 0..40 {
+                assert_eq!(hear(socket)?, format!("{n}"));
+                assert_eq!(hear(socket)?, format!("{n} first"));
+                assert_eq!(hear(socket)?, format!("{n} second"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whichever worker runs the slow handler, it has other sockets and other
+/// connections.
+#[test]
+fn a_socket_handler_that_computes_holds_up_nobody_else() -> Outcome {
+    let server = Server::start(2, &[("SOLI_WS_WORKERS", "0")])?;
+    let mut others = connections(&server, 20)?;
+    let mut open = sockets(&server, 20)?;
+    let mut slow = sockets(&server, 1)?;
+    let started = Instant::now();
+    say(&mut slow[0], "busy 1")?;
+    for round in 0..5 {
+        for one in &mut others {
+            one.ask("/ping")?;
+        }
+        for socket in &mut open {
+            say(socket, "still there?")?;
+        }
+        for one in &mut others {
+            assert_eq!(one.answer()?, "ok");
+        }
+        for socket in &mut open {
+            assert_eq!(hear(socket)?, "still there?");
+        }
+        let took = started.elapsed();
+        assert!(took < Duration::from_millis(800), "round {round}: {took:?}");
+    }
+    assert_eq!(hear(&mut slow[0])?, "done");
+    assert!(started.elapsed() >= Duration::from_secs(1));
+    Ok(())
+}
+
+/// Several slow handlers on the sockets of few workers run at the same time.
+#[test]
+fn slow_socket_handlers_go_to_the_workers_that_are_free() -> Outcome {
+    let server = Server::start(4, &[("SOLI_WS_WORKERS", "0")])?;
+    let mut open = sockets(&server, 4)?;
+    let started = Instant::now();
+    for socket in &mut open {
+        say(socket, "busy 0.5")?;
+    }
+    for socket in &mut open {
+        assert_eq!(hear(socket)?, "done");
+    }
+    let took = started.elapsed();
+    assert!(took < Duration::from_millis(1300), "{took:?}");
+    Ok(())
+}
+
+/// Its own worker cannot send while the handler runs. The client reads: it is
+/// not taken for one that does not.
+#[test]
+fn a_burst_from_a_handler_arrives_whole() -> Outcome {
+    let server = Server::start(2, &[("SOLI_WS_WORKERS", "0")])?;
+    let mut open = sockets(&server, 2)?;
+    for socket in &mut open {
+        for _ in 0..3 {
+            say(socket, "burst 1000")?;
+            for n in 1..=1000 {
+                assert_eq!(hear(socket)?, format!("{n}"));
+            }
+            assert_eq!(hear(socket)?, "end");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_room_reaches_the_sockets_of_every_worker() -> Outcome {
+    let server = Server::start(4, &[("SOLI_WS_WORKERS", "0")])?;
+    let mut open = sockets(&server, 16)?;
+    for socket in &mut open {
+        say(socket, "join")?;
+        assert_eq!(hear(socket)?, "joined");
+    }
+    for from in 0..open.len() {
+        say(&mut open[from], &format!("room from-{from}"))?;
+        for socket in &mut open {
+            assert_eq!(hear(socket)?, format!("from-{from}"));
+        }
+    }
+    Ok(())
+}
+
+/// Sockets that close, properly or not, leave nothing that turns.
+#[test]
+fn sockets_that_wait_use_no_processor() -> Outcome {
+    let server = Server::start(2, &[("SOLI_WS_WORKERS", "0")])?;
+    let mut open = sockets(&server, 20)?;
+    for mut socket in open.drain(..5) {
+        socket.close(None)?;
+    }
+    drop(open.drain(..5));
+    std::thread::sleep(Duration::from_millis(500));
+    let before = server.processor_time()?;
+    std::thread::sleep(Duration::from_secs(1));
+    let used = server.processor_time()? - before;
+    // Out of a hundred.
+    assert!(
+        used <= 5,
+        "{used} ticks of processor time in an idle second"
+    );
+    for socket in &mut open {
+        say(socket, "still there?")?;
+        assert_eq!(hear(socket)?, "still there?");
+    }
     Ok(())
 }
