@@ -498,7 +498,7 @@ impl BundleBuilder {
 pub const AST_BLOB_MAGIC: &[u8; 5] = b"SLAST";
 /// Bump on ANY change to the AST types: rmp of derived enums is not stable
 /// across variant/field reordering, so a mismatch must be a hard error.
-pub const AST_FORMAT_VERSION: u8 = 5; // ClassDecl.is_struct in the serialized class layout
+pub const AST_FORMAT_VERSION: u8 = 6; // TypeKind::Constrained, the constraint of a struct field
 
 /// True when the bytes are a serialized-AST blob rather than source text.
 pub fn is_ast_blob(data: &[u8]) -> bool {

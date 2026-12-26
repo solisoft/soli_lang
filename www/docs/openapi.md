@@ -154,7 +154,7 @@ A scaffolded `posts` resource gives, for `/posts/{id}`:
 
 ## Struct contracts
 
-Use the name of a top-level struct loaded from `app/models` in `@body` or `@response`. Use `Array<Customer>` or `Customer[]` for lists. Each document includes only the referenced schemas and their dependencies under `components.schemas`. A nullable struct uses `anyOf`. Required fields, typed maps and arrays follow `Customer.schema()`.
+Use the name of a top-level struct loaded from `app/models` in `@body` or `@response`. Use `Array<Customer>` or `Customer[]` for lists. Each document includes only the referenced schemas and their dependencies under `components.schemas`. A nullable struct uses `anyOf`. Required fields, typed maps and arrays follow `Customer.schema()`. Constraints such as `Int(1..12)` appear as `minimum` and `maximum`: see [Constrained fields](linting.md#constrained-fields).
 
 ```soli
 # app/models/customer.sl

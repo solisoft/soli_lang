@@ -364,6 +364,7 @@ impl TypeChecker {
             },
             TypeKind::Void => Type::Void,
             TypeKind::Array(inner) => Type::Array(Box::new(self.resolve_type(inner))),
+            TypeKind::Constrained(ty) => self.resolve_type(&ty.base),
             TypeKind::Function {
                 params,
                 return_type,

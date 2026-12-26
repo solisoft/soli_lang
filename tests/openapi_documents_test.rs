@@ -365,7 +365,9 @@ fn contracts_follow_references_only_in_the_selected_document() {
 struct Author
   # @description Display name
   # @example "Ada"
-  name: String
+  name: String(min_length: 1)
+  rank: Int(1..5) = 1
+  role: String(one_of: ["editor", "guest"])?
   manager: Author?
 end
 struct PostInput
@@ -417,6 +419,16 @@ end
         schemas["Author"]["properties"]["name"]["examples"][0],
         "Ada"
     );
+    let fields = &schemas["Author"]["properties"];
+    assert_eq!(fields["name"]["minLength"], 1);
+    assert_eq!(
+        fields["rank"],
+        serde_json::json!({"type": "integer", "minimum": 1, "maximum": 5})
+    );
+    assert_eq!(
+        fields["role"]["enum"],
+        serde_json::json!(["editor", "guest", null])
+    );
     assert_eq!(
         schemas["PostInput"]["properties"]["authors"]["items"]["$ref"],
         "#/components/schemas/Author"
@@ -428,6 +440,62 @@ end
             .len(),
         3
     );
+}
+
+#[test]
+fn response_assertions_hold_each_constraint_of_a_field() {
+    use serde_json::json;
+    use solilang::serve::openapi::validation::response;
+    for (schema, accepted, refused, keyword) in [
+        (json!({"minimum": 1}), json!(1), json!(0), "minimum 1"),
+        (json!({"maximum": 9}), json!(9), json!(9.5), "maximum 9"),
+        (
+            json!({"exclusiveMaximum": 1}),
+            json!(0.99),
+            json!(1),
+            "exclusiveMaximum 1",
+        ),
+        (
+            json!({"minLength": 2}),
+            json!("éà"),
+            json!("é"),
+            "minLength 2",
+        ),
+        (
+            json!({"maxLength": 2}),
+            json!("éà"),
+            json!("éàü"),
+            "maxLength 2",
+        ),
+        (json!({"minItems": 1}), json!([0]), json!([]), "minItems 1"),
+        (
+            json!({"maxItems": 1}),
+            json!([0]),
+            json!([0, 1]),
+            "maxItems 1",
+        ),
+        (
+            json!({"enum": ["open", null]}),
+            json!(null),
+            json!("closed"),
+            "enum [\"open\",null]",
+        ),
+        (json!({"enum": [1, 2]}), json!(1.0), json!(3), "enum [1,2]"),
+        (
+            json!({"pattern": "^[A-Z]+$"}),
+            json!("AB"),
+            json!("Ab"),
+            "pattern \"^[A-Z]+$\"",
+        ),
+    ] {
+        let spec = json!({"paths":{"/v":{"get":{"responses":{"200":{"content":{"application/json":{"schema": schema}}}}}}}});
+        // The body as it is received: a JSON text.
+        let answer = |value: &serde_json::Value| {
+            response(&spec, "GET", "/v", 200, &json!(value.to_string()))
+        };
+        assert_eq!(answer(&accepted), Ok(()), "{keyword}");
+        assert_eq!(answer(&refused), Err(format!("response: breaks {keyword}")));
+    }
 }
 
 #[test]

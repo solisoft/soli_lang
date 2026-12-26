@@ -97,6 +97,7 @@ impl References {
             TypeKind::Array(t) | TypeKind::Nullable(t) | TypeKind::Hash { value_type: t, .. } => {
                 self.field(path, t)
             }
+            TypeKind::Constrained(ty) => self.field(path, &ty.base),
             _ => {}
         }
     }

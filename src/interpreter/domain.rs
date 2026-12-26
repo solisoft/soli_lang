@@ -296,6 +296,31 @@ pub fn bind_fields(
     Ok(())
 }
 
+/// What a struct answers to a hash with a key it does not declare. A key comes
+/// with the data, a request's body for one, so it is an `InvariantViolation`
+/// (422). A named argument comes from the program: that stays an error.
+pub fn undeclared_key(class: &Class, data: &HashMap<String, Value>, at: &str) -> Option<Value> {
+    // Only a struct has a contract; any other value object keeps its error.
+    class.field_init.borrow().as_ref()?.contract.as_ref()?;
+    let fields = class.all_declared_fields();
+    let unknown = |key: &&String| !fields.contains(*key);
+    let key = data.keys().filter(unknown).min()?;
+    let mut details = HashPairs::default();
+    for (name, value) in [("class", &class.name), ("field", key)] {
+        details.insert(
+            HashKey::String(name.into()),
+            Value::String(value.clone().into()),
+        );
+    }
+    let message = format!(
+        "{at}{} has no field `{key}` (fields: {})",
+        class.name,
+        fields.join(", ")
+    );
+    let details = Value::Hash(Rc::new(RefCell::new(details)));
+    Some(invariant_violation(&message, details))
+}
+
 /// Set every declared field still unset to `nil`: one a stored value object
 /// lacks when it is hydrated. A constructed one already has them all — both
 /// engines start every declared field before the constructor runs.

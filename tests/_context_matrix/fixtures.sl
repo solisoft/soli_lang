@@ -524,6 +524,12 @@ class MxMoney < ValueObject
   end
 end
 
+struct MxPatch
+  month: Int(1..12) = 1
+  state: String(one_of: ["open", "done"]) = "open"
+  tags: Array<String(max_length: 3)>(max_length: 2) = []
+end
+
 # `extends`, `public`, a `-> Void` method and a top-level constant: the
 # constructs only a declaration spells. No case reads MX_LIMIT yet: a view
 # sees it nil (card #1333, which holds the case to put back).

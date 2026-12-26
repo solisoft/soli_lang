@@ -719,6 +719,12 @@ Float also accepts integers. A trailing `?` permits null and omission.
 `new`, `from_json` and `with` accept nested objects, apply defaults and reject
 unknown fields. Errors identify the failing field, such as `CreateOrder.lines[1].quantity`.
 
+A refused payload is a `DomainError`. When an action does not catch it, the
+request answers **422** for a wrong, missing or unknown field, and **400**
+(`MalformedJson`) for a text that is not JSON. `e.details["field"]` names the field.
+A misspelled named argument, as in `OrderLine.new(quantty: 1)`, is an error of the
+program and stays a 500.
+
 Use `Array<T>` or `T[]` for lists and `Hash<String, T>` for maps. Bare `Array`
 and `Hash` accept JSON values. Collections are copied on input and read.
 Validation stops at 32 levels to guard against cycles.
@@ -730,6 +736,40 @@ Run `soli quality --baseline` to write `soli-contracts.json`. Review and commit
 this file. Subsequent quality checks flag removals and any change to field names,
 types or required status, including optional additions to an existing contract.
 New contracts are allowed. Default values themselves are outside the comparison.
+
+#### Constrained fields
+
+A field can say which values it takes. Write the constraint in parentheses, against the type. The names are those of a model's `validates`.
+
+```soli
+struct CreateOrder
+  month: Int(1..12)
+  quantity: Int(min: 1) = 1
+  discount: Float(0...1)?
+  currency: String(one_of: ["EUR", "USD"]) = "EUR"
+  reference: String(format: r"^[A-Z]{3}-\d+$")
+  note: String(max_length: 200)?
+  tags: Array<String(min_length: 2)>(max_length: 5) = []
+end
+
+CreateOrder.new(month: 13, reference: "ABC-1")
+# CreateOrder: CreateOrder.month must be between 1 and 12
+```
+
+| Type | Constraints | In the schema |
+|---|---|---|
+| Int, Float | a range, `min`, `max`, `one_of` | `minimum`, `maximum`, `exclusiveMaximum`, `enum` |
+| String | `min_length`, `max_length`, `one_of`, `format` | `minLength`, `maxLength`, `enum`, `pattern` |
+| Lists | `min_length`, `max_length` | `minItems`, `maxItems` |
+
+- `1..12` includes both ends and `0...1` leaves the last one out. For a single bound, write `min:` or `max:`.
+- `format` is a regular expression, searched anywhere in the text: start it with `^` and end it with `$` to match the whole. Lengths count characters.
+- The `?` goes last: `Int(1..12)?`. A constraint also applies to the items of a list or the values of a map, as in `Hash<String, Int(min: 0)>`.
+- The values are literals. A default that breaks its own constraint, or bounds that no value can meet, are errors when the file is read.
+
+`new`, `from_json` and `with` check them. The message names the field and what is expected, never the value received. `schema()` and the OpenAPI documents publish each constraint, `soli openapi --typescript` turns `one_of` into a union of its values, and `soli quality` reports a constraint that changed.
+
+A constraint is read in the fields of a `struct` only, not in a class, a parameter or a variable. A rule that involves two fields does not fit in one: check it in a [`ValueObject`](soli-language.md#value-objects) with an `invariant`.
 
 ### Domain and code checks
 

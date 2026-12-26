@@ -4,7 +4,11 @@
 
 ## [3.11.0] - 2026-12-26
 
-SAML sign-in reads encrypted assertions and signs users out on both sides. On SQLite, lists answer twice as fast and writes that wait together share a commit. Large pages behind a `before_action` are served up to three times as fast. Models on real tables get their batches, their filtered relations and, on MySQL, their timestamps.
+A struct field can say which values it takes. SAML sign-in reads encrypted assertions and signs users out on both sides. On SQLite, lists answer twice as fast and writes that wait together share a commit. Large pages behind a `before_action` are served up to three times as fast. Models on real tables get their batches, their filtered relations and, on MySQL, their timestamps.
+
+### Language
+
+- **A struct field says which values it takes.** `month: Int(1..12)`, `currency: String(one_of: ["EUR", "USD"])` or `lines: Array<OrderLine>(min_length: 1)`: `new`, `from_json` and `with` refuse the rest with a message such as `CreateOrder.month must be between 1 and 12`, and the OpenAPI schema publishes the same limits. The names are those of `validates`. [Constrained fields](https://soli.solisoft.net/docs/development-tools/linting#constrained-fields)
 
 ### SAML
 
@@ -15,6 +19,7 @@ SAML sign-in reads encrypted assertions and signs users out on both sides. On SQ
 
 ### Fixes
 
+- **A payload a struct refuses is no longer a 500.** `from_json` threw a plain string for an unknown field, a document that is not an object and a text that is not JSON, so the request answered 500 and `catch DomainError` missed it. The first two now answer 422 with an `InvariantViolation`, the last one 400 with the new `MalformedJson`. A bare `catch e` that expected a string receives the error object: read `e.message`. [Service contracts](https://soli.solisoft.net/docs/development-tools/linting#service-contracts)
 - **A MySQL table with timestamps takes its rows.** On a `table "…"` model, every `create` on a table with a `created_at` or an `updated_at` failed with `Incorrect datetime value`: MySQL refuses the `Z` that ends the time. Any time written to a `datetime` or `timestamp` column failed too. Times are now sent in UTC, and one with an offset is converted first. [Column-aware models](https://soli.solisoft.net/docs/database/multi-database#columns)
 - **`find_each` and `in_batches` end on real tables.** On a `table "…"` model that held as many rows as the batch size or more, `find_each`, `in_batches` and `find_in_batches` ran over the first batch again and again. [Batches](https://soli.solisoft.net/docs/database/query-builder#batch-iteration)
 - **`join` and `includes` take a filter on real tables.** `Author.join("posts", { "kind": "news" })` and `Author.includes("posts", { "price": { "gt": 5 } })` failed with `unknown field` on a `table "…"` model. [Column-aware models](https://soli.solisoft.net/docs/database/multi-database#columns)

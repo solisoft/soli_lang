@@ -1,6 +1,7 @@
 //! Declaration type checking: classes, interfaces, and functions.
 
 use crate::ast::*;
+use crate::error::TypeError;
 use crate::type_repr::{
     ClassType, EnumType, FieldInfo, InterfaceType, MethodInfo, MethodSignature, Type,
 };
@@ -61,6 +62,12 @@ impl TypeChecker {
         // Add fields
         for field in &decl.fields {
             let ty = if let Some(ref ta) = field.type_annotation {
+                for (pattern, span) in soli_syntax::parser::patterns(ta) {
+                    if let Err(e) = soli_core::regex_cache::get_safe_regex(pattern) {
+                        let message = format!("{}.{}: {e}", decl.name, field.name);
+                        self.errors.push(TypeError::General { message, span });
+                    }
+                }
                 self.resolve_type(ta)
             } else {
                 Type::Any

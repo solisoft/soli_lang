@@ -99,9 +99,23 @@ get("/insufficient", "billing#insufficient")
 get("/stale", "billing#stale")
 get("/plain", "billing#plain")
 post("/invoices", "billing#create")
+post("/payments", "billing#pay")
 "#,
     );
     write(root, "app/models/values/price.sl", PRICE);
+    write(
+        root,
+        "app/models/payment_input.sl",
+        r#"struct PaymentLine
+  cents: Int(min: 1)
+end
+
+struct PaymentInput
+  method: String
+  lines: Array<PaymentLine>
+end
+"#,
+    );
     write(root, "app/models/invoice.sl", INVOICE);
     write(
         root,
@@ -142,6 +156,11 @@ end
   # GET /plain
   def plain(req)
     throw "not a domain error"
+  end
+
+  # POST /payments
+  def pay(req)
+    render_json(PaymentInput.from_json(req["body"]))
   end
 
   # POST /invoices
@@ -269,6 +288,48 @@ fn a_served_app_answers_a_domain_error_with_its_status() {
     );
     assert_eq!(status, 422, "{body}");
     assert!(body.contains("total must be positive"), "{body}");
+}
+
+/// What a body breaks of a struct is the client's mistake: never a 500.
+#[test]
+fn a_served_app_answers_a_refused_payload_with_a_client_error() {
+    let dir = tempfile::tempdir().unwrap();
+    served_app(dir.path());
+    let server = serve(dir.path());
+    for (body, status, message) in [
+        (r#"{"method":"card","lines":[{"cents":1}]}"#, 200, "card"),
+        (r#"{"lines":[]}"#, 422, "PaymentInput.method must be String"),
+        (
+            r#"{"method":"card","lines":[{"cents":0}]}"#,
+            422,
+            "PaymentInput.lines[0].cents must be at least 1",
+        ),
+        (
+            r#"{"method":"card","lines":[],"coupon":"X"}"#,
+            422,
+            "PaymentInput has no field `coupon`",
+        ),
+        (
+            r#"{"method":"card","lines":[{"cents":1,"tax":2}]}"#,
+            422,
+            "PaymentInput.lines[0]: PaymentLine has no field `tax`",
+        ),
+        ("[]", 422, "PaymentInput expects a JSON object"),
+        (
+            r#"{"method":"#,
+            400,
+            "PaymentInput: the payload is not valid JSON",
+        ),
+        ("", 400, "PaymentInput: the payload is not valid JSON"),
+    ] {
+        let (answered, page) = call(&server, "POST", "/payments", Some(body));
+        assert_eq!(answered, status, "{body}: {page}");
+        assert!(page.contains(message), "{body}: {page}");
+    }
+    let hostile = r#"{"<script>alert(1)</script>":1}"#;
+    let (status, page) = call(&server, "POST", "/payments", Some(hostile));
+    assert_eq!(status, 422);
+    assert!(!page.contains("<script>alert(1)"), "{page}");
 }
 
 /// Phase two: domain events published after the commit, a job subscriber as

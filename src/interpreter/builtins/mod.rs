@@ -1753,6 +1753,13 @@ fn register_error_classes(env: &mut Environment) {
         .borrow_mut()
         .insert("http_status".to_string(), Value::Int(409));
     env.define("StaleRecord".to_string(), Value::Class(stale_record));
+    // What `from_json` throws for a payload that does not parse: a 400.
+    let malformed_json = subclass("MalformedJson", &domain_error);
+    malformed_json
+        .static_fields
+        .borrow_mut()
+        .insert("http_status".to_string(), Value::Int(400));
+    env.define("MalformedJson".to_string(), Value::Class(malformed_json));
     crate::interpreter::domain::remember_error_classes(domain_error, invariant_violation);
 }
 

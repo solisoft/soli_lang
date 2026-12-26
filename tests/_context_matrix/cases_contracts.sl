@@ -87,3 +87,16 @@ def contract_captured_indices # => [[one, 0], [two, 1], [three, 2]]
   end
   calls.map { |f| f() }
 end
+
+def contract_constrained_field # => 12/done/2
+  patch = MxPatch.new(month: 12, state: "done", tags: ["a", "bcd"])
+  "#{patch.month}/#{patch.state}/#{patch.tags.length}"
+end
+
+def contract_constraint_refused # => MxPatch: MxPatch.month must be between 1 and 12
+  try
+    MxPatch.new(month: 13)
+  catch DomainError e
+    e.message
+  end
+end

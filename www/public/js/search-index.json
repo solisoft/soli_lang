@@ -4299,6 +4299,31 @@
       ]
     },
     {
+      "title": "Constrained struct fields",
+      "type": "guide",
+      "category": "Language",
+      "path": "/docs/development-tools/linting#constrained-fields",
+      "signature": "month: Int(1..12)",
+      "description": "Say which values a struct field takes: Int(1..12), String(max_length: 200), String(one_of: [\"EUR\", \"USD\"]), String(format: ...), Array<T>(min_length: 1). Checked by new, from_json and with, and published in the OpenAPI schema.",
+      "keywords": [
+        "constraint",
+        "constrained type",
+        "refinement type",
+        "struct validation",
+        "range",
+        "min",
+        "max",
+        "min_length",
+        "max_length",
+        "one_of",
+        "format",
+        "pattern",
+        "enum",
+        "minimum",
+        "maximum"
+      ]
+    },
+    {
       "title": "ValueObject",
       "type": "class",
       "category": "Language",
@@ -4329,6 +4354,7 @@
         "invariant",
         "InvariantViolation",
         "DomainError",
+        "MalformedJson",
         "with",
         "value_field",
         "ddd",

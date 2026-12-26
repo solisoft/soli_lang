@@ -1169,6 +1169,7 @@ impl Parser {
         };
 
         // Initializer: required for const fields, optional for regular fields
+        self.constraints_allowed = false;
         let initializer = if self.match_token(&TokenKind::Equal) {
             Some(self.expression()?)
         } else if is_const {

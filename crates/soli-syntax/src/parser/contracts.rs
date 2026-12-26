@@ -1,4 +1,5 @@
 //! Lower field-only service contracts to the same frozen classes in both engines.
+use super::constraints::default_refusal;
 use super::core::{ParseResult, Parser};
 use crate::ast::*;
 use crate::error::ParserError;
@@ -26,13 +27,24 @@ impl Parser {
         let mut fields = Vec::new();
         let mut names = std::collections::HashSet::new();
         while !self.match_token(&TokenKind::End) {
-            let field = self.parse_field(Visibility::Public, false, false)?;
+            self.constraints_allowed = true;
+            let field = self.parse_field(Visibility::Public, false, false);
+            self.constraints_allowed = false;
+            let field = field?;
             let id = &field.name;
             if !plain(id) || id.starts_with('_') || !names.insert(id.clone()) {
                 return Err(ParserError::general(
                     "expected a unique public struct field",
                     field.span,
                 ));
+            }
+            if let (Some(ty), Some(default)) = (&field.type_annotation, &field.initializer) {
+                if let Some(message) = default_refusal(ty, default) {
+                    return Err(ParserError::general(
+                        format!("the default of {id} must {message}"),
+                        default.span,
+                    ));
+                }
             }
             fields.push(field);
         }
@@ -41,9 +53,14 @@ impl Parser {
         let source = format!(
             r#"class {name} < ValueObject
 static def from_json(payload: String) -> {name}
-  data = JSON.parse(payload)
+  data = nil
+  try
+    data = JSON.parse(payload)
+  catch e
+    throw MalformedJson.new("{name}: the payload is not valid JSON", {{"reason": e}})
+  end
   if type(data) != "hash"
-    throw "{name} expects a JSON object"
+    throw InvariantViolation.new("{name} expects a JSON object", {{"class": "{name}"}})
   end
   return {name}.new(data)
 end
@@ -110,6 +127,13 @@ fn field_schema(ty: &TypeAnnotation, nullable: bool) -> ParseResult<String> {
     };
     match &ty.kind {
         TypeKind::Nullable(inner) => field_schema(inner, true),
+        TypeKind::Constrained(ty) => {
+            let base = field_schema(&ty.base, nullable)?;
+            let list = !matches!(&ty.base.kind, TypeKind::Named(n) if n != "Array");
+            let keywords = ty.constraint.json_schema(list, nullable);
+            let open = base.strip_suffix('}').unwrap_or(&base);
+            Ok(format!("{open}{keywords}}}"))
+        }
         TypeKind::Array(inner) => Ok(schema(
             "array",
             format!(r#","items":{}"#, field_schema(inner, false)?),

@@ -4720,6 +4720,7 @@ pub fn value_matches_type(value: &Value, expected: &TypeAnnotation) -> bool {
         TypeKind::Array(_) => matches!(value, Value::Array(_)),
         TypeKind::Hash { .. } => matches!(value, Value::Hash(_)),
         TypeKind::Function { .. } => is_function_value(value),
+        TypeKind::Constrained(ty) => value_matches_type(value, &ty.base),
     }
 }
 
@@ -4786,6 +4787,7 @@ impl TypeCheck {
             TypeKind::Array(_) => Self::Array,
             TypeKind::Hash { .. } => Self::Hash,
             TypeKind::Function { .. } => Self::Function,
+            TypeKind::Constrained(ty) => Self::lower(&ty.base),
         }
     }
 

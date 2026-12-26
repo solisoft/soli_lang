@@ -30,6 +30,15 @@ fn simple_let_const() {
 }
 
 #[test]
+fn a_constraint_keeps_its_struct_field() {
+    assert_fmt(
+        "struct Order\n month:Int( 1 .. 12 )=1\n rate: Float(min: 0,max:1)?\n state: String(one_of: ['a','b'])\n code: String(format: '^\\\\d+$')\n lines: Array<Int(min: 1)>(max_length: 2) = []\nend\n",
+        "struct Order\n  month: Int(1..12) = 1\n  rate: Float(0..1)?\n  state: String(one_of: [\"a\", \"b\"])\n  code: String(format: r\"^\\d+$\")\n  lines: Int(min: 1)[](max_length: 2) = []\nend\n",
+    );
+    assert_idempotent("struct Order\n  code: String(format: r'a\"\\d')\nend\n");
+}
+
+#[test]
 fn binary_operator_spacing() {
     assert_fmt("let z=a+b*c-d\n", "let z = a + b * c - d\n");
 }

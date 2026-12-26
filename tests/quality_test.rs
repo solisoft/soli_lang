@@ -33,8 +33,28 @@ fn contracts_are_checked_against_the_saved_shape() {
     run(root, &["quality"], true);
     fs::write(&path, "struct Order\n  amount: String\nend\n").unwrap();
     assert!(run(root, &["quality"], false).contains("Order: contract changed"));
+    fs::write(&path, "struct Order\n  amount: Float(min: 0)\nend\n").unwrap();
+    assert!(run(root, &["quality"], false).contains("Order: contract changed"));
     fs::remove_file(root.join("soli-contracts.json")).unwrap();
     assert!(run(root, &["quality", "--ci"], false).contains("browser_path"));
+}
+
+/// Before any struct is built: by the checker, and by the VM for a file the
+/// checker did not see.
+#[test]
+fn a_struct_pattern_that_does_not_compile_is_refused_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::write(
+        root.join("order.sl"),
+        "struct Order\n  code: String(format: \"^[A-Z\")\nend\n",
+    )
+    .unwrap();
+    for args in [&["check", "order.sl"][..], &["order.sl", "--no-type-check"]] {
+        let text = run(root, args, false);
+        assert_eq!(text.matches("Order.code: ").count(), 1, "{args:?}: {text}");
+        assert!(text.contains("regex pattern"), "{args:?}: {text}");
+    }
 }
 
 #[test]

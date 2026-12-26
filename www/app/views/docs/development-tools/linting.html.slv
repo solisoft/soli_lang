@@ -37,9 +37,40 @@ print(order.primary.quantity)
 print(JSON.stringify(order))
 print(JSON.stringify(CreateOrder.schema()))</code></pre>
         <p class="text-gray-300 my-4">A struct is a frozen value object. Use String, Bool, Int, Float or another struct. Float also accepts integers. A trailing <code>?</code> permits null and omission. <code>new</code>, <code>from_json</code> and <code>with</code> accept nested objects, apply defaults and reject unknown fields. Errors identify the failing field, such as <code>CreateOrder.lines[1].quantity</code>.</p>
+        <p class="text-gray-300 my-4">A refused payload is a <code>DomainError</code>. When an action does not catch it, the request answers <strong>422</strong> for a wrong, missing or unknown field, and <strong>400</strong> (<code>MalformedJson</code>) for a text that is not JSON. <code>e.details["field"]</code> names the field. A misspelled named argument, as in <code>OrderLine.new(quantty: 1)</code>, is an error of the program and stays a 500.</p>
         <p class="text-gray-300 my-4">Use <code>Array&lt;T&gt;</code> or <code>T[]</code> for lists and <code>Hash&lt;String, T&gt;</code> for maps. Bare <code>Array</code> and <code>Hash</code> accept JSON values. Collections are copied on input and read. Validation stops at 32 levels to guard against cycles.</p>
         <p class="text-gray-300 my-4"><code>schema()</code> returns an OpenAPI 3.1 schema. Register each referenced struct under <code>components.schemas</code>, for example <code>OrderLine.schema()</code> under <code>OrderLine</code>.</p>
         <p class="text-gray-300 my-4">Run <code>soli quality --baseline</code> and commit <code>soli-contracts.json</code> to flag removed contracts and changes to field names, types or required status.</p>
+        <h4 id="constrained-fields" class="text-lg text-white mt-6 mb-3 scroll-mt-20">Constrained fields</h4>
+        <p class="text-gray-300 my-4">A field can say which values it takes. Write the constraint in parentheses, against the type. The names are those of a model's <code>validates</code>.</p>
+<pre><code class="language-soli">struct CreateOrder
+  month: Int(1..12)
+  quantity: Int(min: 1) = 1
+  discount: Float(0...1)?
+  currency: String(one_of: ["EUR", "USD"]) = "EUR"
+  reference: String(format: r"^[A-Z]{3}-\d+$")
+  note: String(max_length: 200)?
+  tags: Array&lt;String(min_length: 2)&gt;(max_length: 5) = []
+end
+
+CreateOrder.new(month: 13, reference: "ABC-1")
+# CreateOrder: CreateOrder.month must be between 1 and 12</code></pre>
+        <table class="w-full text-left text-sm text-gray-300 my-4">
+            <thead><tr class="border-b border-white/10"><th class="py-2 pr-4">Type</th><th class="py-2 pr-4">Constraints</th><th class="py-2">In the schema</th></tr></thead>
+            <tbody>
+                <tr class="border-b border-white/5"><td class="py-2 pr-4">Int, Float</td><td class="py-2 pr-4">a range, <code>min</code>, <code>max</code>, <code>one_of</code></td><td class="py-2"><code>minimum</code>, <code>maximum</code>, <code>exclusiveMaximum</code>, <code>enum</code></td></tr>
+                <tr class="border-b border-white/5"><td class="py-2 pr-4">String</td><td class="py-2 pr-4"><code>min_length</code>, <code>max_length</code>, <code>one_of</code>, <code>format</code></td><td class="py-2"><code>minLength</code>, <code>maxLength</code>, <code>enum</code>, <code>pattern</code></td></tr>
+                <tr class="border-b border-white/5"><td class="py-2 pr-4">Lists</td><td class="py-2 pr-4"><code>min_length</code>, <code>max_length</code></td><td class="py-2"><code>minItems</code>, <code>maxItems</code></td></tr>
+            </tbody>
+        </table>
+        <ul class="list-disc pl-6 text-gray-300 my-4 space-y-2">
+            <li><code>1..12</code> includes both ends and <code>0...1</code> leaves the last one out. For a single bound, write <code>min:</code> or <code>max:</code>.</li>
+            <li><code>format</code> is a regular expression, searched anywhere in the text: start it with <code>^</code> and end it with <code>$</code> to match the whole. Lengths count characters.</li>
+            <li>The <code>?</code> goes last: <code>Int(1..12)?</code>. A constraint also applies to the items of a list or the values of a map, as in <code>Hash&lt;String, Int(min: 0)&gt;</code>.</li>
+            <li>The values are literals. A default that breaks its own constraint, or bounds that no value can meet, are errors when the file is read.</li>
+        </ul>
+        <p class="text-gray-300 my-4"><code>new</code>, <code>from_json</code> and <code>with</code> check them. The message names the field and what is expected, never the value received. <code>schema()</code> and the OpenAPI documents publish each constraint, <code>soli openapi --typescript</code> turns <code>one_of</code> into a union of its values, and <code>soli quality</code> reports a constraint that changed.</p>
+        <p class="text-gray-300 my-4">A constraint is read in the fields of a <code>struct</code> only, not in a class, a parameter or a variable. A rule that involves two fields does not fit in one: check it in a <a href="/docs/language/value-objects" class="text-amber-400 hover:text-amber-300 underline"><code>ValueObject</code></a> with an <code>invariant</code>.</p>
         <h3 id="domain-checks" class="text-xl text-white mb-3 scroll-mt-20">Domain and code checks</h3>
 <pre><code class="language-toml">[contexts]
 Orders = ["Billing:events"]

@@ -1481,7 +1481,8 @@ end
 
 Built in: `Error`, with `ValueError`, `TypeError`, `KeyError`, `IndexError` and
 `RuntimeError` under it, and `DomainError` — the base for errors a domain rule
-raises, as opposed to a bug — with `InvariantViolation` under it. Errors Soli
+raises, as opposed to a bug — with `InvariantViolation`, `StaleRecord` (409) and
+`MalformedJson` (400, a payload `from_json` cannot parse) under it. Errors Soli
 itself raises (a missing method, a failed query) still reach `catch` as strings,
 so a typed catch does not match them; a bare `catch e` does.
 

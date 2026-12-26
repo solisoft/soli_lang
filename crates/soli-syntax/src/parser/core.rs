@@ -63,6 +63,9 @@ pub struct Parser {
     /// parameters, whose closing `|` would otherwise read as a union:
     /// there a union is written in parentheses (`|x: (Int | String)|`).
     pub(crate) no_union_type: bool,
+    /// Set while parsing the type of a struct field, where `Int(1..12)` says
+    /// what the field refuses.
+    pub(crate) constraints_allowed: bool,
     /// The type parameters in scope — of the enclosing `class Box<T>` and
     /// `def f<U>` — so `T` in an annotation parses as `TypeKind::Param`.
     pub(crate) type_params: Vec<String>,
@@ -86,6 +89,7 @@ impl Parser {
             in_try_body: false,
             class_nesting: 0,
             no_union_type: false,
+            constraints_allowed: false,
             type_params: Vec::new(),
             resolve_class_constants: true,
         }

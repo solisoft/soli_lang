@@ -17,6 +17,11 @@ fn ty(s: &Value) -> String {
     if let Some(options) = s["anyOf"].as_array() {
         return options.iter().map(ty).collect::<Vec<_>>().join(" | ");
     }
+    // `one_of` in a struct: the values themselves, `null` among them.
+    if let Some(values) = s["enum"].as_array().filter(|values| !values.is_empty()) {
+        let texts: Vec<_> = values.iter().map(Value::to_string).collect();
+        return texts.join(" | ");
+    }
     let kind = |k: &str| match k {
         "string" | "boolean" | "null" => k.into(),
         "integer" | "number" => "number".into(),

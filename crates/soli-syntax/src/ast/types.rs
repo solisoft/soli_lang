@@ -45,6 +45,9 @@ pub enum TypeKind {
     /// A type parameter of the enclosing `class Box<T>` or `def f<T>`.
     /// Erased at run time: it admits any value.
     Param(String),
+    /// `Int(1..12)`: a type and what it refuses. Read in the fields of a
+    /// `struct` only.
+    Constrained(Box<super::ConstrainedType>),
 }
 
 /// `Box<Int>`: a generic class's name and its type arguments.
@@ -95,6 +98,7 @@ impl std::fmt::Display for TypeAnnotation {
                 write!(f, ">")
             }
             TypeKind::Param(name) => write!(f, "{}", name),
+            TypeKind::Constrained(ty) => write!(f, "{}{}", ty.base, ty.constraint),
             TypeKind::Union(members) => {
                 for (i, member) in members.iter().enumerate() {
                     if i > 0 {

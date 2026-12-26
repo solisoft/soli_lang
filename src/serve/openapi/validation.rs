@@ -29,6 +29,43 @@ pub fn response(
     check(spec, schema, value, "response", 0)
 }
 
+/// The first keyword of a constrained field that `v` does not meet.
+fn broken_keyword(s: &Value, v: &Value) -> Option<&'static str> {
+    let number = v.as_f64();
+    let text = v.as_str().map(|t| t.chars().count() as f64);
+    let items = v.as_array().map(|a| a.len() as f64);
+    let breaks = |key: &str, value: Option<f64>, refused: fn(f64, f64) -> bool| {
+        let bound = s[key].as_f64();
+        value.zip(bound).is_some_and(|(v, b)| refused(v, b))
+    };
+    let over = |key: &str, value| breaks(key, value, |v, b| v > b);
+    let under = |key: &str, value| breaks(key, value, |v, b| v < b);
+    let reaches = |key: &str, value| breaks(key, value, |v, b| v >= b);
+    let listed = |values: &Vec<Value>| {
+        let same = |c: &Value| c == v || (number.is_some() && c.as_f64() == number);
+        values.iter().any(same)
+    };
+    let unmatched = |text: &str| {
+        let pattern = s["pattern"].as_str()?;
+        let regex = crate::regex_cache::get_safe_regex(pattern).ok()?;
+        (!regex.is_match(text)).then_some(())
+    };
+    let checks = [
+        ("minimum", under("minimum", number)),
+        ("maximum", over("maximum", number)),
+        ("exclusiveMaximum", reaches("exclusiveMaximum", number)),
+        ("minLength", under("minLength", text)),
+        ("maxLength", over("maxLength", text)),
+        ("minItems", under("minItems", items)),
+        ("maxItems", over("maxItems", items)),
+        ("enum", s["enum"].as_array().is_some_and(|a| !listed(a))),
+        ("pattern", v.as_str().and_then(unmatched).is_some()),
+    ];
+    checks
+        .into_iter()
+        .find_map(|(key, broken)| broken.then_some(key))
+}
+
 fn check(spec: &Value, s: &Value, v: &Value, path: &str, depth: usize) -> Result<(), String> {
     if depth > 96 {
         return Err(format!("{path}: cyclic or excessively deep schema"));
@@ -68,6 +105,9 @@ fn check(spec: &Value, s: &Value, v: &Value, path: &str, depth: usize) -> Result
         {
             return Err(format!("{path}: expected {ty}"));
         }
+    }
+    if let Some(keyword) = broken_keyword(s, v) {
+        return Err(format!("{path}: breaks {keyword} {}", s[keyword]));
     }
     if let (Some(items), Some(inner)) = (v.as_array(), s.get("items")) {
         for (i, item) in items.iter().enumerate() {

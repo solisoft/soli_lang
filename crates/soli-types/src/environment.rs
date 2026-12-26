@@ -1648,10 +1648,10 @@ impl TypeEnvironment {
             "InvariantViolation".to_string(),
             subclass("InvariantViolation", &domain_error),
         );
-        self.classes.insert(
-            "StaleRecord".to_string(),
-            subclass("StaleRecord", &domain_error),
-        );
+        for name in ["StaleRecord", "MalformedJson"] {
+            self.classes
+                .insert(name.to_string(), subclass(name, &domain_error));
+        }
         self.classes.insert("DomainError".to_string(), domain_error);
         self.classes.insert("Error".to_string(), error);
     }

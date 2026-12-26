@@ -133,11 +133,16 @@ impl Vm {
         self.stack.truncate(receiver_idx);
         if value_object {
             let named = match args.first() {
-                Some(hash @ Value::Hash(_)) => domain::changes_from(Some(hash), "new")
-                    .map_err(|e| RuntimeError::new(e, span))?
-                    .into_iter()
-                    .map(|(k, v)| (SoliStr::from(k), v))
-                    .collect(),
+                Some(hash @ Value::Hash(_)) => {
+                    let data = domain::changes_from(Some(hash), "new")
+                        .map_err(|e| RuntimeError::new(e, span))?;
+                    if let Some(value) = domain::undeclared_key(class, &data, "") {
+                        return Err(RuntimeError::Thrown { value, span });
+                    }
+                    data.into_iter()
+                        .map(|(k, v)| (SoliStr::from(k), v))
+                        .collect()
+                }
                 _ => Vec::new(),
             };
             return self.build_value_object(class, Vec::new(), named, span);

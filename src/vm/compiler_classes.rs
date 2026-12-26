@@ -232,6 +232,15 @@ impl Compiler {
         if decl.is_struct {
             // Like model attributes, pass the field metadata through a reserved
             // static field. Decode it once when the VM defines the class.
+            for field in &decl.fields {
+                let ty = field.type_annotation.as_ref();
+                for (pattern, span) in ty.map(crate::parser::patterns).unwrap_or_default() {
+                    crate::regex_cache::get_safe_regex(pattern).map_err(|e| {
+                        let at = format!("{}.{}", decl.name, field.name);
+                        crate::error::CompileError::new(format!("{at}: {e}"), span)
+                    })?;
+                }
+            }
             let fields: Vec<_> = decl
                 .fields
                 .iter()
