@@ -2,7 +2,9 @@
 
 ## [Unreleased]
 
-A setting lets each worker read its own connections, so that short requests cost less. In a script, a block changes the variables of the `if` or the loop around it. The commands of the REPL answer.
+## [3.11.1] - 2026-12-26
+
+The commands of the REPL answer, and `exit` leaves it. In a script, a block changes the variables of the `if` or the loop around it. A setting lets each worker read its own connections, so that short requests cost less.
 
 ### Performance
 

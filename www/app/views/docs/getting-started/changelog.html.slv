@@ -18,12 +18,17 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-300 leading-relaxed mb-6">A setting lets each worker read its own connections, so that short requests cost less. In a script, a block changes the variables of the <code>if</code> or the loop around it. The commands of the REPL answer.</p>
-        <h3 id="unreleased-performance" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Performance</h3>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">No unreleased changes.</p>
+    </section>
+
+    <section id="v3-11-1" class="mb-16 scroll-mt-24">
+        <h2 class="text-3xl font-bold text-white mb-4">v3.11.1 <span class="text-gray-500 text-xl font-normal">&mdash; 2026-12-26</span></h2>
+        <p class="text-gray-300 leading-relaxed mb-6">The commands of the REPL answer, and <code>exit</code> leaves it. In a script, a block changes the variables of the <code>if</code> or the loop around it. A setting lets each worker read its own connections, so that short requests cost less.</p>
+        <h3 id="v3-11-1-performance" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Performance</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Workers can read their own connections.</strong> With <code>SOLI_WORKER_IO=1</code>, on Linux in production, a request no longer goes from a network thread to a worker and back. With 2 workers under full load, on SQLite, an application answered 18 % more plain-text requests, 23 % more JSON lists, 19 % more pages and created 18 % more records; with 8 workers, 3 to 13 % more. On SoliDB with 2 workers: 4 to 11 % more. The slowest reads wait less, the slowest 1 % of SQLite writes can take longer. Off unless set. <a class="text-cyan-400 hover:underline" href="/docs/getting-started/configuration#workers-that-read-their-connections">Workers that read their connections</a></li>
         </ul>
-        <h3 id="unreleased-fixes" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Fixes</h3>
+        <h3 id="v3-11-1-fixes" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Fixes</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">The REPL shows what its commands answer.</strong> <code>.help</code>, <code>.vars</code>, <code>.history</code> and the others printed nothing until the next expression was run. Each now answers at once. <a href="/docs/development-tools/debugging#terminal-repl" class="text-cyan-400 hover:underline">The REPL</a></li>
             <li><strong class="text-white"><code>exit</code> and <code>quit</code> leave the REPL, and <code>.break</code> cancels a block.</strong> <code>exit</code> left the word on the line and stayed; <code>.break</code>, which the REPL offers when a block opens, was taken as a line of the block. Ctrl+C cancels the block too. <a href="/docs/development-tools/debugging#terminal-repl" class="text-cyan-400 hover:underline">The REPL</a></li>
