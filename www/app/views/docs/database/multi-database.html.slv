@@ -368,7 +368,7 @@ soli db:import posts users  # named only</code></pre>
     <p class="text-gray-400 mb-4">Two more round trips are saved per query:</p>
     <ul class="list-disc list-inside text-gray-400 space-y-2 mb-12">
         <li><strong class="text-white">Statements are prepared once per connection</strong> (Postgres, SQLite), not once per query.
-            SQLite prepares one again when its plan depends on a value: a filter on a column that is not the key.</li>
+            SQLite prepares one again when its plan depends on a value: in a database with a partial index, a <code>NOCASE</code> column or index, or <code>sqlite_stat4</code>. After adding the first of these, restart the server: connections opened before keep the plans they had.</li>
         <li><strong class="text-white">A table known to exist is read directly.</strong> A read on a table that may not exist answers empty
             (<code>find_by</code> &rarr; <code>nil</code>, <code>where</code> &rarr; <code>[]</code>); the first read checks, later ones skip the check.
             A table dropped from outside the app still reads as empty: the error is recognised and the check comes back for

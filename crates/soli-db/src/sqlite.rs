@@ -30,6 +30,7 @@ use super::sql_compile::{
     drop_table_sql_d, migrations_table_sql_d, CompiledSql, Dialect, GroupAgg, ListQuery, SqlAgg,
     SqlBind,
 };
+use rusqlite::config::DbConfig;
 use rusqlite::functions::{Aggregate, Context, FunctionFlags};
 use rusqlite::types::{Value as SqlValue, ValueRef};
 use rusqlite::{params_from_iter, OptionalExtension};
@@ -257,7 +258,35 @@ fn init_conn(conn: &mut rusqlite::Connection, tenant: bool) -> rusqlite::Result<
     conn.wal_hook(Some(if tenant { tenant_wal_grew } else { wal_grew }))?;
     conn.execute_batch(
         "PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL; PRAGMA journal_size_limit=67108864;",
-    )
+    )?;
+    keep_plans(conn)
+}
+
+/// Lets a cached statement be prepared once. Since SQLite 3.54 a value compared
+/// with a column (`author = ?`) can change the plan, and rusqlite clears the
+/// values of a statement it puts back: each run prepared it again.
+///
+/// Where a value does open a better plan (a partial index, `LIKE` on a `NOCASE`
+/// index, the samples `ANALYZE` takes) SQLite keeps reading it. So does a
+/// database whose schema cannot be read: its first query says why.
+fn keep_plans(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
+    let values_matter = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE sql LIKE '%NOCASE%' \
+         OR name = 'sqlite_stat4' OR (type = 'index' AND sql LIKE '%WHERE%'))",
+        [],
+        |row| row.get(0),
+    );
+    let stable = !values_matter.unwrap_or(true);
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, stable)?;
+    Ok(())
+}
+
+/// Whether running `sql` may change what [`keep_plans`] answers.
+fn may_change_plans(sql: &str) -> bool {
+    let sql = sql.to_ascii_uppercase();
+    ["INDEX", "NOCASE", "ANALYZE"]
+        .iter()
+        .any(|word| sql.contains(word))
 }
 
 /// SQLite's `busy_timeout` handler sleeps 1, 2, 5, 10, 15, 20, 25, 25, 25, 50,
@@ -1568,6 +1597,7 @@ pub fn execute_ddl(sql: &str) -> Result<(), String> {
     super::ensured::forget_all();
     with_conn(|conn| {
         conn.execute_batch(sql)
+            .and_then(|()| keep_plans(conn))
             .map_err(|e| lite_error("sqlite ddl", &e))
     })
 }
@@ -1617,6 +1647,10 @@ pub fn execute_raw(sql: &str) -> Result<(), String> {
     with_conn(|conn| {
         let result = conn
             .execute_batch(sql)
+            .and_then(|()| match may_change_plans(sql) {
+                true => keep_plans(conn),
+                false => Ok(()),
+            })
             .map_err(|e| lite_error("sqlite execute", &e));
         reset_sqlite_session(conn);
         result
@@ -3120,32 +3154,64 @@ mod tests {
         });
     }
 
-    /// A bound `LIMIT` made SQLite prepare a cached statement again each time.
-    /// So does a bound value compared with a column that is not the key, which
-    /// this does not claim to change.
+    /// How often SQLite prepared `q` again over runs with each of `values`.
+    fn prepared_again(q: &cols::ColumnQuery, field: &str, values: &[serde_json::Value]) -> i32 {
+        with_conn(|conn| {
+            let mut sql = String::new();
+            for value in values.iter().chain(values) {
+                let mut q = q.clone();
+                q.eq_filters.insert(field.into(), value.clone());
+                let compiled = cols::compile_select_cols(Dialect::Sqlite, &q)?;
+                each_col_row(conn, &compiled.sql, &compiled.params, "select", |_| ())?;
+                sql = compiled.sql;
+            }
+            let stmt = conn.prepare_cached(&sql).map_err(|e| e.to_string())?;
+            Ok(stmt.get_status(rusqlite::StatementStatus::RePrepare))
+        })
+        .expect("runs")
+    }
+
+    /// A bound `LIMIT`, and since SQLite 3.54 a bound value compared with a
+    /// column, made SQLite prepare a cached statement again each time.
     #[test]
-    fn a_page_and_a_lookup_by_key_are_prepared_once() {
-        with_sqlite("limit-once", || {
+    fn a_filter_a_page_and_a_lookup_by_key_are_prepared_once() {
+        with_sqlite("prepared-once", || {
             execute_ddl(ORDERS_DDL).expect("ddl");
-            let mut page = cols::ColumnQuery::new(orders_schema());
-            let mut by_key = page.clone();
-            by_key.eq_filters.insert("id".into(), serde_json::json!(3));
-            by_key.limit = Some(1);
+            let all = cols::ColumnQuery::new(orders_schema());
+            let mut page = all.clone();
             page.order_field = Some("qty".into());
             page.limit = Some(5);
             page.offset = Some(1);
-            for q in [page, by_key] {
-                let compiled = cols::compile_select_cols(Dialect::Sqlite, &q).expect("sql");
-                let again = with_conn(|conn| {
-                    for _ in 0..3 {
-                        each_col_row(conn, &compiled.sql, &compiled.params, "select", |_| ())?;
-                    }
-                    let stmt = conn
-                        .prepare_cached(&compiled.sql)
-                        .map_err(|e| e.to_string())?;
-                    Ok(stmt.get_status(rusqlite::StatementStatus::RePrepare))
-                });
-                assert_eq!(again, Ok(0), "{}", compiled.sql);
+            let numbers = [0, 1, 7, 1].map(|n| serde_json::json!(n));
+            let texts = ["a", "b"].map(|code| serde_json::json!(code));
+            assert_eq!(prepared_again(&all, "id", &numbers), 0);
+            assert_eq!(prepared_again(&page, "qty", &numbers), 0);
+            assert_eq!(prepared_again(&page, "code", &texts), 0);
+        });
+    }
+
+    /// The other half: a value that opens an index is still read.
+    #[test]
+    fn a_partial_index_still_serves_a_bound_value() {
+        with_sqlite("partial-index", || {
+            execute_ddl(ORDERS_DDL).expect("ddl");
+            let plan = || {
+                with_conn(|conn| {
+                    let sql = "EXPLAIN QUERY PLAN SELECT id FROM orders WHERE code = ? AND qty = ?";
+                    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+                    // The plan of a run, prepared again with the values bound.
+                    stmt.query_row(rusqlite::params!["open", 3], |row| row.get::<_, String>(3))
+                        .map_err(|e| e.to_string())
+                })
+                .expect("plan")
+            };
+            assert_eq!(plan(), "SCAN orders");
+            for create in [execute_ddl as fn(&str) -> Result<(), String>, execute_raw] {
+                create("CREATE INDEX open_orders ON orders (qty) WHERE code = 'open'")
+                    .expect("index");
+                assert!(plan().contains("open_orders"), "{}", plan());
+                create("DROP INDEX open_orders").expect("drop");
+                assert_eq!(plan(), "SCAN orders");
             }
         });
     }
