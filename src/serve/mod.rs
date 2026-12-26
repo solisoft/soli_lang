@@ -474,6 +474,8 @@ pub(crate) struct RequestData {
     pub(crate) method: Cow<'static, str>,
     pub(crate) path: String,
     pub(crate) query: Vec<(String, String)>,
+    /// The query string `query` was read from. What `raw_query()` answers.
+    pub(crate) raw_query: Option<String>,
     /// The wire headers, moved straight out of hyper (names are lowercase).
     /// `HeaderMap` is `Send`, so no per-header String copies happen on the
     /// async side; the worker converts to Soli `HashPairs` exactly once when
@@ -3043,6 +3045,7 @@ async fn handle_hyper_request(
         method,
         path,
         query,
+        raw_query,
         headers,
         body,
         raw_body,
@@ -7439,6 +7442,7 @@ end
             headers: make_headers(headers),
             body: body.into(),
             raw_body: None,
+            raw_query: None,
             multipart_form,
             multipart_files: None,
             peer_ip: "127.0.0.1".to_string(),

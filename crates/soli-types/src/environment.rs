@@ -696,6 +696,15 @@ impl TypeEnvironment {
             },
         );
 
+        // raw_query() -> String | nil
+        self.functions.insert(
+            "raw_query".to_string(),
+            Type::Function {
+                params: vec![],
+                return_type: Box::new(Type::Any),
+            },
+        );
+
         // csrf_token() -> String
         self.functions.insert(
             "csrf_token".to_string(),
@@ -2623,6 +2632,10 @@ impl TypeEnvironment {
             for name in [
                 "auth_request",
                 "verify_response",
+                "logout_request",
+                "logout_response",
+                "verify_logout_request",
+                "verify_logout_response",
                 "metadata",
                 "parse_metadata",
                 "test_response",

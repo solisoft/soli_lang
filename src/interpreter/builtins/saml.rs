@@ -6,12 +6,17 @@
 //! bound to the session) is the application's job — `soli generate saml`
 //! scaffolds it.
 //!
-//! Five static methods:
+//! Static methods:
 //!
 //! - `Saml.auth_request(opts)` → `{id, url, xml}` (HTTP-Redirect binding)
 //! - `Saml.verify_response(saml_response, expected)` → the verified assertion
+//! - `Saml.logout_request(opts)`, `Saml.logout_response(opts)` →
+//!   `{id, url, xml}`, signed (HTTP-Redirect binding)
+//! - `Saml.verify_logout_request(message, expected)`,
+//!   `Saml.verify_logout_response(message, expected)` (see [`logout`])
 //! - `Saml.metadata(opts)` → the service provider's metadata XML
-//! - `Saml.parse_metadata(xml)` → `{entity_id, sso_url, certificates}`
+//! - `Saml.parse_metadata(xml)` → `{entity_id, sso_url, slo_url,
+//!   slo_response_url, certificates}`
 //! - `Saml.test_response(opts)` → a signed response, for specs
 //!
 //! Every failed check **raises**; nothing fails by returning `false`, so a
@@ -36,10 +41,12 @@
 //! node concatenated, so `user@example.com<!---->.evil.com` reads as what
 //! was signed.
 //!
-//! Not supported, and refused by name: encrypted assertions, `EncryptedID`,
-//! inclusive canonicalization, ECDSA and RSA-PSS signatures, SHA-384. SHA-1
-//! is refused unless `allow_sha1: true`. Requests are not signed, and there
-//! is no single logout.
+//! An encrypted assertion is opened first (see [`encryption`]), then held to
+//! all of the above like any other.
+//!
+//! Not supported, and refused by name: inclusive canonicalization, ECDSA and
+//! RSA-PSS signatures, SHA-384, RSA PKCS#1 v1.5 key transport. SHA-1 is
+//! refused unless `allow_sha1: true`. Sign-in requests are not signed.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
@@ -49,12 +56,16 @@ use base64::Engine as _;
 use rand_core::{OsRng, RngCore};
 use serde_json::{json, Map as JsonMap, Value as Json};
 use sha2::{Digest, Sha256, Sha512};
+use soli_crypto::rsa_oaep::RsaDecryptionKey;
 
 use super::xml::c14n::{
     canonicalize, element_ns_uri, parse_document, root_in_scope, Element, Node, NsLookup, NsStack,
 };
 use crate::interpreter::environment::Environment;
 use crate::interpreter::value::{json_to_value, value_to_json, Class, NativeFunction, Value};
+
+mod encryption;
+mod logout;
 
 const SAMLP_NS: &str = "urn:oasis:names:tc:SAML:2.0:protocol";
 const SAML_NS: &str = "urn:oasis:names:tc:SAML:2.0:assertion";
@@ -322,11 +333,18 @@ fn collect_ids(el: &Element, seen: &mut BTreeSet<String>) -> Result<(), String> 
     Ok(())
 }
 
+/// The checks no message gets past, whatever it says: before any walk that
+/// costs more than reading it once. `ids` are those of the document so far.
+fn refuse_hostile(document: &Element, ids: &mut BTreeSet<String>) -> Result<(), String> {
+    refuse_oversized(document)?;
+    refuse_unbound_prefixes(document, &mut NsStack::from_map(&root_in_scope()))?;
+    collect_ids(document, ids)
+}
+
 // ---------------------------------------------------------------------------
 // Expectations
 // ---------------------------------------------------------------------------
 
-/// What the caller holds a response to.
 /// One of the identity provider's signing certificates: its RSA public key
 /// and the period the certificate states it is valid for.
 struct IdpKey {
@@ -336,7 +354,9 @@ struct IdpKey {
     not_after: i64,
 }
 
-pub(crate) struct Expected {
+/// Who the caller believes, and until when: what every message from the
+/// identity provider is held to.
+pub(crate) struct Trust {
     /// The identity provider's signing certificates.
     keys: Vec<IdpKey>,
     /// Refuse a signature made with a certificate outside its validity
@@ -344,17 +364,24 @@ pub(crate) struct Expected {
     /// container, and identity providers do sign with expired ones — the
     /// result says so (`certificate_expired`) either way.
     require_valid_certificate: bool,
+    /// The identity provider's entity id; `None` only with `any_issuer`.
+    idp_entity_id: Option<String>,
+    now: i64,
+    clock_skew: i64,
+    allow_sha1: bool,
+}
+
+/// What the caller holds a response to.
+pub(crate) struct Expected {
+    trust: Trust,
     /// The service provider's entity id.
     audience: String,
     /// The assertion consumer service URL the response must be addressed to.
     acs_url: String,
     /// The id of the request this answers; `None` only with `allow_unsolicited`.
     request_id: Option<String>,
-    /// The identity provider's entity id; `None` only with `any_issuer`.
-    idp_entity_id: Option<String>,
-    now: i64,
-    clock_skew: i64,
-    allow_sha1: bool,
+    /// What an encrypted assertion may be opened with.
+    private_keys: Vec<RsaDecryptionKey>,
 }
 
 fn opt_str(obj: &Json, key: &str) -> Result<Option<String>, String> {
@@ -386,6 +413,27 @@ fn opt_int(obj: &Json, key: &str) -> Result<Option<i64>, String> {
             .map(Some)
             .ok_or_else(|| format!("{} must be an Int", key)),
     }
+}
+
+/// Every String under `keys`, each a String or an Array of them.
+fn strings(obj: &Json, keys: &[&str]) -> Result<Vec<String>, String> {
+    let mut found = Vec::new();
+    for key in keys {
+        match obj.get(key) {
+            None | Some(Json::Null) => {}
+            Some(Json::String(s)) => found.push(s.clone()),
+            Some(Json::Array(items)) => {
+                for item in items {
+                    match item {
+                        Json::String(s) => found.push(s.clone()),
+                        _ => return Err(format!("{} must hold Strings", key)),
+                    }
+                }
+            }
+            Some(_) => return Err(format!("{} must be a String or an Array", key)),
+        }
+    }
+    Ok(found)
 }
 
 fn unix_now() -> i64 {
@@ -433,24 +481,9 @@ fn certificate_key(text: &str) -> Result<IdpKey, String> {
     })
 }
 
-impl Expected {
-    pub(crate) fn from_json(obj: &Json) -> Result<Self, String> {
-        let mut certificates: Vec<String> = Vec::new();
-        for key in ["certificate", "certificates"] {
-            match obj.get(key) {
-                None | Some(Json::Null) => {}
-                Some(Json::String(s)) => certificates.push(s.clone()),
-                Some(Json::Array(items)) => {
-                    for item in items {
-                        match item {
-                            Json::String(s) => certificates.push(s.clone()),
-                            _ => return Err(format!("{} must hold Strings", key)),
-                        }
-                    }
-                }
-                Some(_) => return Err(format!("{} must be a String or an Array", key)),
-            }
-        }
+impl Trust {
+    fn from_json(obj: &Json) -> Result<Self, String> {
+        let certificates = strings(obj, &["certificate", "certificates"])?;
         if certificates.is_empty() {
             return Err(
                 "expected certificates is required (the identity provider's signing certificate)"
@@ -462,14 +495,6 @@ impl Expected {
             .map(|text| certificate_key(text))
             .collect::<Result<Vec<_>, _>>()?;
 
-        let request_id = opt_str(obj, "request_id")?;
-        if request_id.is_none() && !opt_bool(obj, "allow_unsolicited")? {
-            return Err(
-                "expected request_id is required (the id Saml.auth_request returned); \
-                 pass allow_unsolicited: true to accept a response nobody asked for"
-                    .to_string(),
-            );
-        }
         // Who issued the assertion is checked unless the caller says, by
         // name, that any issuer the certificate signs for will do. An empty
         // string is a configuration that went missing (an unset environment
@@ -511,17 +536,35 @@ impl Expected {
                 now => now,
             },
         };
-        Ok(Expected {
+        Ok(Trust {
             keys,
             require_valid_certificate: opt_bool(obj, "require_valid_certificate")?,
-            audience: req_str(obj, "audience")
-                .map_err(|e| format!("expected {} (the service provider's entity id)", e))?,
-            acs_url: req_str(obj, "acs_url").map_err(|e| format!("expected {}", e))?,
-            request_id,
             idp_entity_id,
             now,
             clock_skew,
             allow_sha1: opt_bool(obj, "allow_sha1")?,
+        })
+    }
+}
+
+impl Expected {
+    pub(crate) fn from_json(obj: &Json) -> Result<Self, String> {
+        let trust = Trust::from_json(obj)?;
+        let request_id = opt_str(obj, "request_id")?;
+        if request_id.is_none() && !opt_bool(obj, "allow_unsolicited")? {
+            return Err(
+                "expected request_id is required (the id Saml.auth_request returned); \
+                 pass allow_unsolicited: true to accept a response nobody asked for"
+                    .to_string(),
+            );
+        }
+        Ok(Expected {
+            trust,
+            audience: req_str(obj, "audience")
+                .map_err(|e| format!("expected {} (the service provider's entity id)", e))?,
+            acs_url: req_str(obj, "acs_url").map_err(|e| format!("expected {}", e))?,
+            request_id,
+            private_keys: encryption::decryption_keys(obj)?,
         })
     }
 }
@@ -628,7 +671,7 @@ fn decode_base64(text: &str, what: &str) -> Result<Vec<u8>, String> {
 fn verify_signature<'e>(
     signed: &Scoped,
     signature: &Scoped,
-    expected: &'e Expected,
+    trust: &'e Trust,
 ) -> Result<&'e IdpKey, String> {
     let id = signed
         .attr("ID")
@@ -659,7 +702,7 @@ fn verify_signature<'e>(
             &signed_info.only(DSIG_NS, "SignatureMethod")?,
             "SignatureMethod",
         )?,
-        expected.allow_sha1,
+        trust.allow_sha1,
     )?;
 
     // One reference, to the element that carries the signature. Anything else
@@ -688,7 +731,7 @@ fn verify_signature<'e>(
     }
     let digest_hash = digest_hash_of(
         algorithm_of(&reference.only(DSIG_NS, "DigestMethod")?, "DigestMethod")?,
-        expected.allow_sha1,
+        trust.allow_sha1,
     )?;
     let digest_value = decode_base64(
         &reference.only(DSIG_NS, "DigestValue")?.text(),
@@ -707,16 +750,28 @@ fn verify_signature<'e>(
         &signature.only(DSIG_NS, "SignatureValue")?.text(),
         "SignatureValue",
     )?;
-    for key in &expected.keys {
-        if super::rsa_key::verify_pkcs1_v15_components(
-            &key.n,
-            &key.e,
-            signed_bytes.as_bytes(),
-            &signature_value,
-            signature_hash,
-        )? {
-            if expected.require_valid_certificate
-                && !(key.not_before..=key.not_after).contains(&expected.now)
+    signing_key(
+        signed_bytes.as_bytes(),
+        &signature_value,
+        signature_hash,
+        trust,
+        &signed.el.local,
+    )
+}
+
+/// The certificate whose key made `signature` over `bytes`, the signed form
+/// of `what`.
+fn signing_key<'e>(
+    bytes: &[u8],
+    signature: &[u8],
+    hash: &str,
+    trust: &'e Trust,
+    what: &str,
+) -> Result<&'e IdpKey, String> {
+    for key in &trust.keys {
+        if super::rsa_key::verify_pkcs1_v15_components(&key.n, &key.e, bytes, signature, hash)? {
+            if trust.require_valid_certificate
+                && !(key.not_before..=key.not_after).contains(&trust.now)
             {
                 return Err(format!(
                     "the identity provider's certificate is outside its validity period \
@@ -731,7 +786,7 @@ fn verify_signature<'e>(
     }
     Err(format!(
         "the signature on the <{}> does not verify with the identity provider's certificate",
-        signed.el.local
+        what
     ))
 }
 
@@ -781,11 +836,11 @@ fn check_subject_confirmation(subject: &Scoped, expected: &Expected) -> Result<i
             }
             let not_on_or_after = optional_instant(&data, "NotOnOrAfter")?
                 .ok_or("the bearer confirmation has no NotOnOrAfter")?;
-            if expected.now - expected.clock_skew >= not_on_or_after {
+            if expected.trust.now - expected.trust.clock_skew >= not_on_or_after {
                 return Err("the assertion has expired".to_string());
             }
             if let Some(not_before) = optional_instant(&data, "NotBefore")? {
-                if expected.now + expected.clock_skew < not_before {
+                if expected.trust.now + expected.trust.clock_skew < not_before {
                     return Err("the assertion is not valid yet".to_string());
                 }
             }
@@ -809,13 +864,13 @@ fn check_subject_confirmation(subject: &Scoped, expected: &Expected) -> Result<i
 fn check_conditions(assertion: &Scoped, expected: &Expected) -> Result<Option<i64>, String> {
     let conditions = assertion.only(SAML_NS, "Conditions")?;
     if let Some(not_before) = optional_instant(&conditions, "NotBefore")? {
-        if expected.now + expected.clock_skew < not_before {
+        if expected.trust.now + expected.trust.clock_skew < not_before {
             return Err("the assertion is not valid yet".to_string());
         }
     }
     let not_on_or_after = optional_instant(&conditions, "NotOnOrAfter")?;
     if let Some(limit) = not_on_or_after {
-        if expected.now - expected.clock_skew >= limit {
+        if expected.trust.now - expected.trust.clock_skew >= limit {
             return Err("the assertion has expired".to_string());
         }
     }
@@ -835,6 +890,41 @@ fn check_conditions(assertion: &Scoped, expected: &Expected) -> Result<Option<i6
     Ok(not_on_or_after)
 }
 
+/// The status a message answers with: its code, and the one inside it.
+fn status_of<'a>(message: &Scoped<'a>) -> Result<(&'a str, Option<&'a str>), String> {
+    let status = message
+        .only(SAMLP_NS, "Status")?
+        .only(SAMLP_NS, "StatusCode")?;
+    let detail = status
+        .first(SAMLP_NS, "StatusCode")
+        .and_then(|inner| inner.attr("Value"));
+    Ok((status.attr("Value").unwrap_or_default(), detail))
+}
+
+/// The error a status other than success is.
+fn refusal(code: &str, detail: Option<&str>) -> String {
+    let detail = detail.map(|d| format!(" ({})", d)).unwrap_or_default();
+    format!("the identity provider answered {}{}", code, detail)
+}
+
+/// The `EncryptedID` that stands for the `NameID` of `el`, if one does.
+fn sealed_name_id<'a>(el: &Scoped<'a>) -> Result<Option<Scoped<'a>>, String> {
+    let mut found = el.named(SAML_NS, "EncryptedID");
+    if found.is_empty() || (found.len() == 1 && el.first(SAML_NS, "NameID").is_none()) {
+        return Ok(found.pop());
+    }
+    Err(format!("the <{}> names more than one subject", el.el.local))
+}
+
+/// The signature `el` carries as a direct child, if there is one.
+fn one_signature<'a>(el: &Scoped<'a>) -> Result<Option<Scoped<'a>>, String> {
+    let mut found = el.named(DSIG_NS, "Signature");
+    if found.len() > 1 {
+        return Err("an element carries more than one signature".to_string());
+    }
+    Ok(found.pop())
+}
+
 /// Verify a base64 `SAMLResponse` and return what its assertion says.
 pub(crate) fn verify_response(encoded: &str, expected: &Expected) -> Result<Json, String> {
     if encoded.len() > MAX_RESPONSE_BYTES * 2 {
@@ -846,9 +936,8 @@ pub(crate) fn verify_response(encoded: &str, expected: &Expected) -> Result<Json
     }
     let xml = String::from_utf8(bytes).map_err(|_| "the response is not UTF-8".to_string())?;
     let document = parse_document(&xml).map_err(|e| format!("the response is not XML: {}", e))?;
-    refuse_oversized(&document)?;
-    refuse_unbound_prefixes(&document, &mut NsStack::from_map(&root_in_scope()))?;
-    collect_ids(&document, &mut BTreeSet::new())?;
+    let mut ids = BTreeSet::new();
+    refuse_hostile(&document, &mut ids)?;
 
     let response = Scoped::root(&document);
     if !response.is(SAMLP_NS, "Response") {
@@ -858,49 +947,44 @@ pub(crate) fn verify_response(encoded: &str, expected: &Expected) -> Result<Json
         return Err("the response is not SAML 2.0".to_string());
     }
 
-    let status = response
-        .only(SAMLP_NS, "Status")?
-        .only(SAMLP_NS, "StatusCode")?;
-    let code = status.attr("Value").unwrap_or_default();
+    let (code, detail) = status_of(&response)?;
     if code != STATUS_SUCCESS {
-        let detail = status
-            .first(SAMLP_NS, "StatusCode")
-            .and_then(|inner| inner.attr("Value"))
-            .map(|inner| format!(" ({})", inner))
-            .unwrap_or_default();
-        return Err(format!("the identity provider answered {}{}", code, detail));
+        return Err(refusal(code, detail));
     }
 
-    if !response.named(SAML_NS, "EncryptedAssertion").is_empty() {
-        return Err(
-            "encrypted assertions are not supported: turn assertion encryption off \
-             at the identity provider"
-                .to_string(),
-        );
-    }
-    let assertion = response.only(SAML_NS, "Assertion")?;
+    // Every signature present must verify; at least one must be present. The
+    // response's comes first: it covers an encrypted assertion as it was
+    // sent, so nothing is decrypted that it does not vouch for.
+    let trust = &expected.trust;
+    let outer = one_signature(&response)?
+        .map(|signature| verify_signature(&response, &signature, trust))
+        .transpose()?;
+
+    let opened;
+    let sealed = response.named(SAML_NS, "EncryptedAssertion");
+    let assertion = match sealed.as_slice() {
+        [] => response.only(SAML_NS, "Assertion")?,
+        [sealed] if response.first(SAML_NS, "Assertion").is_none() => {
+            opened = encryption::open(sealed, &expected.private_keys, &mut ids)?;
+            Scoped::root(&opened).only(SAML_NS, "Assertion")?
+        }
+        _ => return Err("the response carries more than one assertion".to_string()),
+    };
     if assertion.attr("Version") != Some("2.0") {
         return Err("the assertion is not SAML 2.0".to_string());
     }
-
-    // Every signature present must verify; at least one must be present.
-    let response_signatures = response.named(DSIG_NS, "Signature");
-    let assertion_signatures = assertion.named(DSIG_NS, "Signature");
-    if response_signatures.len() > 1 || assertion_signatures.len() > 1 {
-        return Err("an element carries more than one signature".to_string());
-    }
+    let inner = one_signature(&assertion)?
+        .map(|signature| verify_signature(&assertion, &signature, trust))
+        .transpose()?;
     // `key` is the certificate that signed what the claims are read from:
     // the assertion's when it carries a signature, else the response's.
-    let (signed, key) = match (response_signatures.first(), assertion_signatures.first()) {
+    let (signed, key) = match (outer, inner) {
         (None, None) => {
             return Err("neither the response nor the assertion is signed".to_string());
         }
-        (Some(outer), None) => ("response", verify_signature(&response, outer, expected)?),
-        (None, Some(inner)) => ("assertion", verify_signature(&assertion, inner, expected)?),
-        (Some(outer), Some(inner)) => {
-            verify_signature(&response, outer, expected)?;
-            ("both", verify_signature(&assertion, inner, expected)?)
-        }
+        (Some(key), None) => ("response", key),
+        (None, Some(key)) => ("assertion", key),
+        (Some(_), Some(key)) => ("both", key),
     };
 
     // The response's own addressing. A signed response states its destination.
@@ -916,16 +1000,20 @@ pub(crate) fn verify_response(encoded: &str, expected: &Expected) -> Result<Json
 
     // From here on, only the assertion node the signature covers is read.
     let issuer = assertion.only(SAML_NS, "Issuer")?.text();
-    if let Some(want) = &expected.idp_entity_id {
+    if let Some(want) = &expected.trust.idp_entity_id {
         if &issuer != want {
             return Err("the assertion comes from another identity provider".to_string());
         }
     }
     let subject = assertion.only(SAML_NS, "Subject")?;
-    if !subject.named(SAML_NS, "EncryptedID").is_empty() {
-        return Err("an encrypted NameID is not supported".to_string());
-    }
-    let name_id = subject.only(SAML_NS, "NameID")?;
+    let opened_id;
+    let name_id = match sealed_name_id(&subject)? {
+        None => subject.only(SAML_NS, "NameID")?,
+        Some(sealed) => {
+            opened_id = encryption::open(&sealed, &expected.private_keys, &mut ids)?;
+            Scoped::root(&opened_id).only(SAML_NS, "NameID")?
+        }
+    };
     let name = name_id.text();
     if name.is_empty() {
         return Err("the NameID is empty".to_string());
@@ -945,7 +1033,7 @@ pub(crate) fn verify_response(encoded: &str, expected: &Expected) -> Result<Json
             session_index = json!(index);
         }
         if let Some(limit) = optional_instant(&statement, "SessionNotOnOrAfter")? {
-            if expected.now - expected.clock_skew >= limit {
+            if expected.trust.now - expected.trust.clock_skew >= limit {
                 return Err("the identity provider's session has expired".to_string());
             }
             session_expires_at = json!(limit);
@@ -996,10 +1084,11 @@ pub(crate) fn verify_response(encoded: &str, expected: &Expected) -> Result<Json
         "in_response_to": expected.request_id,
         "expires_at": expires_at,
         "signed": signed,
+        "encrypted": !sealed.is_empty(),
         // The signing certificate's own period. Not enforced unless
         // `require_valid_certificate`: watch it, and renew before it lapses.
         "certificate_expires_at": key.not_after,
-        "certificate_expired": expected.now > key.not_after,
+        "certificate_expired": expected.trust.now > key.not_after,
     }))
 }
 
@@ -1067,31 +1156,74 @@ pub(crate) fn auth_request(opts: &Json) -> Result<Json, String> {
     }
     xml.push_str("</samlp:AuthnRequest>");
 
-    let deflated = super::deflate::do_deflate(xml.as_bytes())?;
-    let mut url = sso_url.clone();
-    url.push(if sso_url.contains('?') { '&' } else { '?' });
-    url.push_str("SAMLRequest=");
-    url.push_str(&urlencoding::encode(&STANDARD.encode(deflated)));
-    if let Some(relay_state) = opt_str(opts, "relay_state")? {
-        if relay_state.len() > 80 {
-            return Err("relay_state is longer than the 80 bytes SAML allows".to_string());
-        }
-        url.push_str("&RelayState=");
-        url.push_str(&urlencoding::encode(&relay_state));
-    }
+    let query = redirect_query("SAMLRequest", &xml, relay_state(opts)?.as_deref())?;
+    let url = with_query(&sso_url, &query);
     Ok(json!({"id": id, "url": url, "xml": xml}))
 }
 
-/// The service provider's metadata, to hand to the identity provider.
+/// The `relay_state` option, within what SAML allows a request to carry.
+fn relay_state(opts: &Json) -> Result<Option<String>, String> {
+    let value = opt_str(opts, "relay_state")?;
+    if value.as_ref().is_some_and(|text| text.len() > 80) {
+        return Err("relay_state is longer than the 80 bytes SAML allows".to_string());
+    }
+    Ok(value)
+}
+
+/// `xml` as the query of the HTTP-Redirect binding, before any signature.
+fn redirect_query(parameter: &str, xml: &str, relay_state: Option<&str>) -> Result<String, String> {
+    let deflated = STANDARD.encode(super::deflate::do_deflate(xml.as_bytes())?);
+    let mut query = format!("{}={}", parameter, urlencoding::encode(&deflated));
+    if let Some(relay_state) = relay_state {
+        query.push_str("&RelayState=");
+        query.push_str(&urlencoding::encode(relay_state));
+    }
+    Ok(query)
+}
+
+fn with_query(url: &str, query: &str) -> String {
+    let separator = if url.contains('?') { '&' } else { '?' };
+    format!("{}{}{}", url, separator, query)
+}
+
+/// The service provider's metadata, to hand to the identity provider. Its
+/// `certificate` is announced for both uses: what it signs (logout messages)
+/// and what is encrypted for it.
 pub(crate) fn metadata(opts: &Json) -> Result<Json, String> {
     let entity_id = req_str(opts, "sp_entity_id")?;
     let acs_url = http_url(opts, "acs_url")?;
     let format = opt_str(opts, "name_id_format")?.unwrap_or_else(|| NAMEID_EMAIL.to_string());
+    let mut keys = String::new();
+    for text in strings(opts, &["certificate", "certificates"])? {
+        // Refused here rather than by the identity provider: not RSA, or
+        // too small.
+        certificate_key(&text)?;
+        let der = super::x509::to_der(&Value::String(text.as_str().into()))?;
+        let info = format!(
+            "<ds:KeyInfo xmlns:ds=\"{DSIG_NS}\"><ds:X509Data><ds:X509Certificate>{}\
+             </ds:X509Certificate></ds:X509Data></ds:KeyInfo>",
+            STANDARD.encode(der)
+        );
+        keys.push_str(&format!(
+            "<md:KeyDescriptor use=\"signing\">{info}</md:KeyDescriptor>\
+             <md:KeyDescriptor use=\"encryption\">{info}{}</md:KeyDescriptor>",
+            encryption::encryption_methods()
+        ));
+    }
+    let mut logout = String::new();
+    if opt_str(opts, "slo_url")?.is_some() {
+        let slo_url = escape(&http_url(opts, "slo_url")?);
+        for binding in [BINDING_REDIRECT, BINDING_POST] {
+            logout.push_str(&format!(
+                "<md:SingleLogoutService Binding=\"{binding}\" Location=\"{slo_url}\"/>"
+            ));
+        }
+    }
     Ok(Json::String(format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <md:EntityDescriptor xmlns:md=\"{MD_NS}\" entityID=\"{}\">\
          <md:SPSSODescriptor AuthnRequestsSigned=\"false\" WantAssertionsSigned=\"true\" \
-         protocolSupportEnumeration=\"{SAMLP_NS}\">\
+         protocolSupportEnumeration=\"{SAMLP_NS}\">{keys}{logout}\
          <md:NameIDFormat>{}</md:NameIDFormat>\
          <md:AssertionConsumerService Binding=\"{BINDING_POST}\" Location=\"{}\" index=\"0\" \
          isDefault=\"true\"/>\
@@ -1152,6 +1284,17 @@ pub(crate) fn parse_metadata(xml: &str) -> Result<Json, String> {
         )
     })?;
 
+    // Optional: an identity provider without single logout names none.
+    let logout = idp
+        .named(MD_NS, "SingleLogoutService")
+        .into_iter()
+        .find(|service| service.attr("Binding") == Some(BINDING_REDIRECT));
+    let slo_url = logout.as_ref().and_then(|service| service.attr("Location"));
+    let slo_response_url = logout
+        .as_ref()
+        .and_then(|service| service.attr("ResponseLocation"))
+        .or(slo_url);
+
     let mut certificates = Vec::new();
     for descriptor in idp.named(MD_NS, "KeyDescriptor") {
         if descriptor.attr("use") == Some("encryption") {
@@ -1173,6 +1316,8 @@ pub(crate) fn parse_metadata(xml: &str) -> Result<Json, String> {
     Ok(json!({
         "entity_id": entity_id,
         "sso_url": sso_url,
+        "slo_url": slo_url,
+        "slo_response_url": slo_response_url,
         "certificates": certificates,
     }))
 }
@@ -1335,11 +1480,23 @@ pub(crate) fn test_response(opts: &Json) -> Result<Json, String> {
         let signature = signature_for(&xml, &assertion_id, &key)?;
         xml = xml.replacen(ASSERTION_MARK, &signature, 1);
     }
+    xml = xml.replace(ASSERTION_MARK, "");
+    // Sealed once signed, and before the response's signature, which covers
+    // the assertion as it travels.
+    if let Some(certificate) = opt_str(opts, "encryption_certificate")? {
+        const END: &str = "</saml:Assertion>";
+        let start = xml.find("<saml:Assertion ").unwrap_or_default();
+        let end = xml.find(END).unwrap_or_default() + END.len();
+        let cipher = opt_str(opts, "encryption")?;
+        let sealed = encryption::seal(&xml[start..end], &certificate, cipher.as_deref())?;
+        let sealed = format!("<saml:EncryptedAssertion>{sealed}</saml:EncryptedAssertion>");
+        xml.replace_range(start..end, &sealed);
+    }
     if sign == "response" || sign == "both" {
         let signature = signature_for(&xml, &response_id, &key)?;
         xml = xml.replacen(RESPONSE_MARK, &signature, 1);
     }
-    xml = xml.replace(ASSERTION_MARK, "").replace(RESPONSE_MARK, "");
+    xml = xml.replace(RESPONSE_MARK, "");
     Ok(Json::String(STANDARD.encode(xml)))
 }
 
@@ -1410,6 +1567,32 @@ pub fn register_saml_builtins(env: &mut Environment) {
         }),
     );
     statics.insert(
+        "logout_request".to_string(),
+        native("Saml.logout_request", 1, |args, func| {
+            logout::request(&hash_arg(args, 0, func, "options")?)
+        }),
+    );
+    statics.insert(
+        "logout_response".to_string(),
+        native("Saml.logout_response", 1, |args, func| {
+            logout::response(&hash_arg(args, 0, func, "options")?)
+        }),
+    );
+    statics.insert(
+        "verify_logout_request".to_string(),
+        native("Saml.verify_logout_request", 2, |args, func| {
+            let message = string_arg(args, 0, func, "the message")?;
+            logout::verify_request(&message, &hash_arg(args, 1, func, "expected")?)
+        }),
+    );
+    statics.insert(
+        "verify_logout_response".to_string(),
+        native("Saml.verify_logout_response", 2, |args, func| {
+            let message = string_arg(args, 0, func, "the message")?;
+            logout::verify_response(&message, &hash_arg(args, 1, func, "expected")?)
+        }),
+    );
+    statics.insert(
         "metadata".to_string(),
         native("Saml.metadata", 1, |args, func| {
             metadata(&hash_arg(args, 0, func, "options")?)
@@ -1444,6 +1627,8 @@ mod checks;
 mod tests {
     use super::*;
 
+    pub(super) const SP_KEY: &str = include_str!("../../../tests/fixtures/saml/sp.key");
+    pub(super) const SP_CERT: &str = include_str!("../../../tests/fixtures/saml/sp.crt");
     pub(super) const IDP_KEY: &str = include_str!("../../../tests/fixtures/saml/idp.key");
     pub(super) const IDP_CERT: &str = include_str!("../../../tests/fixtures/saml/idp.crt");
     const OTHER_KEY: &str = include_str!("../../../tests/fixtures/saml/other.key");
@@ -1731,7 +1916,7 @@ mod tests {
                 1,
             )
         });
-        refused(verify(&encrypted), "encrypted assertions are not supported");
+        refused(verify(&encrypted), "was modified after it was signed");
         refused(verify("not base64 !"), "not valid base64");
         refused(verify(&STANDARD.encode("<a/>")), "not a SAML Response");
         refused(

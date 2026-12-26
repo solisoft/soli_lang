@@ -2015,6 +2015,7 @@ dependencies = [
  "hybrid-array",
  "num-traits",
  "rand_core 0.10.1",
+ "serdect",
  "subtle",
  "zeroize",
 ]
@@ -7601,6 +7602,7 @@ dependencies = [
  "argon2",
  "base64",
  "chrono",
+ "crypto-bigint",
  "curve25519-dalek",
  "der 0.7.10",
  "encoding_rs",
@@ -7622,6 +7624,7 @@ dependencies = [
  "sha2 0.10.9",
  "soli-core",
  "soli-platform",
+ "subtle",
  "urlencoding",
  "web-time",
 ]

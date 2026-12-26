@@ -151,11 +151,23 @@ class SessionsController < Controller
       "same_site": "Lax",
       "secure": true
     })
+    # Asked before the session goes: it is what names the one to end there.
+    onward = @_single_logout_url
     Session.destroy
+    return redirect_external(onward) unless onward.nil?
+
     redirect("/login")
   end
 
   private
+
+  # Where a sign-out goes on to: the identity provider, for a session it
+  # opened with single logout on (`soli generate saml`). nil for any other.
+  def _single_logout_url
+    saml = const_get("SamlSso")
+    # (An app's own file, written before there was a `sign_out`: nowhere.)
+    saml.nil? ? nil : (saml.sign_out rescue nil)
+  end
 
   # Is this session `user`'s own, past every step of signing in? Its version
   # is current (no reset since), and where the app has two-factor and the

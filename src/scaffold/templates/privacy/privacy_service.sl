@@ -33,6 +33,7 @@ const PRIVACY_SCAFFOLD_MODELS = {
     "omit": ["raw"]
   },
   "SamlIdentity": {"owner": "user_id", "erase": "delete"},
+  "SamlSession": {"owner": "user_id", "erase": "delete"},
   "PasskeyCredential": {
     "owner": "user_id",
     "erase": "delete",

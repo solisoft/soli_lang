@@ -5,7 +5,10 @@
 # provider posts its signed response to /saml/acs, which `config/routes.sl`
 # exempts from the CSRF gate: it is a cross-site POST by design, and what
 # authenticates it is the signature, not the origin. /saml/metadata is what
-# the identity provider's administrator needs.
+# the identity provider's administrator needs. /saml/slo is single logout,
+# when SAML_SINGLE_LOGOUT is on: a user who signs out at the identity provider
+# is signed out here, and one who signs out here (SessionsController#destroy)
+# is signed out there.
 
 class SamlController < Controller
   static {
@@ -21,15 +24,14 @@ class SamlController < Controller
   def acs
     result = nil
     user = nil
+    session_id = nil
     try
       result = SamlSso.finish(params["SAMLResponse"].to_s)
       user = SamlSso.user_for(result["assertion"])
+      session_id = SamlSso.record_session(user, result["assertion"])
     catch error
-      # The reason goes to the log, not to the browser.
-      # On one line: the reason quotes what the response said.
-      reason = Regex.replace_all("[\\x00-\\x1f\\x7f\\x{85}\\x{2028}\\x{2029}]", error.to_s, " ")
-      Logger.warn("SAML sign-in refused: #{reason}")
-      return @_reject
+      @_log("sign-in refused", error)
+      return @_reject("Single sign-on failed. Try again, or contact your administrator.", 401)
     end
     # No `user.locked?` here: that lock counts wrong passwords, and the
     # identity provider authenticated this user. Honouring it let anyone who
@@ -38,10 +40,12 @@ class SamlController < Controller
 
     # A new session, the user's alone (see `auth_open_session`).
     auth_open_session(user)
-    # There is no single logout: this session would outlive the user's
-    # removal at the identity provider. It ends at the identity provider's
-    # SessionNotOnOrAfter, or after SAML_SESSION_TTL, whichever comes first.
+    # A user removed at the identity provider does not always sign out of it:
+    # this session ends at the identity provider's SessionNotOnOrAfter, or
+    # after SAML_SESSION_TTL, whichever comes first.
     Session.set("sign_in_expires_at", SamlSso.session_expires_at(result["assertion"]))
+    # What a single logout ends, when it is on (`close_ended_saml_session`).
+    Session.set("saml_session", session_id) unless session_id.nil?
     redirect(@_local_path(result["return_to"]))
   end
 
@@ -54,7 +58,60 @@ class SamlController < Controller
     }
   end
 
+  # GET /saml/slo, POST /saml/slo — the identity provider's half of a logout
+  def slo
+    return {"status": 404, "body": "Not found"} unless SamlSso.single_logout?
+    return @_end_sessions if params["SAMLRequest"].present?
+
+    # The answer to ours: signed out here already, whatever it says.
+    try
+      SamlSso.finish_sign_out(@_message("SAMLResponse"), @_binding)
+    catch error
+      @_log("sign-out not confirmed", error)
+      # Signed in (again, or a link led here): nothing to say about a sign-out.
+      return redirect("/") unless current_user().nil?
+
+      return @_reject(
+        "You are signed out here. Your identity provider did not confirm it signed you out there: " +
+          "close your browser if this computer is shared.",
+        200
+      )
+    end
+    redirect("/login")
+  end
+
   private
+
+  # The identity provider ends a user's sessions: end them here, and send the
+  # browser back with the answer.
+  def _end_sessions
+    answer = nil
+    relay_state = params["RelayState"].blank? ? nil : params["RelayState"].to_s
+    try
+      answer = SamlSso.end_sessions(@_message("SAMLRequest"), @_binding, relay_state)
+    catch error
+      @_log("logout request refused", error)
+      return {"status": 400, "body": "Single logout failed"}
+    end
+    redirect_external(answer)
+  end
+
+  # How the message came: in a query that is signed as it was sent, or in a
+  # form that carries its own signature.
+  def _binding
+    req["method"] == "GET" ? "redirect" : "post"
+  end
+
+  def _message(name)
+    @_binding == "redirect" ? raw_query().to_s : params[name].to_s
+  end
+
+  # The reason goes to the log, not to the browser, and on one line: it
+  # quotes what the message said.
+  def _log(what, error)
+    reason = Regex.replace_all("[\\x00-\\x1f\\x7f\\x{85}\\x{2028}\\x{2029}]", error.to_s, " ")
+    Logger.warn("SAML #{what}: #{reason}")
+  end
 
   # A path on this site, or "/": the value came from a URL.
   def _local_path(path)
@@ -69,16 +126,16 @@ class SamlController < Controller
     target
   end
 
-  def _reject
+  def _reject(message, status)
     render(
       "sessions/new",
       {
         "title": "Sign in",
-        "error": "Single sign-on failed. Try again, or contact your administrator.",
+        "error": message,
         "email": "",
         "signup_open": auth_signup_open?()
       },
-      {"status": 401}
+      {"status": status}
     )
   end
 end

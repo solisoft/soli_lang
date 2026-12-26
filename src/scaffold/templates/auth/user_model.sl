@@ -128,6 +128,8 @@ def auth_open_session(user, same_sign_in = false, by_owner = true)
   # theirs to see, not the next sign-in's in the same browser.
   Session.delete("two_factor_setup")
   Session.delete("sign_in_expires_at")
+  # The same for the row a single logout ends it by (`soli generate saml`).
+  Session.delete("saml_session") unless same_sign_in
   # Who re-authenticated to link a provider, and for whom: the previous
   # occupant's, not this user's.
   Session.delete("oauth_link_user")
@@ -301,6 +303,7 @@ end
 const USER_CREDENTIAL_MODELS = [
   ["OauthIdentity", "user_id"],
   ["SamlIdentity", "user_id"],
+  ["SamlSession", "user_id"],
   ["PasskeyCredential", "user_id"],
   ["ApiToken", "user_id"],
   ["TwoFactor", "user_id"],
@@ -373,11 +376,11 @@ class User < Model
   # `soli generate saml`, or a directory-provisioned account SAML linked. It
   # has no password sign-in, no password reset, no magic link, no new API
   # token and no use of an old one, no passkey registration and no passkey
-  # sign-in: every way in goes through the identity provider. There is no
-  # single logout: a user removed at the identity provider keeps a session
-  # open here until it ends (SAML_SESSION_TTL, 8 hours by default, or the
-  # identity provider's SessionNotOnOrAfter), unless a SCIM deactivation
-  # (`soli generate scim`) or `revoke_credentials` ends it first.
+  # sign-in: every way in goes through the identity provider. A user removed
+  # there keeps a session open here until it ends (SAML_SESSION_TTL, 8 hours
+  # by default, or the identity provider's SessionNotOnOrAfter), unless a
+  # single logout (SAML_SINGLE_LOGOUT=on), a SCIM deactivation (`soli
+  # generate scim`) or `revoke_credentials` ends it first.
   def sso_only?
     @sso_only ? true : false
   end

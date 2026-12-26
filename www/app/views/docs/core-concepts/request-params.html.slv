@@ -406,7 +406,7 @@ Post.create(permitted)</code></pre>
                     <tr class="hover:bg-white/5">
                         <td class="py-3 px-4 text-cyan-300 font-mono">req["query"]</td>
                         <td class="py-3 px-4 text-gray-300">Hash</td>
-                        <td class="py-3 px-4 text-gray-400">Query string parameters only; <code class="text-cyan-300">{}</code> without a query string</td>
+                        <td class="py-3 px-4 text-gray-400">Query string parameters only, decoded; <code class="text-cyan-300">{}</code> without a query string. As it was sent: <a href="#raw-query" class="text-cyan-400 hover:underline"><code>raw_query()</code></a></td>
                     </tr>
                     <tr class="hover:bg-white/5">
                         <td class="py-3 px-4 text-cyan-300 font-mono">req["all"]</td>
@@ -467,6 +467,17 @@ end</code></pre>
             </div>
         </div>
         <p class="text-gray-400 mb-4">An empty body gives an empty <code>Bytes</code>. It is <code>nil</code> outside a request, and for a multipart form: its files are in <code>req["files"]</code>.</p>
+
+        <h3 id="raw-query" class="text-xl font-bold text-white mt-8 mb-4 scroll-mt-24">raw_query()</h3>
+        <p class="text-gray-400 mb-4"><code>req["query"]</code> is decoded. <code>raw_query()</code> returns the query string as it was sent, without the <code>?</code>:</p>
+        <div class="rounded-lg bg-[#171412] overflow-hidden mb-4">
+            <div class="p-4 overflow-x-auto">
+<pre><code class="language-soli text-sm"># GET /pay/back?amount=10%2e50&amp;sig=ab12
+raw_query()              # "amount=10%2e50&amp;sig=ab12"
+req["query"]["amount"]   # "10.50"</code></pre>
+            </div>
+        </div>
+        <p class="text-gray-400 mb-4">It is for a signature made over the query: encoding the parameters again can give other bytes, and the signature no longer verifies. <a href="/docs/security/saml#verify-logout-request" class="text-cyan-400 hover:underline"><code>Saml.verify_logout_request</code></a> takes it. It is <code>nil</code> when the URL has no query string, and outside a request.</p>
     </section>
 
     <!-- Benefits -->

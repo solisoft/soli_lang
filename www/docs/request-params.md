@@ -215,7 +215,7 @@ end
 | `method` | String | HTTP method (GET, POST, PUT, DELETE, etc.) |
 | `path` | String | Request path |
 | `params` | Hash | Route parameters |
-| `query` | Hash | Query string parameters |
+| `query` | Hash | Query string parameters, decoded. As it was sent: [`raw_query()`](#raw-query) |
 | `all` | Hash | Unified parameters (route + query + body) |
 | `headers` | Hash | HTTP headers |
 | `body` | String/Null | Request body as text, `nil` when empty. For a binary body, use [`raw_body()`](#raw-body) |
@@ -241,6 +241,19 @@ end
 ```
 
 An empty body gives an empty `Bytes`. It is `nil` outside a request, and for a multipart form: its files are in `req["files"]`.
+
+<a id="raw-query"></a>
+### raw_query()
+
+`req["query"]` is decoded. `raw_query()` returns the query string as it was sent, without the `?`:
+
+```soli
+# GET /pay/back?amount=10%2e50&sig=ab12
+raw_query()              # "amount=10%2e50&sig=ab12"
+req["query"]["amount"]   # "10.50"
+```
+
+It is for a signature made over the query: encoding the parameters again can give other bytes, and the signature no longer verifies. [`Saml.verify_logout_request`](/docs/security/saml#verify-logout-request) takes it. It is `nil` when the URL has no query string, and outside a request.
 
 ### Parameter Access Patterns
 

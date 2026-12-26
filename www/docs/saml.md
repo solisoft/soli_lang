@@ -18,12 +18,15 @@ generated files are the application's part, and yours to edit.
 | File | |
 |---|---|
 | `app/services/saml_sso.sl` | `SamlSso`: where the identity provider is, the request in flight, which account an assertion maps to |
-| `app/controllers/saml_controller.sl` | `GET /saml/login`, `POST /saml/acs`, `GET /saml/metadata` |
+| `app/controllers/saml_controller.sl` | `GET /saml/login`, `POST /saml/acs`, `GET /saml/metadata`, and `/saml/slo` for [single logout](#single-logout) |
 | `app/models/saml_identity.sl` | `SamlIdentity`: the link between a `User` and `(issuer, NameID)` |
 | `app/models/saml_assertion.sl` | `SamlAssertion`: the assertions that already signed someone in, kept until they expire |
+| `app/models/saml_session.sl` | `SamlSession`: the sessions SAML opened, while single logout is on |
+| `app/middleware/saml_session.sl` | closes a session whose `SamlSession` is gone |
 | `db/migrations/…_create_saml_identities.sl` | unique indexes on `(issuer, name_id)` and on `(user_id, issuer)` — one identity per account at each IdP |
 | `db/migrations/…_create_saml_assertions.sl` | index on `expires_at` |
-| `config/routes.sl` | the three routes, and `skip_csrf("/saml/acs")` |
+| `db/migrations/…_create_saml_sessions.sl` | indexes on `(issuer, name_id)`, `user_id` and `expires_at` |
+| `config/routes.sl` | the routes, and `skip_csrf` for `/saml/acs` and `/saml/slo` |
 
 Nothing existing is overwritten. Add the link to your sign-in view:
 
@@ -65,6 +68,7 @@ Nothing existing is overwritten. Add the link to your sign-in view:
    |---|---|
    | `SAML_IDP_METADATA_FILE` | path to the IdP's metadata XML, inside the app (the server reads no file outside it) |
    | `SAML_IDP_ENTITY_ID`, `SAML_IDP_SSO_URL`, `SAML_IDP_CERTIFICATE` | or its three values: entity id, single sign-on URL (HTTP-Redirect binding), signing certificate (PEM; `\n` for newlines) |
+   | `SAML_IDP_SLO_URL` | with the three values, for [single logout](#single-logout): the IdP's single logout URL (HTTP-Redirect binding). A metadata file already names it |
 
    Without an entity id `SamlSso.identity_provider` raises, and no sign-in
    starts or finishes: it is what the `Issuer` of every response is checked
@@ -105,6 +109,81 @@ identity stored as `alice@corp.example` still signs her in. An identity stored
 exactly by an older version of the scaffold is found too (the lookup tries the
 normalised NameID, then the exact one). A NameID in any other format is opaque
 and matched exactly.
+
+## The application's own key
+
+Encrypted assertions and single logout need an RSA key of the application's
+own (2048 bits or more) and its certificate. Self-signed will do: the identity
+provider takes it from the metadata, not from an authority.
+
+```bash
+openssl req -x509 -newkey rsa:3072 -nodes -keyout sp.key -out sp.crt \
+  -days 3650 -subj "/CN=app.example.com"
+```
+
+| Variable | |
+|---|---|
+| `SAML_SP_PRIVATE_KEY` | the key (PEM; `\n` for newlines). A secret: it reads what was encrypted for this application, and signs its logout messages |
+| `SAML_SP_CERTIFICATE` | its certificate, published at `/saml/metadata` |
+| `SAML_SP_OLD_PRIVATE_KEY` | the key it replaces, still read with |
+
+To change the key, set the new pair, move the old key to
+`SAML_SP_OLD_PRIVATE_KEY`, give the IdP `/saml/metadata` again, and remove the
+old key once it encrypts for the new one.
+
+### Encrypted assertions
+
+With the key set there is nothing else to turn on: `/saml/metadata` carries
+the certificate, and an `EncryptedAssertion` or an `EncryptedID` is read with
+the key. Plain assertions are still accepted.
+
+- **Content:** AES-128, 192 or 256, in GCM or CBC. Prefer GCM where the IdP
+  offers it: CBC does not detect a change to what it seals. Entra ID encrypts
+  with AES-256-CBC.
+- **Key transport:** RSA-OAEP. RSA 1.5 (`rsa-1_5`) is refused by name, because
+  accepting it would let an attacker read sealed messages one guess at a time.
+  At an IdP that offers both, choose OAEP.
+
+**The IdP still has to sign.** Anyone who has the certificate can encrypt for
+the application, so encryption says nothing about who wrote the assertion: a
+signature is required inside it or on the response, as without encryption.
+
+### Single logout
+
+With `SAML_SINGLE_LOGOUT=on`, signing out in one place signs out in the
+other. It is off unless set, and needs `SAML_SP_PRIVATE_KEY`.
+
+1. Set `SAML_SINGLE_LOGOUT=on`, the key and its certificate, and run
+   `soli db:migrate up`.
+2. Give the IdP `/saml/metadata` again: it now names `APP_BASE_URL/saml/slo`,
+   for the HTTP-Redirect and HTTP-POST bindings.
+3. With `SAML_IDP_METADATA_FILE`, the file must hold the IdP's
+   `SingleLogoutService`. Without it, set `SAML_IDP_SLO_URL`.
+
+**Signing out here.** `DELETE /logout` ends the session at once, then sends
+the browser to the IdP with a signed `LogoutRequest`. The IdP sends it back to
+`/saml/slo`, which goes to the sign-in page. If the answer is missing, refused
+or partial, the page says that the IdP did not confirm. When the request cannot
+be built, the session here still ends and the reason is logged. Only this
+browser's session ends here: the user's other sessions are the IdP's to end.
+If your Content-Security-Policy has a `form-action`, add the IdP's origin to
+it: the sign-out form is redirected there.
+
+**Signing out at the IdP.** It sends a signed `LogoutRequest` to `/saml/slo`.
+The sessions it names end — all of that user's if it names none — and the
+browser goes back to the IdP with a signed `LogoutResponse`. The request often
+comes without the session cookie, so sessions are found through `SamlSession`
+and closed at their next request, by `app/middleware/saml_session.sl`.
+
+Sessions opened before single logout was on have no `SamlSession`: they end as
+before, at `SAML_SESSION_TTL`. A user removed at the IdP is not always signed
+out of it, so keep that limit, or [SCIM](/docs/security/scim).
+
+**An app generated before** needs three edits next to the new files:
+`_single_logout_url` and its call in `SessionsController#destroy`, the
+`Session.delete("saml_session")` line of `auth_open_session`, and
+`["SamlSession", "user_id"]` in `USER_CREDENTIAL_MODELS`. Copy them from a
+freshly generated app.
 
 ## How a sign-in runs
 
@@ -172,8 +251,8 @@ and matched exactly.
 ### What `revoke_credentials` removes
 
 `User#revoke_credentials` deletes, where the app has the model, every row
-tied to the account — `OauthIdentity`, `SamlIdentity`, `PasskeyCredential`,
-`ApiToken`, `TwoFactor`, `MagicLink`, `Device` (push registrations), by
+tied to the account — `OauthIdentity`, `SamlIdentity`, `SamlSession`,
+`PasskeyCredential`, `ApiToken`, `TwoFactor`, `MagicLink`, `Device` (push registrations), by
 `user_id`; the OpenID Connect provider's `OauthConsent`,
 `OauthAuthorizationCode`, `OauthDeviceCode`, `OauthRefreshToken`, by
 `user_key` — then clears the password, a pending reset link and the
@@ -199,8 +278,8 @@ the IdP lasts until its end after the user is removed there — `SAML_SESSION_TT
 the ACS stores it as `sign_in_expires_at`, which `load_current_user` enforces
 — and an OAuth identity already linked to the account (`soli generate oauth`)
 still signs in. Ending those at once takes a [SCIM](/docs/security/scim)
-deactivation (every request of a deactivated user is a guest's) or
-`revoke_credentials`. An app whose auth scaffold predates `sign_in_expires_at`
+deactivation (every request of a deactivated user is a guest's),
+[single logout](#single-logout) or `revoke_credentials`. An app whose auth scaffold predates `sign_in_expires_at`
 needs the check copied into `app/middleware/current_user.sl` (see a freshly
 generated one).
 
@@ -315,6 +394,7 @@ assertion = Saml.verify_response(params["SAMLResponse"], {
 | `attributes` | `{name: [values]}` — always arrays |
 | `issuer` | the identity provider's entity id |
 | `session_index`, `session_expires_at` | the IdP session (`nil` when not stated; times are Unix seconds) |
+| `encrypted` | whether the assertion came encrypted |
 | `authn_context` | the `AuthnContextClassRef` |
 | `assertion_id`, `in_response_to` | ids |
 | `response_id` | the response's id — `nil` when only the assertion is signed, since nothing vouches for it then |
@@ -322,7 +402,8 @@ assertion = Saml.verify_response(params["SAMLResponse"], {
 | `signed` | `"assertion"`, `"response"` or `"both"` |
 | `certificate_expires_at`, `certificate_expired` | the `notAfter` (Unix seconds) of the certificate whose key signed the claims, and whether it has passed — watch it and install the IdP's next certificate before it lapses |
 
-Other `expected` keys: `allow_unsolicited`, `any_issuer` (skip the `Issuer`
+Other `expected` keys: `private_key` or `private_keys` (up to four PEM keys, to
+read an encrypted assertion with), `allow_unsolicited`, `any_issuer` (skip the `Issuer`
 check when `idp_entity_id` is not given), `clock_skew`, `allow_sha1` (SHA-1
 signatures are refused otherwise), `require_valid_certificate` (refuse a
 signature made with a certificate outside its validity period — off by
@@ -340,19 +421,81 @@ certificate from the list to stop trusting it.
 
 The service provider's metadata XML, from `sp_entity_id` and `acs_url`.
 `name_id_format` defaults to `emailAddress`; the generated `SamlSso.metadata`
-passes `persistent` (see [Setup](#setup)).
+passes `persistent` (see [Setup](#setup)). `certificate` (or `certificates`)
+publishes the application's own, for encryption and for its logout messages.
+`slo_url` announces single logout.
 
 ### Saml.parse_metadata(xml)
 
 ```soli
 idp = Saml.parse_metadata(File.read("idp-metadata.xml"))
-idp["entity_id"]      # "https://idp.example.com/metadata"
-idp["sso_url"]        # the HTTP-Redirect SingleSignOnService
-idp["certificates"]   # signing certificates, PEM
+idp["entity_id"]         # "https://idp.example.com/metadata"
+idp["sso_url"]           # the HTTP-Redirect SingleSignOnService
+idp["certificates"]      # signing certificates, PEM
+idp["slo_url"]           # the HTTP-Redirect SingleLogoutService, or nil
+idp["slo_response_url"]  # where answers go: its ResponseLocation, or the same
 ```
 
 The metadata's own signature is not checked: read it from a file you were
 given or an `https://` URL you trust.
+
+### Saml.logout_request(options)
+
+```soli
+request = Saml.logout_request({
+  "idp_slo_url": idp["slo_url"],
+  "sp_entity_id": "https://app.example.com/saml/metadata",
+  "private_key": getenv("SAML_SP_PRIVATE_KEY"),
+  "name_id": assertion["name_id"],
+  "name_id_format": assertion["name_id_format"],
+  "session_index": assertion["session_index"]
+})
+request["id"]    # keep it; the answer must name it
+request["url"]   # redirect the browser here
+```
+
+Signed with RSA-SHA256, HTTP-Redirect binding. Other options:
+`name_qualifier`, `sp_name_qualifier`, `session_indexes`, `relay_state`. Send
+back the NameID as the assertion gave it, qualifiers included.
+
+### Saml.logout_response(options)
+
+The answer to the IdP's request, always `Success`: `idp_slo_url`,
+`sp_entity_id`, `private_key`, `in_response_to` (the request's `id`) and
+`relay_state` (returned as it came). Returns `id`, `url` and `xml`.
+
+### Saml.verify_logout_request(message, expected)
+
+```soli
+request = Saml.verify_logout_request(raw_query(), {
+  "binding": "redirect",
+  "certificates": idp["certificates"],
+  "idp_entity_id": idp["entity_id"],
+  "slo_url": "https://app.example.com/saml/slo"
+})
+request["name_id"]           # whose sessions to end
+request["session_indexes"]   # which ones; empty: all of them
+```
+
+| `binding` | `message` |
+|---|---|
+| `"redirect"` | [`raw_query()`](/docs/core-concepts/request-params#raw-query): the signature is over the query exactly as it was sent |
+| `"post"` | `params["SAMLRequest"]`: the signature is inside the message |
+
+Also returns `id`, `issuer`, `name_id_format`, `name_qualifier`,
+`sp_name_qualifier` and `relay_state` (`nil` for a posted message: its
+`RelayState` is a form field of its own, `params["RelayState"]`, and nothing
+signs it). A request must be signed, be
+addressed to `slo_url` when it names a `Destination`, and be less than five
+minutes old. `private_keys`, `any_issuer`, `clock_skew`, `allow_sha1`,
+`require_valid_certificate` and `now` work as in `verify_response`.
+
+### Saml.verify_logout_response(message, expected)
+
+The same, for the IdP's answer: `expected` also takes `request_id`, and the
+message is `raw_query()` or `params["SAMLResponse"]`. Raises unless the IdP
+says it succeeded. `partial` is `true` when it could not end every session it
+knew of.
 
 ### Saml.test_response(options)
 
@@ -374,7 +517,13 @@ response = Saml.test_response({
 
 Options: `sign` (`"assertion"` by default, `"response"`, `"both"`, `"none"`),
 `name_id_format`, `session_index`, `status`, `now`, `lifetime` (seconds, 300),
-`response_id`, `assertion_id`.
+`response_id`, `assertion_id`, `encryption_certificate` (encrypts the assertion
+for that certificate's key) and `encryption` (`"aes256-gcm"` by default, or
+`aes192-gcm`, `aes128-gcm`, `aes256-cbc`, `aes192-cbc`, `aes128-cbc`).
+
+For a logout, `Saml.logout_request` and `Saml.logout_response` play the
+identity provider as well: give them its key, its entity id as `sp_entity_id`
+and your `/saml/slo` as `idp_slo_url`.
 
 ## Limits
 
@@ -385,17 +534,17 @@ Options: `sign` (`"assertion"` by default, `"response"`, `"both"`, `"none"`),
   Keep `SAML_LINK_EXISTING` off there: each customer's IdP asserts whatever
   addresses its own administrator types, so linking by email would let one
   tenant's IdP sign in to another tenant's accounts.
-- **Not supported, and refused by name:** encrypted assertions and
-  `EncryptedID` (turn assertion encryption off at the IdP), ECDSA and RSA-PSS
-  signatures, SHA-384, inclusive canonicalization. `SignatureMethod` takes
+- **Not supported, and refused by name:** RSA 1.5 key transport for encrypted
+  assertions, ECDSA and RSA-PSS signatures, SHA-384 signatures, inclusive
+  canonicalization. `SignatureMethod` takes
   only `rsa-sha256`/`rsa-sha512` (and `rsa-sha1` with `allow_sha1`),
   `DigestMethod` only `sha256`/`sha512` (and `sha1`, also only with
   `allow_sha1`).
-- **Requests are not signed**, and the HTTP-POST binding is not offered for
-  them. Most identity providers accept unsigned requests.
-- **No single logout.** Signing out of the application does not sign out of
-  the identity provider, and the reverse. A SAML session here ends after
-  `SAML_SESSION_TTL` instead.
+- **Sign-in requests are not signed**, and the HTTP-POST binding is not
+  offered for them. Most identity providers accept unsigned requests. Logout
+  messages are always signed.
+- **Single logout goes through the browser.** The SOAP binding, where the IdP
+  calls the application from its server, is not offered.
 - **No account deprovisioning.** A user removed at the IdP can no longer sign
   in through it, and an `sso_only` account has no other way in; but the
   account and its open sessions remain — that is what

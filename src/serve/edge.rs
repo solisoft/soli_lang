@@ -237,6 +237,7 @@ pub fn handle(request: EdgeRequest) -> EdgeResponse {
         .find(|(name, _)| name.eq_ignore_ascii_case("cf-connecting-ip"))
         .map(|(_, ip)| ip.clone())
         .unwrap_or_default();
+    let raw_query = Some(request.query).filter(|query| !query.is_empty());
     let content_type = request
         .headers
         .iter()
@@ -270,6 +271,7 @@ pub fn handle(request: EdgeRequest) -> EdgeResponse {
         method,
         path: request.path,
         query,
+        raw_query,
         headers,
         body,
         raw_body,

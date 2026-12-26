@@ -63,7 +63,7 @@ GROUPS = {
     "session-helpers": ["-f", f"{SESSION}_helpers.rs", LIB, "--", "session"],
     # The operator pages, and the sign in by SAML.
     "admin": ["-f", "src/serve/admin_auth.rs", LIB, "--", "admin"],
-    "saml": ["-f", f"{BUILTINS}/saml.rs", LIB, "--", "saml"],
+    "saml": ["-f", f"{BUILTINS}/saml.rs", "-f", f"{BUILTINS}/saml/*.rs", LIB, "--", "saml"],
     # Bundles, cookies, files, columns and pushes: what uses soli-crypto.
     "sealed": [*SEALED, "--re", "cookie_jar|vapid|encrypt|decrypt|seal", LIB],
     "router": ["-f", "src/serve/router.rs", LIB],

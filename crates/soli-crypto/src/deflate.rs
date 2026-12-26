@@ -94,7 +94,17 @@ fn inflate_max_bytes() -> u64 {
 }
 
 pub fn do_inflate(data: &[u8]) -> Result<Vec<u8>, String> {
-    let max = inflate_max_bytes();
+    inflate_up_to(data, inflate_max_bytes())?.ok_or_else(|| {
+        format!(
+            "inflate error: decompressed output exceeds the {}-byte limit \
+             (raise SOLI_DEFLATE_MAX_BYTES if this is expected)",
+            inflate_max_bytes()
+        )
+    })
+}
+
+/// `data` inflated, or `None` when that takes more than `max` bytes.
+pub fn inflate_up_to(data: &[u8], max: u64) -> Result<Option<Vec<u8>>, String> {
     // Read at most `max + 1` bytes so we can distinguish "exactly at the limit"
     // from "the stream wanted to keep going" and reject the latter.
     let mut decoder = DeflateDecoder::new(data).take(max + 1);
@@ -102,13 +112,7 @@ pub fn do_inflate(data: &[u8]) -> Result<Vec<u8>, String> {
     decoder
         .read_to_end(&mut out)
         .map_err(|e| format!("inflate error: {}", e))?;
-    if out.len() as u64 > max {
-        return Err(format!(
-            "inflate error: decompressed output exceeds the {max}-byte limit \
-             (raise SOLI_DEFLATE_MAX_BYTES if this is expected)"
-        ));
-    }
-    Ok(out)
+    Ok((out.len() as u64 <= max).then_some(out))
 }
 
 pub fn register_deflate_builtins(env: &mut Environment) {
@@ -169,6 +173,19 @@ mod tests {
             compressed.len()
         );
         assert_eq!(do_inflate(&compressed).unwrap(), data.as_bytes());
+    }
+
+    #[test]
+    fn a_bounded_inflate_stops_past_its_bound() -> Result<(), String> {
+        let data = b"a message of a known length";
+        let compressed = do_deflate(data)?;
+        let length = data.len() as u64;
+        for (bound, wanted) in [(length, Some(&data[..])), (length - 1, None), (0, None)] {
+            let got = inflate_up_to(&compressed, bound)?;
+            assert_eq!(got.as_deref(), wanted, "{bound}");
+        }
+        assert!(inflate_up_to(b"\xff\xfe", 10).is_err());
+        Ok(())
     }
 
     #[test]

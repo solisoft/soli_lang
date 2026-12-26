@@ -1147,6 +1147,7 @@ end
             query: Vec::new(),
             headers: hyper::HeaderMap::new(),
             body: Default::default(),
+            raw_query: None,
             raw_body: None,
             body_reservation: None,
             multipart_form: None,

@@ -1257,6 +1257,22 @@ fn raw_body() -> Result<Value, String> {
     })
 }
 
+crate::request_local! {
+    static RAW_QUERY: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Set what `raw_query()` answers. `None` when there is no query to give.
+pub fn set_raw_query(query: Option<String>) {
+    RAW_QUERY.with(|cell| *cell.borrow_mut() = query);
+}
+
+fn raw_query() -> Value {
+    RAW_QUERY.with(|cell| match cell.borrow().as_deref() {
+        Some(query) => Value::String(query.into()),
+        None => Value::Null,
+    })
+}
+
 /// Parsed request body data.
 #[derive(Default)]
 pub struct ParsedBody {
@@ -1708,6 +1724,16 @@ pub fn register_server_builtins(env: &mut Environment) {
     env.define(
         "raw_body".to_string(),
         Value::NativeFunction(NativeFunction::new("raw_body", Some(0), |_args| raw_body())),
+    );
+
+    // raw_query() -> String | nil
+    // The query string as it was sent, still encoded: `params` are decoded,
+    // and encoding them again need not give what a signature was made over.
+    env.define(
+        "raw_query".to_string(),
+        Value::NativeFunction(NativeFunction::new("raw_query", Some(0), |_args| {
+            Ok(raw_query())
+        })),
     );
 
     // url_encode(s) -> String

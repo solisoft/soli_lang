@@ -14920,6 +14920,20 @@
       ]
     },
     {
+      "title": "raw_query",
+      "type": "function",
+      "category": "HTTP",
+      "path": "/docs/core-concepts/request-params#raw-query",
+      "signature": "raw_query() -> String | nil",
+      "description": "The query string of the current request as it was sent, still encoded, for a signature made over it.",
+      "keywords": [
+        "raw_query",
+        "query string",
+        "signature",
+        "url encoding"
+      ]
+    },
+    {
       "title": "csrf_token",
       "type": "function",
       "category": "Session",
@@ -18470,7 +18484,7 @@
       "category": "Security",
       "path": "/docs/security/saml#generates",
       "signature": "soli generate saml [folder]",
-      "description": "Generate SAML sign-in: SamlSso service, SamlController (/saml/login, /saml/acs, /saml/metadata), SamlIdentity and a migration",
+      "description": "Generate SAML sign-in: SamlSso service, SamlController (/saml/login, /saml/acs, /saml/metadata, /saml/slo), its models, middleware and migrations",
       "keywords": [
         "generate",
         "scaffold",
@@ -18519,7 +18533,7 @@
       "category": "SAML",
       "path": "/docs/security/saml#metadata",
       "signature": "Saml.metadata(options)",
-      "description": "The service provider's metadata XML (entity id and ACS URL) to hand to the identity provider",
+      "description": "The service provider's metadata XML (entity id, ACS URL, certificate, logout URL) to hand to the identity provider",
       "keywords": [
         "saml",
         "metadata",
@@ -18533,7 +18547,7 @@
       "category": "SAML",
       "path": "/docs/security/saml#parse-metadata",
       "signature": "Saml.parse_metadata(xml)",
-      "description": "Read an identity provider's metadata: entity id, single sign-on URL and signing certificates",
+      "description": "Read an identity provider's metadata: entity id, sign-on and logout URLs, signing certificates",
       "keywords": [
         "saml",
         "metadata",
@@ -18555,6 +18569,99 @@
         "spec",
         "fake idp",
         "signed response"
+      ]
+    },
+    {
+      "title": "SAML encrypted assertions",
+      "type": "page",
+      "category": "Security",
+      "path": "/docs/security/saml#encrypted-assertions",
+      "signature": "SAML_SP_PRIVATE_KEY, SAML_SP_CERTIFICATE",
+      "description": "Read assertions the identity provider encrypted for the application's own key (AES-GCM or AES-CBC, RSA-OAEP)",
+      "keywords": [
+        "saml",
+        "encrypted assertion",
+        "encryption",
+        "token encryption",
+        "private key",
+        "certificate",
+        "rsa-oaep",
+        "entra"
+      ]
+    },
+    {
+      "title": "SAML single logout",
+      "type": "page",
+      "category": "Security",
+      "path": "/docs/security/saml#single-logout",
+      "signature": "SAML_SINGLE_LOGOUT=on",
+      "description": "Sign out at the identity provider when signing out of the application, and the reverse",
+      "keywords": [
+        "saml",
+        "slo",
+        "single logout",
+        "sign out",
+        "logout",
+        "session"
+      ]
+    },
+    {
+      "title": "Saml.logout_request",
+      "type": "method",
+      "category": "SAML",
+      "path": "/docs/security/saml#logout-request",
+      "signature": "Saml.logout_request(options)",
+      "description": "Build the signed LogoutRequest that ends the session at the identity provider; returns id, url and xml",
+      "keywords": [
+        "saml",
+        "slo",
+        "logout",
+        "logoutrequest",
+        "redirect"
+      ]
+    },
+    {
+      "title": "Saml.logout_response",
+      "type": "method",
+      "category": "SAML",
+      "path": "/docs/security/saml#logout-response",
+      "signature": "Saml.logout_response(options)",
+      "description": "Build the signed answer to the identity provider's logout request",
+      "keywords": [
+        "saml",
+        "slo",
+        "logout",
+        "logoutresponse"
+      ]
+    },
+    {
+      "title": "Saml.verify_logout_request",
+      "type": "method",
+      "category": "SAML",
+      "path": "/docs/security/saml#verify-logout-request",
+      "signature": "Saml.verify_logout_request(message, expected)",
+      "description": "Verify the identity provider's signed logout request and return whose sessions to end; raises on any failed check",
+      "keywords": [
+        "saml",
+        "slo",
+        "logout",
+        "signature",
+        "session index"
+      ]
+    },
+    {
+      "title": "Saml.verify_logout_response",
+      "type": "method",
+      "category": "SAML",
+      "path": "/docs/security/saml#verify-logout-response",
+      "signature": "Saml.verify_logout_response(message, expected)",
+      "description": "Verify the identity provider's answer to a logout request; raises unless it succeeded",
+      "keywords": [
+        "saml",
+        "slo",
+        "logout",
+        "signature",
+        "partial logout"
       ]
     },
     {

@@ -15,6 +15,17 @@
 #   SAML_IDP_ENTITY_ID       or its three values: the entity id,
 #   SAML_IDP_SSO_URL         the single sign-on URL (HTTP-Redirect binding),
 #   SAML_IDP_CERTIFICATE     and the signing certificate (PEM, `\n` for newlines)
+#   SAML_IDP_SLO_URL         its single logout URL, if it has one
+#
+# The application's own key (RSA, 2048 bits or more), for encrypted
+# assertions and for single logout. Both PEM, `\n` for newlines:
+#
+#   SAML_SP_PRIVATE_KEY      a secret: it reads what was encrypted for this
+#                            application, and signs its logout messages
+#   SAML_SP_CERTIFICATE      its certificate, published at /saml/metadata.
+#                            Self-signed will do.
+#   SAML_SP_OLD_PRIVATE_KEY  the key it replaces: still read with, until the
+#                            identity provider encrypts for the new one
 #
 # Accounts:
 #
@@ -36,10 +47,14 @@
 #
 #   SAML_SESSION_TTL         seconds a SAML sign-in lasts here (default 28800,
 #                            8 hours), cut shorter by the identity provider's
-#                            SessionNotOnOrAfter. There is no single logout,
-#                            so this bounds how long a user removed at the
-#                            identity provider keeps a session here (SCIM
-#                            deactivation ends it at once).
+#                            SessionNotOnOrAfter. It bounds how long a user
+#                            removed at the identity provider keeps a session
+#                            here (SCIM deactivation ends it at once).
+#   SAML_SINGLE_LOGOUT       on: signing out here signs out at the identity
+#                            provider, and the reverse. Off unless set. Needs
+#                            the application's key, and the identity provider
+#                            to have been given /saml/metadata again (it then
+#                            names /saml/slo).
 #
 # What to give the identity provider is at /saml/metadata. APP_BASE_URL must
 # be the https:// origin it reaches the application at: the request cookie is
@@ -92,7 +107,9 @@ class SamlSso
       idp = {
         "entity_id": getenv("SAML_IDP_ENTITY_ID").to_s,
         "sso_url": getenv("SAML_IDP_SSO_URL").to_s,
-        "certificates": [getenv("SAML_IDP_CERTIFICATE").to_s.replace("\\n", "\n")]
+        "certificates": [SamlSso.pem("SAML_IDP_CERTIFICATE")],
+        "slo_url": getenv("SAML_IDP_SLO_URL").to_s,
+        "slo_response_url": getenv("SAML_IDP_SLO_URL").to_s
       }
     end
     throw "the identity provider has no entity id (SAML_IDP_ENTITY_ID)" if idp["entity_id"].to_s.trim.blank?
@@ -112,11 +129,38 @@ class SamlSso
     auth_base_url() + "/saml/acs"
   end
 
+  # Where the identity provider sends its logout requests and answers.
+  static def slo_url
+    auth_base_url() + "/saml/slo"
+  end
+
+  # A PEM from the environment, or "" when it is not set.
+  static def pem(name)
+    getenv(name).to_s.replace("\\n", "\n").trim
+  end
+
+  # What an encrypted assertion may be read with: the application's key, and
+  # the one it replaces.
+  static def private_keys
+    [SamlSso.pem("SAML_SP_PRIVATE_KEY"), SamlSso.pem("SAML_SP_OLD_PRIVATE_KEY")].filter { |key| key.present? }
+  end
+
+  static def single_logout?
+    getenv("SAML_SINGLE_LOGOUT").to_s.trim.downcase == "on"
+  end
+
   # The request cookie's name: `__Host-` wherever the browser accepts it.
   static def request_cookie
-    return "__Host-saml_request" if auth_base_url().starts_with?("https://")
+    SamlSso.cookie_name("saml_request")
+  end
 
-    "saml_request"
+  # The same for the sign-out in flight.
+  static def logout_cookie
+    SamlSso.cookie_name("saml_logout")
+  end
+
+  static def cookie_name(name)
+    auth_base_url().starts_with?("https://") ? "__Host-" + name : name
   end
 
   # Whether a browser keeps the Secure request cookie at this origin: over
@@ -129,9 +173,12 @@ class SamlSso
   end
 
   static def metadata
+    certificate = SamlSso.pem("SAML_SP_CERTIFICATE")
     Saml.metadata({
       "sp_entity_id": SamlSso.entity_id,
       "acs_url": SamlSso.acs_url,
+      "slo_url": SamlSso.single_logout? ? SamlSso.slo_url : nil,
+      "certificate": certificate.blank? ? nil : certificate,
       "name_id_format": SAML_NAMEID_FORMAT
     })
   end
@@ -164,7 +211,8 @@ class SamlSso
       "idp_entity_id": idp["entity_id"],
       "audience": SamlSso.entity_id,
       "acs_url": SamlSso.acs_url,
-      "request_id": pending["id"]
+      "request_id": pending["id"],
+      "private_keys": SamlSso.private_keys
     })
     # A request is answered once. Cleared only now: any site can make a
     # browser post to /saml/acs, and clearing it first let one cancel the
@@ -192,6 +240,121 @@ class SamlSso
     # in the data would be dropped, and a plain insert may replace a row).
     spent = SamlAssertion.create({"expires_at": expires_at + 600}, {"key": key}) rescue nil
     throw "the assertion was already used to sign in" if spent.nil? || spent._errors
+  end
+
+  # Record the session this assertion opens, so that a logout can end it:
+  # the row's key, or nil with single logout off. Raises when it cannot be
+  # recorded: a session no logout would end is not opened.
+  static def record_session(user, assertion)
+    return nil unless SamlSso.single_logout?
+
+    SamlSession.where({"expires_at": {"lt": DateTime.utc.to_unix}}).delete_all
+    opened = SamlSession.create({
+      "user_id": user._key,
+      "issuer": assertion["issuer"],
+      "name_id": SamlSso.name_id_of(assertion),
+      "asserted_name_id": assertion["name_id"],
+      "name_id_format": assertion["name_id_format"],
+      "name_qualifier": assertion["name_qualifier"],
+      "sp_name_qualifier": assertion["sp_name_qualifier"],
+      "session_index": assertion["session_index"],
+      "expires_at": SamlSso.session_expires_at(assertion)
+    })
+    throw "the session could not be recorded" if opened._errors
+
+    opened._key
+  end
+
+  # The browser is signing out of the application: forget its SAML session,
+  # and answer the URL that ends it at the identity provider too — nil when
+  # there is none, or nowhere to send it. Never raises: signing out here does
+  # not depend on it. Called by SessionsController#destroy.
+  static def sign_out
+    id = Session.get("saml_session").to_s
+    return nil if id.blank?
+
+    url = nil
+    try
+      opened = SamlSession.find_by("_key", id)
+      # First: what follows may fail, and this row is spent either way.
+      SamlSession.where({"_key": id}).delete_all
+      url = SamlSso.logout_url(opened) if SamlSso.single_logout? && !opened.nil?
+    catch error
+      Logger.warn("SAML sign-out not sent on: #{error}")
+    end
+    url
+  end
+
+  # The request that ends `opened` at the identity provider, or nil when it
+  # offers no single logout.
+  static def logout_url(opened)
+    idp = SamlSso.identity_provider
+    return nil if idp["slo_url"].blank?
+
+    request = Saml.logout_request({
+      "idp_slo_url": idp["slo_url"],
+      "sp_entity_id": SamlSso.entity_id,
+      "private_key": SamlSso.pem("SAML_SP_PRIVATE_KEY"),
+      "name_id": opened.asserted_name_id,
+      "name_id_format": opened.name_id_format,
+      "name_qualifier": opened.name_qualifier,
+      "sp_name_qualifier": opened.sp_name_qualifier,
+      "session_index": opened.session_index
+    })
+    Cookie.encrypted(SamlSso.logout_cookie, {"id": request["id"]}, SAML_REQUEST_COOKIE.merge({"max_age": 600}))
+    request["url"]
+  end
+
+  # The identity provider's answer to our request. Raises unless it says the
+  # user is signed out there.
+  static def finish_sign_out(message, binding)
+    pending = Cookie.encrypted(SamlSso.logout_cookie)
+    throw "no sign-out in progress in this browser" if pending.nil?
+
+    expected = SamlSso.logout_expected(SamlSso.identity_provider, binding)
+    answer = Saml.verify_logout_response(message, expected.merge({"request_id": pending["id"]}))
+    Cookie.set(SamlSso.logout_cookie, "", SAML_REQUEST_COOKIE.merge({"max_age": 0}))
+    throw "another application there may still be signed in" if answer["partial"]
+  end
+
+  # The identity provider asks for a user's sessions to end: end those it
+  # names, and answer the URL to send the browser back to. Raises on a
+  # request that is not its own. `relay_state` came beside a posted message,
+  # and goes back as it came.
+  static def end_sessions(message, binding, relay_state)
+    idp = SamlSso.identity_provider
+    request = Saml.verify_logout_request(message, SamlSso.logout_expected(idp, binding))
+    SamlSso.close_sessions(request)
+    Saml.logout_response({
+      "idp_slo_url": idp["slo_response_url"],
+      "sp_entity_id": SamlSso.entity_id,
+      "private_key": SamlSso.pem("SAML_SP_PRIVATE_KEY"),
+      "in_response_to": request["id"],
+      "relay_state": request["relay_state"] ?? relay_state
+    })["url"]
+  end
+
+  # What a logout message is held to.
+  static def logout_expected(idp, binding)
+    {
+      "certificates": idp["certificates"],
+      "idp_entity_id": idp["entity_id"],
+      "slo_url": SamlSso.slo_url,
+      "binding": binding,
+      "private_keys": SamlSso.private_keys
+    }
+  end
+
+  # End the sessions a logout request names: every one of its subject's when
+  # it names none — and, when it does, those opened without a session index
+  # too, which nothing tells apart.
+  static def close_sessions(request)
+    whose = {"issuer": request["issuer"], "name_id": SamlSso.name_id_of(request)}
+    indexes = request["session_indexes"]
+    return SamlSession.where(whose).delete_all if indexes.empty?
+
+    SamlSession.where(whose.merge({"session_index": {"in": indexes}})).delete_all
+    SamlSession.where(whose.merge({"session_index": nil})).delete_all
   end
 
   # The address the assertion gives for its subject, or nil: the first of
