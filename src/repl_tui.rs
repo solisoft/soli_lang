@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -101,6 +102,9 @@ struct InputState {
     history_index: usize,
     output_lines: Vec<OutputLine>,
     flushed_count: usize, // how many output_lines have been flushed to scrollback
+    /// Rows of the prompt on screen above the cursor's: the lines already
+    /// typed of a multi-line entry. What clears the prompt starts that high.
+    rows_above_cursor: u16,
 }
 
 impl InputState {
@@ -115,6 +119,7 @@ impl InputState {
             history_index: 0,
             output_lines: Vec::new(),
             flushed_count: 0,
+            rows_above_cursor: 0,
         }
     }
 
@@ -159,6 +164,15 @@ impl InputState {
         self.multiline_indent = repl_common::calculate_indent(&self.multiline_buffer);
         self.brace_balance = repl_common::count_block_balance(&self.multiline_buffer);
         self.line = LineBuffer::new();
+    }
+
+    /// Forget the block being typed, and answer what it held.
+    fn leave_multiline(&mut self) -> String {
+        self.is_multiline = false;
+        self.multiline_indent = 0;
+        self.brace_balance = 0;
+        self.line = LineBuffer::new();
+        std::mem::take(&mut self.multiline_buffer)
     }
 
     fn add_to_history(&mut self, line: &str) {
@@ -227,6 +241,17 @@ fn methods_for_type(type_name: &str) -> Vec<&'static str> {
         .collect()
 }
 
+fn is_function(value: &Value) -> bool {
+    matches!(
+        value,
+        Value::Function(_) | Value::VmClosure(_) | Value::NativeFunction(_)
+    )
+}
+
+fn is_class(value: &Value) -> bool {
+    matches!(value, Value::Class(_))
+}
+
 struct TuiRepl {
     interpreter: Interpreter,
     vm: crate::vm::Vm,
@@ -236,6 +261,9 @@ struct TuiRepl {
     completion: CompletionState,
     /// True right after a Ctrl+C; a second Ctrl+C while armed exits the REPL.
     ctrl_c_armed: bool,
+    /// What a session has before anything is typed or loaded, so that `.vars`,
+    /// `.funcs` and `.classes` list the user's names and not the builtins.
+    builtins: HashMap<String, Value>,
 }
 
 impl TuiRepl {
@@ -247,6 +275,7 @@ impl TuiRepl {
         };
 
         let mut interpreter = Interpreter::new();
+        let builtins = interpreter.environment.borrow().get_all_bindings();
 
         // Auto-load models if running inside an MVC app directory
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
@@ -275,6 +304,7 @@ impl TuiRepl {
             highlighting_enabled: true,
             completion: CompletionState::new(),
             ctrl_c_armed: false,
+            builtins,
         };
         repl.load_history();
         repl
@@ -338,7 +368,9 @@ impl TuiRepl {
                         self.draw()?;
                     }
                     Event::Paste(text) => {
-                        self.handle_paste(&text);
+                        if self.handle_paste(&text) {
+                            break;
+                        }
                         self.draw()?;
                     }
                     Event::Resize(_, _) => {
@@ -377,10 +409,14 @@ impl TuiRepl {
         let cols = cols as usize;
         let mut stdout = io::stdout();
 
-        // Clear the prompt line first
+        // Clear the prompt first, with the lines of the block above the cursor
         stdout.queue(cursor::Hide)?;
         stdout.write_all(b"\r")?;
-        stdout.queue(Clear(ClearType::CurrentLine))?;
+        if self.input.rows_above_cursor > 0 {
+            stdout.queue(cursor::MoveUp(self.input.rows_above_cursor))?;
+            self.input.rows_above_cursor = 0;
+        }
+        stdout.queue(Clear(ClearType::FromCursorDown))?;
         stdout.flush()?;
 
         // Temporarily leave raw mode to print output correctly
@@ -402,7 +438,10 @@ impl TuiRepl {
         Ok(())
     }
 
+    /// Print what waits in `output_lines`, then the prompt below it. Every key
+    /// ends here, so a command only has to add its lines to have them shown.
     fn draw(&mut self) -> io::Result<()> {
+        self.flush_output()?;
         let mut stdout = io::stdout();
 
         let (cols, rows) = size()?;
@@ -422,10 +461,10 @@ impl TuiRepl {
             // Total lines needed: buffer lines + 1 for the current input line
             let total_lines_needed = multiline_lines.len() + 1;
 
-            // Move cursor UP to the start of the multiline content before clearing.
-            // current_row points to the continuation prompt (bottom of multiline),
-            // so we need to go back up by multiline_lines.len() rows.
-            let start_row = current_row.saturating_sub(multiline_lines.len() as u16);
+            // Move the cursor up to the first row of the block before clearing:
+            // as many rows as the last draw left above it, which is one less
+            // than the block has now when a line was just added.
+            let start_row = current_row.saturating_sub(self.input.rows_above_cursor);
             stdout.queue(cursor::MoveTo(0, start_row))?;
             stdout.queue(Clear(ClearType::FromCursorDown))?;
 
@@ -439,6 +478,7 @@ impl TuiRepl {
                 }
                 row = row.saturating_sub(scroll as u16);
             }
+            let first_row = row;
 
             for (i, line) in multiline_lines.iter().enumerate() {
                 let prompt = if i == 0 { ">>> " } else { "... " };
@@ -458,6 +498,7 @@ impl TuiRepl {
             let highlighted = self.highlight_code(&input_text);
             stdout.write_all(highlighted.as_bytes())?;
 
+            self.input.rows_above_cursor = row.saturating_sub(first_row);
             let cursor_col = cont_prompt.len() + cursor_pos;
             (row, cursor_col as u16)
         } else {
@@ -880,6 +921,7 @@ impl TuiRepl {
         None
     }
 
+    /// Act on a key; true when the session is over.
     fn handle_key(&mut self, key: event::KeyEvent) -> bool {
         // Terminals that report key-up (Windows, kitty protocol) would otherwise make a
         // single Ctrl+C look like two presses.
@@ -905,7 +947,7 @@ impl TuiRepl {
                                 self.save_history();
                                 return true;
                             }
-                            self.input.line = LineBuffer::new();
+                            self.input.leave_multiline();
                             self.input.add_info("^C  (press Ctrl+C again to exit)");
                             self.ctrl_c_armed = true;
                         }
@@ -927,7 +969,7 @@ impl TuiRepl {
                 {
                     self.input.line.insert('\n');
                 } else {
-                    self.execute_current_line();
+                    return self.execute_current_line();
                 }
             }
             KeyCode::Left => {
@@ -960,16 +1002,25 @@ impl TuiRepl {
         false
     }
 
-    fn execute_current_line(&mut self) {
+    /// Run the line just entered; true when it ends the session.
+    fn execute_current_line(&mut self) -> bool {
         let line = self.input.line.as_string();
         let trimmed = line.trim();
 
         if trimmed.is_empty() && !self.input.is_multiline {
             self.input.line = LineBuffer::new();
-            return;
+            return false;
         }
 
         if self.input.is_multiline {
+            // The only commands read inside a block: any other line starting
+            // with a dot continues the expression above it.
+            if trimmed == ".break" || trimmed == ".cancel" {
+                self.input.leave_multiline();
+                self.input.add_info("Block cancelled.");
+                return false;
+            }
+
             self.input.multiline_buffer.push('\n');
             self.input.multiline_buffer.push_str(&line);
             self.input.multiline_indent = repl_common::calculate_indent(&line);
@@ -981,61 +1032,66 @@ impl TuiRepl {
             } else {
                 self.input.line = LineBuffer::new();
             }
+            return false;
+        }
+
+        self.input.add_to_history(&line);
+
+        if matches!(trimmed, "exit" | ".exit" | "quit" | ".quit") {
+            return true;
+        }
+
+        if trimmed.starts_with('.') || trimmed == "?" {
+            self.input.add_input(&line);
+            self.run_command(trimmed);
+        } else if self.input.detect_multiline_needed() {
+            self.input.enter_multiline();
+            self.input.add_info("      (enter .break to cancel)");
         } else {
-            self.input.add_to_history(&line);
+            // Flush previous output before new execution
+            let _ = self.flush_output();
+            // Execute and show input + result
+            self.input.add_input(&line);
+            self.execute_code(&line);
+        }
 
-            if trimmed == "exit" || trimmed == ".exit" || trimmed == "quit" || trimmed == ".quit" {
-                self.save_history();
-                return;
-            }
+        self.input.line = LineBuffer::new();
+        false
+    }
 
-            if trimmed == ".help" || trimmed == "?" {
-                self.show_help();
-            } else if trimmed.starts_with(".theme") {
-                self.input
-                    .add_info("Theme: default (themes not implemented in TUI)");
-            } else if trimmed == ".highlight" || trimmed == ".highlight on" {
+    /// `.help` and the others: a line that starts with a dot is never Soli
+    /// code, so an unknown one is named instead of being parsed.
+    fn run_command(&mut self, command: &str) {
+        match command {
+            ".help" | "?" => self.show_help(),
+            ".highlight" | ".highlight on" => {
                 self.highlighting_enabled = true;
                 self.input.add_info("Syntax highlighting enabled.");
-            } else if trimmed == ".highlight off" {
+            }
+            ".highlight off" => {
                 self.highlighting_enabled = false;
                 self.input.add_info("Syntax highlighting disabled.");
-            } else if trimmed == ".vars" || trimmed == ".variables" {
-                self.show_vars();
-            } else if trimmed == ".funcs" || trimmed == ".functions" {
-                self.show_funcs();
-            } else if trimmed == ".classes" {
-                self.show_classes();
-            } else if trimmed == ".history" || trimmed == ".hist" {
-                self.show_history();
-            } else if trimmed == ".clear" || trimmed == ".reset" {
-                self.clear_environment();
-            } else if trimmed == ".break" || trimmed == ".cancel" {
-                self.input.add_info("Not in multi-line mode.");
-            } else if self.input.detect_multiline_needed() {
-                self.input.enter_multiline();
-                self.input.add_info("      (enter .break to cancel)");
-            } else {
-                // Flush previous output before new execution
-                let _ = self.flush_output();
-                // Execute and show input + result
-                self.input.add_input(&line);
-                self.execute_code(&line);
-                // Flush results to scrollback immediately
-                let _ = self.flush_output();
             }
-
-            self.input.line = LineBuffer::new();
+            ".vars" | ".variables" => self.show_vars(),
+            ".funcs" | ".functions" => self.show_funcs(),
+            ".classes" => self.show_classes(),
+            ".history" | ".hist" => self.show_history(),
+            ".clear" | ".reset" => self.clear_environment(),
+            ".break" | ".cancel" => self.input.add_info("Not in multi-line mode."),
+            _ if command.starts_with(".theme") => self
+                .input
+                .add_info("Theme: default (themes not implemented in TUI)"),
+            _ => {
+                let name = command.split_whitespace().next().unwrap_or(command);
+                self.input.add_error(&format!(
+                    "Unknown command {name}. Type .help for the list of commands."
+                ));
+            }
         }
     }
 
     fn execute_multiline(&mut self) {
-        let code = self.input.multiline_buffer.clone();
-        self.input.multiline_buffer.clear();
-        self.input.is_multiline = false;
-        self.input.multiline_indent = 0;
-        self.input.brace_balance = 0;
-        self.input.line = LineBuffer::new();
+        let code = self.input.leave_multiline();
 
         // Flush previous output before new execution
         let _ = self.flush_output();
@@ -1044,16 +1100,16 @@ impl TuiRepl {
         self.input.add_input(&code);
 
         self.execute_code(&code);
-        // Flush results to scrollback immediately
-        let _ = self.flush_output();
     }
 
-    fn handle_paste(&mut self, text: &str) {
+    /// Insert a pasted line, or enter several one by one; true when one of
+    /// them ends the session.
+    fn handle_paste(&mut self, text: &str) -> bool {
         // Normalize line endings
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         let lines: Vec<&str> = text.lines().collect();
         if lines.is_empty() {
-            return;
+            return false;
         }
 
         // Single-line paste: just insert into the current line buffer
@@ -1061,7 +1117,7 @@ impl TuiRepl {
             for c in lines[0].chars() {
                 self.input.line.insert(c);
             }
-            return;
+            return false;
         }
 
         // Multi-line paste: feed each line as if the user typed it + pressed Enter
@@ -1072,8 +1128,11 @@ impl TuiRepl {
                 self.input.line.insert(c);
             }
             // Execute as if Enter was pressed
-            self.execute_current_line();
+            if self.execute_current_line() {
+                return true;
+            }
         }
+        false
     }
 
     fn execute_code(&mut self, code: &str) {
@@ -1620,16 +1679,18 @@ impl TuiRepl {
         self.input
             .add_info(".help          - Show this help message");
         self.input
-            .add_info(".vars          - List all variables in current scope");
+            .add_info(".vars          - List the variables of this session");
         self.input
-            .add_info(".funcs         - List all defined functions");
+            .add_info(".funcs         - List the functions defined here");
         self.input
-            .add_info(".classes       - List all defined classes");
+            .add_info(".classes       - List the classes defined here, with the app's models");
         self.input.add_info(".history       - Show command history");
         self.input
             .add_info(".clear         - Reset the REPL environment");
         self.input
             .add_info(".highlight on/off - Enable/disable syntax highlighting");
+        self.input
+            .add_info(".break         - Cancel the block being typed");
         self.input.add_info("exit / Ctrl+D  - Exit the REPL");
         self.input.add_info("Esc            - Exit the REPL");
         self.input.add_info("Arrow Up/Down  - History navigation");
@@ -1640,53 +1701,51 @@ impl TuiRepl {
         self.input.add_info("");
     }
 
-    fn show_vars(&mut self) {
-        let env = self.interpreter.global_env();
-        let vars = env.borrow().get_var_names();
-        if vars.is_empty() {
-            self.input.add_info("No variables defined.");
-        } else {
-            self.input.add_info("Variables:");
-            for name in vars {
-                self.input.add_info(&format!("  {}", name));
-            }
+    /// The names this session added to the builtins, or gave another kind of
+    /// value, sorted. `_` is where the REPL keeps the result it prints.
+    fn user_names(&self, wanted: fn(&Value) -> bool) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .vm
+            .globals
+            .iter()
+            .filter(|(name, value)| {
+                let builtin = self.builtins.get(name.as_str()).is_some_and(|before| {
+                    std::mem::discriminant(before) == std::mem::discriminant(*value)
+                });
+                !builtin && !name.starts_with("__") && name.as_str() != "_" && wanted(value)
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn show_names(&mut self, title: &str, names: &[String]) {
+        if names.is_empty() {
+            self.input
+                .add_info(&format!("No {} defined.", title.to_lowercase()));
+            return;
         }
+
+        self.input.add_info(&format!("{title}:"));
+        for name in names {
+            self.input.add_info(&format!("  {name}"));
+        }
+    }
+
+    fn show_vars(&mut self) {
+        let names = self.user_names(|value| !is_function(value) && !is_class(value));
+        self.show_names("Variables", &names);
     }
 
     fn show_funcs(&mut self) {
-        let env = self.interpreter.global_env();
-        let var_names = env.borrow().get_var_names();
-        let funcs: Vec<_> = var_names
-            .iter()
-            .filter(|k| k.starts_with("__func_"))
-            .collect();
-        if funcs.is_empty() {
-            self.input.add_info("No functions defined.");
-        } else {
-            self.input.add_info("Functions:");
-            for name in funcs {
-                let clean_name = name.strip_prefix("__func_").unwrap_or(name);
-                self.input.add_info(&format!("  {}", clean_name));
-            }
-        }
+        let names = self.user_names(is_function);
+        self.show_names("Functions", &names);
     }
 
     fn show_classes(&mut self) {
-        let env = self.interpreter.global_env();
-        let var_names = env.borrow().get_var_names();
-        let classes: Vec<_> = var_names
-            .iter()
-            .filter(|k| k.starts_with("__class_"))
-            .collect();
-        if classes.is_empty() {
-            self.input.add_info("No classes defined.");
-        } else {
-            self.input.add_info("Classes:");
-            for name in classes {
-                let clean_name = name.strip_prefix("__class_").unwrap_or(name);
-                self.input.add_info(&format!("  {}", clean_name));
-            }
-        }
+        let names = self.user_names(is_class);
+        self.show_names("Classes", &names);
     }
 
     fn show_history(&mut self) {

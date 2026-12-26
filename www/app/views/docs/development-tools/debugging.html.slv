@@ -1019,9 +1019,16 @@ soli runner tmp/report.sl ~/apps/shop           # the app's folder as an argumen
             Controllers, helpers and routes are not loaded. Output is whatever the code prints; an error prints <code>Error: &hellip;</code>
             and exits non-zero, so it fits in a cron line or a deploy step.
         </p>
+        <h3 class="text-xl font-semibold text-white mb-3" id="terminal-repl">An interactive session (<code>soli</code>)</h3>
         <p class="text-gray-400 mb-4">
             For an interactive session, <code>soli</code> with no arguments in the app's root is a REPL with <code>.env</code> and the
             models loaded (not the services). The dev server's REPL runs inside a request, with everything loaded.
+        </p>
+        <p class="text-gray-400 mb-4">
+            A line that starts with a dot is a command of the REPL, not code. <code>.help</code> lists them: <code>.vars</code>,
+            <code>.funcs</code> and <code>.classes</code> show what the session defined (<code>.classes</code> the models too),
+            <code>.history</code> what was typed, <code>.break</code> cancels the block being typed, as Ctrl+C does, and
+            <code>.clear</code> starts afresh. <code>exit</code>, <code>quit</code> or Ctrl+D leaves.
         </p>
     </section>
 </div>

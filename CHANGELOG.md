@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-A setting lets each worker read its own connections, so that short requests cost less. In a script, a block changes the variables of the `if` or the loop around it.
+A setting lets each worker read its own connections, so that short requests cost less. In a script, a block changes the variables of the `if` or the loop around it. The commands of the REPL answer.
 
 ### Performance
 
@@ -10,6 +10,10 @@ A setting lets each worker read its own connections, so that short requests cost
 
 ### Fixes
 
+- **The REPL shows what its commands answer.** `.help`, `.vars`, `.history` and the others printed nothing until the next expression was run. Each now answers at once. [The REPL](https://soli.solisoft.net/docs/development-tools/debugging#terminal-repl)
+- **`exit` and `quit` leave the REPL, and `.break` cancels a block.** `exit` left the word on the line and stayed; `.break`, which the REPL offers when a block opens, was taken as a line of the block. Ctrl+C cancels the block too. [The REPL](https://soli.solisoft.net/docs/development-tools/debugging#terminal-repl)
+- **`.vars`, `.funcs` and `.classes` list what you defined.** `.vars` listed every builtin, and the other two always answered that there was nothing. `.classes` lists the application's models as well. An unknown command is named instead of ending in a parse error. [The REPL](https://soli.solisoft.net/docs/development-tools/debugging#terminal-repl)
+- **Typing a block in the REPL no longer erases the lines above it.** Each line of a `def` or an `if` took away one line of the previous results. [The REPL](https://soli.solisoft.net/docs/development-tools/debugging#terminal-repl)
 - **A script's block changes the variable born in the `if` around it.** Outside of any function, a variable first assigned in an `if`, a loop or a `try`, then assigned in an `each` block or a lambda written there, kept its former value, or was `nil` in the block: `total = 0` in an `if`, then `items.each { |i| total = total + i }` raised `Cannot add null and int`. Functions, actions and views were not concerned. [Scope](https://soli.solisoft.net/docs/language/variables-types#section-scope)
 - **The documentation says what an assignment in a block does.** It said that `x = 3` in an `if` left the outer `x` alone. It changes it, and `let x = 3` makes another variable. [Scope](https://soli.solisoft.net/docs/language/variables-types#section-scope)
 

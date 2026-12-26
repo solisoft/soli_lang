@@ -61,9 +61,17 @@ is read from where you typed it, else from the app. Controllers, helpers and
 routes are not loaded. Output is whatever the code prints; an error prints
 `Error: …` and exits non-zero, so it fits in a cron line or a deploy step.
 
+### An interactive session (`soli`)
+
 For an interactive session, `soli` with no arguments in the app's root is a
 REPL with `.env` and the models loaded (not the services). The dev server's
 REPL (below) runs inside a request, with everything loaded.
+
+A line that starts with a dot is a command of the REPL, not code. `.help` lists
+them: `.vars`, `.funcs` and `.classes` show what the session defined (`.classes`
+the models too), `.history` what was typed, `.break` cancels the block being
+typed, as Ctrl+C does, and `.clear` starts afresh. `exit`, `quit` or Ctrl+D
+leaves.
 
 ## Breakpoints
 
