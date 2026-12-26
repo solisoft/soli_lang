@@ -3634,7 +3634,7 @@ dependencies = [
 
 [[package]]
 name = "solilang"
-version = "3.10.1"
+version = "3.11.0"
 dependencies = [
  "aes-gcm",
  "ahash",
