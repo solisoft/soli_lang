@@ -2,7 +2,9 @@
 
 ## [Unreleased]
 
-Models on real tables get their batches, their filtered relations and, on MySQL, their timestamps. Every request costs less, and lists on SQLite tables answer twice as fast. SAML sign-in reads encrypted assertions and signs users out on both sides.
+## [3.11.0] - 2026-12-26
+
+SAML sign-in reads encrypted assertions and signs users out on both sides. On SQLite, lists answer twice as fast and writes that wait together share a commit. Models on real tables get their batches, their filtered relations and, on MySQL, their timestamps.
 
 ### SAML
 
@@ -40,6 +42,7 @@ Models on real tables get their batches, their filtered relations and, on MySQL,
 - **Interactive benchmarks.** Choose two stacks, a test and a measure: the chart, the comparison, the code and the full table follow. The address keeps the choice, so a comparison can be shared. [Head to head](https://soli.solisoft.net/docs/getting-started/benchmarks#head-to-head)
 - **Gin and Laravel on Cairo.** The benchmarks add Gin with GORM, and the Laravel app served by Cairo. Laravel on FrankenPHP is measured again: in the former run its workers restarted every 500 requests. [Every number](https://soli.solisoft.net/docs/getting-started/benchmarks#every-number)
 - **Updates measured on the same table.** Soli, Gin and Laravel Rust updated a table of 20 million rows, and most other stacks one of 800,000. On 800,000 rows, Soli handles 293,673 updates per second, Gin 245,649 and Laravel Rust 122,473. [When each stack was measured](https://soli.solisoft.net/docs/getting-started/benchmarks#how-it-was-measured)
+- **31 broken links of the documentation are fixed.** They pointed to pages or sections that had moved, and led to a 404 or to the top of a page. A test now follows every link of the site. [Error tracking](https://soli.solisoft.net/docs/development-tools/observability#error-tracking), one of them
 
 ## [3.10.1] - 2026-12-25
 
