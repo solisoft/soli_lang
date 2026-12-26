@@ -291,6 +291,24 @@ idle window described above, short enough that the pool retires it before
 SoliDB's 30s idle close. A worker idle longer than that pays one reconnect on
 its next query, which is the fresh-connect cost the ping avoids elsewhere.
 
+### Workers that read their connections
+
+By default, network threads read the connections and put the requests in one queue, from which any free worker takes the next. Each request changes threads twice: once to reach a worker, once to bring its answer back. On a short action, that takes longer than the action.
+
+With `SOLI_WORKER_IO=1`, on Linux in production, each worker reads connections of its own and runs their requests itself:
+
+```bash
+SOLI_WORKER_IO=1 soli serve . --workers 4
+```
+
+The startup line then says `Worker pool: 4 HTTP, reading their own connections + 1 realtime (WS/LiveView)`.
+
+- **A slow action does not hold up the others.** When a worker spends more than a millisecond or two on its requests, another thread takes over its connections, and any free worker answers them.
+- **WebSockets and LiveViews have workers of their own**, added to those you ask for: a quarter as many, at least one, or `SOLI_WS_WORKERS`. That took 1 to 2 MB more at rest with 2 workers, 6 MB with 8.
+- **It gains most on short requests**: plain text, JSON, one row read, small pages. A page that takes several milliseconds to render gains little. With 2 workers under full load, on SQLite, an application answered 18 % more plain-text requests, 23 % more JSON lists and 19 % more pages; with 8 workers, 13 %, 4 % and 4 %.
+- **The slowest writes on SQLite can take longer.** In the same test with 2 workers, 18 % more records were created and nine in ten were faster, but the slowest 1 % went from 13 to 25 ms. With 8 workers they did not change.
+- **With `SOLI_HTTP_QUEUE_TIMEOUT_MS`**, the requests go through the shared queue as before, since that is where their wait is measured.
+
 ### Keeping memory low
 
 `soli serve` runs a pool of worker **threads** in one process, and each worker
@@ -519,6 +537,7 @@ These knobs control how the request edge handles untrusted input. See the
 | `SOLI_BODY_BUDGET_PER_IP_BYTES` | Share of `SOLI_MAX_INFLIGHT_BODY_BYTES` one client may hold at once, so a single client cannot take the whole upload budget and turn every other upload away. Over it: the same `503 Server busy: too many uploads in flight` with `Retry-After: 1`. The client is the TCP peer, or the right-most `X-Forwarded-For` entry when trust proxy is on (the same key the rate limiter uses); IPv6 clients are counted per `/64`, IPv4-mapped IPv6 as IPv4. **Behind a proxy without trust proxy, every client is the proxy** and shares one share — about a quarter of total upload capacity by default: enable trust proxy, raise this, or set `0`. A body larger than the share is always a 503: keep it at `SOLI_MAX_BODY_SIZE` or more. `0` disables it. | a quarter of `SOLI_MAX_INFLIGHT_BODY_BYTES` (at least one `SOLI_MAX_BODY_SIZE`, at most the global budget; `0` when the global budget is disabled) |
 | `SOLI_MAX_CONNECTIONS` | Maximum simultaneous TCP connections. Past the cap, new connections are closed immediately rather than queued: a client opening sockets and trickling bodies would otherwise exhaust file descriptors and memory without ever completing a request. `0` disables the cap. At startup `soli serve` raises its soft open-files limit to the hard limit the system allows (a soft 1,024 is common while the hard limit is far higher), so a server holding thousands of WebSockets does not run out of descriptors at the shell's default. If `accept` still runs out, the server waits 50 ms before retrying and logs `cannot accept connections` every 10 s, instead of spinning a core. | `20000` |
 | `SOLI_NET_RUNTIMES` | On Linux, how many network runtimes share the connections: each one is a thread with its own listener on the port, and the system hands every new connection to one of them. The requests still go to one queue, from which any free worker takes the next. `1` puts every connection on a single runtime. `--dev` starts with one, and other systems always have one. | one per worker |
+| `SOLI_WORKER_IO` | On Linux, in production, `1` makes each worker read connections of its own and run their requests itself, instead of taking them from network threads. Short requests cost less and wait less; see [Workers that read their connections](#workers-that-read-their-connections). `SOLI_NET_RUNTIMES` then has no effect. | off |
 | `SOLI_HTTP_RETENTION` | Set to `1` for a diagnostic run to check VM instances after HTTP cleanup and again after the next completion on the same worker. Adds tracking overhead. The first cycle logs source locations to stderr. | `0` |
 | `SOLI_HTTP_QUEUE_TIMEOUT_MS` | Maximum wait in milliseconds for a free queue slot and a worker, combined, after reading the request body. For example, `250` allows 250 ms. On expiry the server returns `503` with `Retry-After: 1` and `Cache-Control: no-store` and skips the handler. Once a worker accepts, the separate 40 s response timer starts. A `504` can leave a handler running. With `0` or unset, the server waits up to 5 s for space in a full queue and starts the 40 s response timer at enqueue. | `0` |
 | `SOLI_BODY_IDLE_TIMEOUT_SECS` | How long a request body may stall **between two frames** before the request is answered `408 Request Timeout`. `SOLI_BODY_READ_TIMEOUT_SECS` bounds the whole body; this bounds the silence, so a client that sends one byte and then nothing frees its connection and its memory reservation quickly. A body that breaks off with a transport error is answered `400` (it used to be `413`). | `10` |

@@ -198,6 +198,8 @@ mod tenant_writer;
 mod test_session;
 #[cfg(not(target_arch = "wasm32"))]
 mod tls;
+#[cfg_attr(target_arch = "wasm32", path = "worker_io_stub.rs")]
+mod worker_io;
 mod worker_pool;
 mod ws_mailbox;
 
@@ -1358,7 +1360,18 @@ fn run_hyper_server_worker_pool(
 
     // Single shared queue drained by all workers: any free worker pulls the
     // next request, so a request is never stranded behind a busy worker.
-    let worker_queues = Arc::new(WorkerQueues::new(num_workers, capacity_per_worker));
+    let own_connections = worker_io::wanted(
+        dev_mode,
+        on_bound_port.is_some()
+            || crate::interpreter::builtins::test_server::is_test_runner_process(),
+    );
+    let worker_queues = Arc::new(
+        WorkerQueues::new(num_workers, capacity_per_worker).with_lanes(if own_connections {
+            num_workers
+        } else {
+            0
+        }),
+    );
 
     // Channel to pass actual bound port from tokio thread to main thread
     let (bound_port_tx, bound_port_rx) = std::sync::mpsc::channel::<u16>();
@@ -1439,6 +1452,7 @@ fn run_hyper_server_worker_pool(
         port,
         tokio_worker_threads,
         net_runtimes: server_constants::net_runtimes(num_workers, dev_mode || embedded),
+        worker_lanes: worker_queues.lanes().handles(),
         runtime: TenantRuntime {
             tenant: tenant::TenantId::PRIMARY,
             request_tx: worker_queues.get_sender(server_constants::http_queue_timeout()),
@@ -1749,12 +1763,29 @@ fn run_hyper_server_worker_pool(
         .and_then(|v| v.parse::<usize>().ok());
     let (num_http_workers, num_rt_workers) =
         server_constants::realtime_worker_split(num_workers, explicit_rt_workers);
+    // A worker that reads its own connections waits on them alone: the realtime
+    // events get workers of their own, on top of the others.
+    let (num_workers, num_http_workers, num_rt_workers) = if own_connections {
+        let realtime = explicit_rt_workers.unwrap_or(num_workers / 4).max(1);
+        (num_workers + realtime, num_workers, realtime)
+    } else {
+        (num_workers, num_http_workers, num_rt_workers)
+    };
+    let sender = worker_queues.get_sender(None);
+    if let Err(e) = worker_queues.lanes().watch(&sender) {
+        eprintln!("[serve] no thread stands in for a busy worker: {e}");
+    }
     let split_realtime = num_rt_workers > 0;
     if quiet() {
     } else if split_realtime {
+        let own = if own_connections {
+            ", reading their own connections"
+        } else {
+            ""
+        };
         println!(
-            "Worker pool: {} HTTP + {} realtime (WS/LiveView)",
-            num_http_workers, num_rt_workers
+            "Worker pool: {} HTTP{} + {} realtime (WS/LiveView)",
+            num_http_workers, own, num_rt_workers
         );
     } else {
         println!(
@@ -1876,6 +1907,7 @@ fn run_hyper_server_worker_pool(
         // Every worker shares the one queue (clones of the same receiver),
         // competing to pull whichever request is next.
         let work_rx = worker_queues.get_receiver(i);
+        let lane = worker_queues.lanes().get(i);
         let models_dir = models_dir.clone();
         let middleware_dir = middleware_dir.clone();
         let helpers_dir = helpers_dir.clone();
@@ -1911,6 +1943,7 @@ fn run_hyper_server_worker_pool(
             }
             // Set tokio runtime handle for this worker thread (used by HTTP builtins)
             set_tokio_handle(runtime_handle.clone());
+            worker_io::bind(lane);
 
             // Auto-restart loop: if the worker panics, recreate interpreter and resume
             loop {
@@ -2192,6 +2225,8 @@ fn worker_loop(
     let mut lv_event_rx_inner = realtime_enabled.then_some(lv_event_rx);
     let mut pinned_lv_rx_inner = pinned_lv_rx.filter(|_| realtime_enabled);
 
+    let lane = worker_io::current().filter(|_| http_enabled);
+
     // Track last seen hot reload versions
     let mut last_generation = hot_reload_versions.generation.load(Ordering::Acquire);
     let mut last_controllers_version = hot_reload_versions.controllers.load(Ordering::Acquire);
@@ -2458,7 +2493,7 @@ fn worker_loop(
 
         // Batch process HTTP requests using try_recv for non-blocking drain
         // (HTTP workers only; realtime workers never touch the request queue).
-        if http_enabled {
+        if http_enabled && lane.is_none() {
             if let Some(scheduler) = scheduler.as_mut() {
                 scheduler.resume_ready(&mut vm);
             }
@@ -2488,6 +2523,44 @@ fn worker_loop(
                     }
                 }
             }
+        }
+
+        // A worker that reads its own connections waits for them, and for the
+        // suspended requests, instead.
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(lane) = &lane {
+            let has_room = scheduler.as_ref().is_none_or(|s| s.has_room());
+            let ready = scheduler.as_ref().map(|s| s.ready().clone());
+            let trim_on_idle =
+                large_body_seen && scheduler.as_ref().is_none_or(|s| s.running() == 0);
+            let idle = trim_on_idle.then_some(Duration::from_millis(200));
+            match lane.wait(has_room, ready.as_ref(), idle) {
+                worker_io::Work::Requests => {
+                    let mut batch = worker_io::Batch::of(lane);
+                    while scheduler.as_ref().is_none_or(|s| s.has_room()) {
+                        let Some(data) = batch.next() else {
+                            break;
+                        };
+                        large_body_seen |= data.has_large_body();
+                        match scheduler.as_mut() {
+                            Some(scheduler) => {
+                                scheduler.start(interpreter, &mut vm, data, dev_mode)
+                            }
+                            None => dispatch_http_request(interpreter, &mut vm, data, dev_mode),
+                        }
+                    }
+                }
+                worker_io::Work::Ready => {
+                    if let Some(scheduler) = scheduler.as_mut() {
+                        scheduler.resume_ready(&mut vm);
+                    }
+                }
+                worker_io::Work::Idle => {
+                    crate::platform::release_freed_memory();
+                    large_body_seen = false;
+                }
+            }
+            continue;
         }
 
         // Block waiting for events on any channel using crossbeam select.
@@ -3078,20 +3151,29 @@ async fn handle_hyper_request(
         }
     }
 
-    // A SoliDB blob is fetched and relayed here, on the async side, so the
-    // worker is not held for the length of the download.
-    if let WorkerResponse::Blob { headers, spec } = worker_response {
-        return Ok(Box::pin(blob_stream::respond(headers, spec)).await);
-    }
-
-    Ok(pipeline::assemble(
-        worker_response,
-        if_none_match.as_deref(),
-        is_prefetch,
-        dev_mode,
-        reload_tx.is_some(),
-        accepts_gzip,
-    ))
+    let live_reload = reload_tx.is_some();
+    // One `await` for the rare answers that need one, in a box: each more would
+    // add to the size of every request's future.
+    let later: std::pin::Pin<Box<dyn std::future::Future<Output = Response<ResponseBody>> + Send>> =
+        match worker_response {
+            // A SoliDB blob is fetched and relayed here, on the async side, so the
+            // worker is not held for the length of the download.
+            WorkerResponse::Blob { headers, spec } => Box::pin(blob_stream::respond(headers, spec)),
+            long if accepts_gzip && pipeline::takes_long(&long) => Box::pin(
+                pipeline::assemble_apart(long, if_none_match, is_prefetch, dev_mode, live_reload),
+            ),
+            ready => {
+                return Ok(pipeline::assemble(
+                    ready,
+                    if_none_match.as_deref(),
+                    is_prefetch,
+                    dev_mode,
+                    live_reload,
+                    accepts_gzip,
+                ))
+            }
+        };
+    Ok(later.await)
 }
 
 /// The operator push endpoints, the native builds, the `--dev` diagnostics
@@ -5125,7 +5207,7 @@ fn respond_to_http_request(
             }
         }
         None => {
-            let _ = data.response_tx.send(WorkerResponse::Buffered(resp_data));
+            worker_io::answer(data.response_tx, WorkerResponse::Buffered(resp_data));
         }
     }
 }

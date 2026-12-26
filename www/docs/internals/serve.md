@@ -321,6 +321,37 @@ of one, since a client costs a password check and each waiting request holds
 one. The SQL adapters (`postgres`, `mysql`, `rusqlite`) are synchronous
 crates and still block.
 
+## Workers that read their connections (`SOLI_WORKER_IO`)
+
+`serve/worker_io.rs`. Off unless asked for, on Linux in production. A request
+usually crosses threads twice: a network thread (`lanes.rs`) puts it in the
+workers' queue, and is woken for the answer. In this mode a worker owns a
+`Lane`, a current-thread runtime with a listener of its own, and does both:
+
+- **`Lane::wait`** polls the connections until a request is there. The requests
+  they bring go to the lane's own list (`Lanes::keep`). `Batch::next` then takes
+  them, alternately with those of the shared queue, for up to 500 µs. They run
+  outside the runtime, so an action may block as it always could.
+- **`answer`** keeps the answers of a batch in the lane. They are handed over
+  from inside the runtime, where waking a connection costs no system call.
+- **The watchdog** looks at every lane once a millisecond, and sleeps when the
+  server is idle. A lane whose worker has not come back since its last look is
+  lent to its **stand-in**, a thread that sleeps until then: it hands over the
+  answers that are ready, sends what waits for the worker to the shared queue
+  and polls the connections meanwhile.
+- **A request read while another one waits** goes to the shared queue when some
+  worker sleeps, and wakes it (`Lanes::wake_one`).
+
+Nothing may block inside a lane: `block_in_place` panics on a current-thread
+runtime, and the watchdog cannot tell a worker that polls from one that is
+stuck in a poll. So `answered_elsewhere` hands the sockets and every path under
+`/_` to the server's common runtime, and a body of 32 KB or more is compressed
+on a blocking thread (`pipeline::takes_long`).
+
+WebSocket, LiveView and EUI events need a worker that waits for their queues,
+which a lane's worker does not: this mode adds realtime workers instead of
+taking them from the pool.
+
 ## File mode
 
 `src/serve/files/` — `soli serve ./notes` when the folder is not an MVC app.

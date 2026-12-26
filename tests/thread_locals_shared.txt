@@ -258,3 +258,7 @@ src/interpreter/builtins/lazy.rs INDEXING
 
 # Weak handles from the last HTTP completion, rechecked by the next on this worker.
 src/serve/retention.rs PREVIOUS
+
+# The connections the worker of this thread reads (serve::worker_io): which
+# worker it is, set once when the thread starts.
+src/serve/worker_io.rs LANE

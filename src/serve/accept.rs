@@ -28,8 +28,9 @@ use tokio_rustls::TlsAcceptor;
 
 use super::tls::{Tls, HANDSHAKE_TIMEOUT};
 use super::{
-    add_header_checked, cors, full, handle_hyper_request, lanes, server_constants, shutdown,
-    spawn_drain_on_signal, strict_port_requested, tenant, vhost, ResponseBody, TenantRuntime,
+    add_header_checked, cors, full, handle_hyper_request, lanes, pipeline, server_constants,
+    shutdown, spawn_drain_on_signal, strict_port_requested, tenant, vhost, worker_io, ResponseBody,
+    TenantRuntime,
 };
 
 /// Everything the listening thread needs, gathered rather than captured.
@@ -50,6 +51,8 @@ pub(super) struct Server {
     pub tokio_worker_threads: usize,
     /// How many runtimes the connections are spread over. See `lanes`.
     pub net_runtimes: usize,
+    /// The workers' own runtimes, instead of `net_runtimes` ones. See `worker_io`.
+    pub worker_lanes: Vec<tokio::runtime::Handle>,
     /// The one application this process serves. A host serving several would
     /// build the router with one entry per mounted application; nothing in
     /// the request path would differ.
@@ -74,6 +77,7 @@ pub(super) fn spawn(server: Server) {
         port,
         tokio_worker_threads,
         net_runtimes,
+        worker_lanes,
         runtime: tenant_runtime,
         tls,
         runtime_handle_tx,
@@ -90,8 +94,16 @@ pub(super) fn spawn(server: Server) {
             .expect("Failed to create tokio runtime");
         // Owned by this thread, which never ends: dropping one would close
         // its connections.
-        let net_runtimes = lanes::start(net_runtimes);
-        let lanes: Vec<_> = net_runtimes.iter().map(|r| r.handle().clone()).collect();
+        let net_runtimes = lanes::start(if worker_lanes.is_empty() {
+            net_runtimes
+        } else {
+            0
+        });
+        let lanes: Vec<_> = net_runtimes
+            .iter()
+            .map(|r| r.handle().clone())
+            .chain(worker_lanes)
+            .collect();
 
         runtime.block_on(async move {
             // Send runtime handle to main thread for workers to use
@@ -392,7 +404,14 @@ async fn serve_connection<S>(
         let in_flight = InFlight::start(service_activity.clone());
         async move {
             let _in_flight = in_flight;
-            dispatch(req, &router, peer_addr, over_tls).await
+            let Some(common) = worker_io::answered_elsewhere(&req) else {
+                return dispatch(req, &router, peer_addr, over_tls).await;
+            };
+            let answer = async move { dispatch(req, &router, peer_addr, over_tls).await };
+            common.spawn(answer).await.unwrap_or_else(|e| {
+                eprintln!("[serve] a request ended without an answer: {e}");
+                Ok(pipeline::internal_error())
+            })
         }
     });
     // `hyper_util::server::conn::auto::Builder` auto-detects

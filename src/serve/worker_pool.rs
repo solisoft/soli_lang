@@ -8,6 +8,8 @@ use crossbeam_channel as channel;
 use std::sync::atomic::AtomicU64;
 
 use std::time::Duration;
+
+use super::worker_io::Lanes;
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
@@ -82,6 +84,7 @@ impl HotReloadVersions {
 pub(crate) struct WorkerQueues {
     sender: channel::Sender<QueuedRequest>,
     receiver: channel::Receiver<QueuedRequest>,
+    lanes: Lanes,
 }
 
 impl WorkerQueues {
@@ -89,7 +92,23 @@ impl WorkerQueues {
         // Keep the same total backpressure capacity as the old per-worker
         // queues (num_workers * capacity_per_worker), just in one shared buffer.
         let (sender, receiver) = channel::bounded(num_workers * capacity_per_worker);
-        Self { sender, receiver }
+        Self {
+            sender,
+            receiver,
+            lanes: Lanes::default(),
+        }
+    }
+
+    /// `count` workers read connections of their own. See `worker_io`.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn with_lanes(mut self, count: usize) -> Self {
+        self.lanes = Lanes::start(count, &self.receiver);
+        self
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn lanes(&self) -> &Lanes {
+        &self.lanes
     }
 
     /// Get a sender into the shared queue. Cloning a crossbeam `Sender` is cheap.
@@ -97,6 +116,7 @@ impl WorkerQueues {
         WorkerSender {
             sender: self.sender.clone(),
             timeout,
+            lanes: self.lanes.clone(),
         }
     }
 
@@ -113,13 +133,19 @@ impl WorkerQueues {
 pub(crate) struct WorkerSender {
     pub(super) timeout: Option<Duration>,
     sender: channel::Sender<QueuedRequest>,
+    pub(super) lanes: Lanes,
 }
 
 impl WorkerSender {
     pub(super) fn queue_stats(&self) -> (usize, usize) {
+        // With a limit on the wait, every request goes through this queue.
+        let (waiting, room) = match self.timeout {
+            Some(_) => (0, 0),
+            None => self.lanes.queue_stats(),
+        };
         (
-            self.sender.len(),
-            self.sender.capacity().expect("bounded worker queue"),
+            waiting + self.sender.len(),
+            room + self.sender.capacity().expect("bounded worker queue"),
         )
     }
 
@@ -130,6 +156,8 @@ impl WorkerSender {
         &self,
         data: QueuedRequest,
     ) -> Result<(), channel::TrySendError<QueuedRequest>> {
-        self.sender.try_send(data)
+        self.sender.try_send(data)?;
+        self.lanes.wake_one();
+        Ok(())
     }
 }

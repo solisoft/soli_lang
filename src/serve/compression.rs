@@ -318,6 +318,16 @@ pub(crate) fn gzip(body: &Bytes, settings: &Settings) -> std::io::Result<Bytes> 
 #[cfg(not(target_arch = "wasm32"))]
 const LONG_BODY: usize = 32 * 1024;
 
+/// Whether [`gzip`] would hold the connections of a runtime that cannot hand
+/// them to another thread: a worker's own (see `worker_io`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn holds_its_runtime(body: &Bytes) -> bool {
+    use tokio::runtime::{Handle, RuntimeFlavor};
+    body.len() >= LONG_BODY
+        && Handle::try_current().is_ok_and(|h| h.runtime_flavor() == RuntimeFlavor::CurrentThread)
+        && lock().by_buffer(body).is_none()
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn deflate(body: &[u8], level: u32) -> std::io::Result<Bytes> {
     use tokio::runtime::{Handle, RuntimeFlavor};
@@ -365,6 +375,21 @@ mod tests {
             panic!("a task did not finish");
         };
         assert!(beside < done);
+    }
+
+    /// A worker's own runtime has no other thread to go on with.
+    #[test]
+    fn a_long_body_holds_the_runtime_of_a_worker_only() -> std::io::Result<()> {
+        use tokio::runtime::Builder;
+        let long = Bytes::from(vec![b'l'; LONG_BODY]);
+        let short = Bytes::from(vec![b's'; LONG_BODY - 1]);
+        assert!(!holds_its_runtime(&long));
+        let own = Builder::new_current_thread().build()?;
+        assert!(own.block_on(async { holds_its_runtime(&long) }));
+        assert!(!own.block_on(async { holds_its_runtime(&short) }));
+        let shared = Builder::new_multi_thread().worker_threads(1).build()?;
+        assert!(!shared.block_on(async { holds_its_runtime(&long) }));
+        Ok(())
     }
 
     fn on() -> Settings {

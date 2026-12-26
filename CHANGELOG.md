@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+A setting lets each worker read its own connections, so that short requests cost less.
+
+### Performance
+
+- **Workers can read their own connections.** With `SOLI_WORKER_IO=1`, on Linux in production, a request no longer goes from a network thread to a worker and back. With 2 workers under full load, on SQLite, an application answered 18 % more plain-text requests, 23 % more JSON lists, 19 % more pages and created 18 % more records; with 8 workers, 3 to 13 % more. On SoliDB with 2 workers: 4 to 11 % more. The slowest reads wait less, the slowest 1 % of SQLite writes can take longer. Off unless set. [Workers that read their connections](https://soli.solisoft.net/docs/getting-started/configuration#workers-that-read-their-connections)
+
 ## [3.11.0] - 2026-12-26
 
 A struct field can say which values it takes. SAML sign-in reads encrypted assertions and signs users out on both sides. On SQLite, lists answer twice as fast and writes that wait together share a commit. Large pages behind a `before_action` are served up to three times as fast. Models on real tables get their batches, their filtered relations and, on MySQL, their timestamps.
