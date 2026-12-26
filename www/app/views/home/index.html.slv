@@ -537,6 +537,10 @@ post(<span class="str">"/privacy/erase"</span>,   <span class="str">"privacy#era
                 <div class="bar-meta"><span class="stack-name">Express (Node 26)</span><strong><span data-served>70,143</span> req/s<span class="p99">p99 4.04 ms</span></strong></div>
                 <div class="bar-track"><div class="bar-fill" style="width: 30.68%;"></div></div>
               </div>
+              <div class="bar-item" data-max="53834">
+                <div class="bar-meta"><span class="stack-name">Gin (Go)</span><strong><span data-served>53,834</span> req/s<span class="p99">p99 14.61 ms</span></strong></div>
+                <div class="bar-track"><div class="bar-fill" style="width: 23.55%;"></div></div>
+              </div>
               <div class="bar-item" data-max="48161">
                 <div class="bar-meta"><span class="stack-name">Laravel Rust (beta)</span><strong><span data-served>48,161</span> req/s<span class="p99">p99 6.28 ms</span></strong></div>
                 <div class="bar-track"><div class="bar-fill" style="width: 21.07%;"></div></div>
@@ -545,9 +549,9 @@ post(<span class="str">"/privacy/erase"</span>,   <span class="str">"privacy#era
                 <div class="bar-meta"><span class="stack-name">Rails 8 + Puma</span><strong><span data-served>25,024</span> req/s<span class="p99">p99 15.92 ms</span></strong></div>
                 <div class="bar-track"><div class="bar-fill" style="width: 10.95%;"></div></div>
               </div>
-              <div class="bar-item" data-max="11759">
-                <div class="bar-meta"><span class="stack-name">Laravel Octane</span><strong><span data-served>11,759</span> req/s<span class="p99">p99 19.04 ms</span></strong></div>
-                <div class="bar-track"><div class="bar-fill" style="width: 5.14%;"></div></div>
+              <div class="bar-item" data-max="19689">
+                <div class="bar-meta"><span class="stack-name">Laravel on Cairo, fibers</span><strong><span data-served>19,689</span> req/s<span class="p99">p99 14.42 ms</span></strong></div>
+                <div class="bar-track"><div class="bar-fill" style="width: 8.61%;"></div></div>
               </div>
               <div class="bar-item" data-max="10896">
                 <div class="bar-meta"><span class="stack-name">Django 6</span><strong><span data-served>10,896</span> req/s<span class="p99">p99 19.72 ms</span></strong></div>
@@ -556,7 +560,7 @@ post(<span class="str">"/privacy/erase"</span>,   <span class="str">"privacy#era
             </div>
 
             <p class="ramp-caption">
-              One 32-thread machine, 16 threads per stack, pinned cores, SoliDB query cache off (9.1&times; Rails; 278,887 req/s with query cache on). DB Create throughput: Soli 265,965 req/s vs Phoenix 124,305 req/s.
+              One 32-thread machine, 16 threads per stack, pinned cores, SoliDB query cache off (9.1&times; Rails; 278,887 req/s with query cache on). Inserts, side by side: Soli 290,495 req/s, Gin 278,124 req/s.
             </p>
           </div>
         </div>
@@ -576,7 +580,7 @@ post(<span class="str">"/privacy/erase"</span>,   <span class="str">"privacy#era
           <ul class="honesty-list">
             <li><strong>Ecosystem size:</strong> Rails has 20 years of niche third-party gems; Soli covers the core 80% natively instead.</li>
             <li><strong>SQL parity ceiling:</strong> Composite primary keys aren&rsquo;t modeled in the ORM &mdash; drop down to <code>find_by_sql</code> when needed.</li>
-            <li><strong>Full protocol transparency:</strong> Kemal ties Soli on bare JSON (within 1.2% noise) and beats every uncached template engine; Express edges WebSocket echo by 2%. Every caveat and fixed measurement bug is published.</li>
+            <li><strong>Full protocol transparency:</strong> Kemal ties Soli on bare JSON (within 1.2% noise) and beats every uncached template engine; Gin nearly matches Soli on inserts; Express edges WebSocket echo by 2%. Every caveat and fixed measurement bug is published.</li>
           </ul>
         </div>
         <a href="/docs/getting-started/comparison" class="btn btn-secondary" style="width: fit-content;">Read &ldquo;How Soli Compares&rdquo; &rarr;</a>

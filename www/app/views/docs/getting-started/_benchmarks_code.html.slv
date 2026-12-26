@@ -1,0 +1,299 @@
+<%# The handler behind each read row, one block per workload and stack. benchmarks.js shows the two being compared. %>
+<div data-code="json" data-stack="soli" hidden><pre><code class="language-soli"># GET /json
+def json_only
+  render_json(@_rows)
+end
+
+# Not an action: the `_` keeps it out of the router.
+def _rows()
+  (1..50).map { |i| { &quot;id&quot;: i, &quot;title&quot;: &quot;Post title #{i}&quot;, &quot;views&quot;: i * 7 } }
+end</code></pre></div>
+<div data-code="json" data-stack="rails" hidden><pre><code class="language-ruby">def rows
+  (1..50).map { |i| { id: i, title: &quot;Post title #{i}&quot;, views: i * 7 } }
+end
+
+def json_only
+  render json: rows
+end</code></pre></div>
+<div data-code="json" data-stack="express" hidden><pre><code class="language-javascript">const rows = () =&gt;
+  Array.from({ length: 50 }, (_, i) =&gt;
+    ({ id: i + 1, title: `Post title ${i + 1}`, views: (i + 1) * 7 }));
+
+app.get(&#x27;/json&#x27;, (req, res) =&gt; res.json(rows()));</code></pre></div>
+<div data-code="json" data-stack="adonis" hidden><pre><code class="language-typescript">private rows() {
+  return Array.from({ length: 50 }, (_, i) =&gt; ({
+    id: i + 1, title: `Post title ${i + 1}`, views: (i + 1) * 7,
+  }))
+}
+
+async jsonOnly({ response }: HttpContext) {
+  return response.json(this.rows())
+}</code></pre></div>
+<div data-code="json" data-stack="laravel" hidden><pre><code class="language-php">private function rows(): array
+{
+    $out = [];
+    for ($i = 1; $i &lt;= 50; $i++) {
+        $out[] = (object) [&#x27;id&#x27; =&gt; $i, &#x27;title&#x27; =&gt; &quot;Post title {$i}&quot;, &#x27;views&#x27; =&gt; $i * 7];
+    }
+    return $out;
+}
+
+public function jsonOnly() { return response()-&gt;json($this-&gt;rows()); }</code></pre></div>
+<div data-code="json" data-stack="django" hidden><pre><code class="language-python">def _rows():
+    return [{&quot;id&quot;: i, &quot;title&quot;: f&quot;Post title {i}&quot;, &quot;views&quot;: i * 7} for i in range(1, 51)]
+
+
+def json_only(request):
+    # compact separators, or the payload is 299 bytes larger than everyone else&#x27;s
+    return JsonResponse(_rows(), safe=False, json_dumps_params={&quot;separators&quot;: (&quot;,&quot;, &quot;:&quot;)})</code></pre></div>
+<div data-code="json" data-stack="fastapi" hidden><pre><code class="language-python">def rows():
+    return [{&quot;id&quot;: i, &quot;title&quot;: f&quot;Post title {i}&quot;, &quot;views&quot;: i * 7} for i in range(1, 51)]
+
+
+# Returning a Response directly skips jsonable_encoder — the cost no other
+# stack here pays. The default path is the /json-encoded reference row.
+@app.get(&quot;/json&quot;)
+async def json_only():
+    return JSONResponse(rows())
+
+
+@app.get(&quot;/json-encoded&quot;)
+async def json_encoded():
+    return rows()</code></pre></div>
+<div data-code="json" data-stack="phoenix" hidden><pre><code class="language-elixir">defp rows do
+  Enum.map(1..50, fn i -&gt; %{id: i, title: &quot;Post title #{i}&quot;, views: i * 7} end)
+end
+
+def json_only(conn, _params), do: json(conn, rows())</code></pre></div>
+<div data-code="json" data-stack="kemal" hidden><pre><code class="language-ruby"># 50 in-memory rows, identical to the other stacks.
+def rows : Array(Row)
+  Array(Row).new(50) { |i| {id: i + 1, title: &quot;Post title #{i + 1}&quot;, views: (i + 1) * 7} }
+end
+
+get &quot;/json&quot; { |env| json(env, rows.to_json) }</code></pre></div>
+<div data-code="json" data-stack="laravel_rust" hidden><pre><code class="language-rust">// 50 in-memory rows, identical to the other stacks.
+fn rows() -&gt; Vec&lt;Row&gt; {
+    (1..=50)
+        .map(|i| Row { id: i, title: format!(&quot;Post title {i}&quot;), views: i * 7 })
+        .collect()
+}
+
+// GET /json
+pub async fn json_only() -&gt; Json&lt;Vec&lt;Row&gt;&gt; {
+    Json(rows())
+}</code></pre></div>
+<div data-code="template" data-stack="soli" hidden><pre><code class="language-soli"># GET /template
+def template_only
+  render(&quot;posts/list&quot;, { &quot;title&quot;: &quot;Posts&quot;, &quot;items&quot;: @_rows })
+end</code></pre></div>
+<div data-code="template" data-stack="rails" hidden><pre><code class="language-ruby">def template_only
+  @title = &quot;Posts&quot;
+  render &quot;posts/list&quot;, locals: { items: rows }
+end</code></pre></div>
+<div data-code="template" data-stack="express" hidden><pre><code class="language-javascript">app.get(&#x27;/template&#x27;, (req, res) =&gt;
+  res.type(&#x27;html&#x27;).send(layout({ title: &#x27;Posts&#x27;, body: list({ items: rows() }) })));</code></pre></div>
+<div data-code="template" data-stack="adonis" hidden><pre><code class="language-typescript">async templateOnly({ view }: HttpContext) {
+  return view.render(&#x27;posts/list&#x27;, { title: &#x27;Posts&#x27;, items: this.rows() })
+}</code></pre></div>
+<div data-code="template" data-stack="laravel" hidden><pre><code class="language-php">public function templateOnly()
+{
+    return view(&#x27;posts.list&#x27;, [&#x27;title&#x27; =&gt; &#x27;Posts&#x27;, &#x27;items&#x27; =&gt; $this-&gt;rows()]);
+}</code></pre></div>
+<div data-code="template" data-stack="django" hidden><pre><code class="language-python">def template_only(request):
+    return render(request, &quot;posts/list.html&quot;, {&quot;title&quot;: &quot;Posts&quot;, &quot;items&quot;: _rows()})</code></pre></div>
+<div data-code="template" data-stack="fastapi" hidden><pre><code class="language-python"># keep_trailing_newline: Jinja2 strips a template&#x27;s last newline by default,
+# which off Django&#x27;s own template file would make this page a byte shorter.
+templates = Jinja2Templates(env=jinja2.Environment(
+    loader=jinja2.FileSystemLoader(TEMPLATE_DIR),
+    autoescape=True, keep_trailing_newline=True, auto_reload=False,
+))
+
+
+@app.get(&quot;/template&quot;)
+async def template_only(request: Request):
+    return templates.TemplateResponse(
+        request, &quot;posts/list.html&quot;, {&quot;title&quot;: &quot;Posts&quot;, &quot;items&quot;: rows()}
+    )</code></pre></div>
+<div data-code="template" data-stack="phoenix" hidden><pre><code class="language-elixir"># BOTH layouts must be off. `layout: false` disables only the inner one; the
+# router&#x27;s put_root_layout is separate, and leaving it on nested a second
+# &lt;!DOCTYPE html&gt; inside &lt;body&gt; — 3,492 bytes that render without complaint.
+defp bare(conn), do: conn |&gt; put_root_layout(html: false) |&gt; put_layout(html: false)
+
+def template_only(conn, _params) do
+  conn |&gt; bare() |&gt; render(:list, title: &quot;Posts&quot;, items: rows())
+end</code></pre></div>
+<div data-code="template" data-stack="kemal" hidden><pre><code class="language-ruby"># ECR compiles the view into the binary and does not escape, so the view calls
+# HTML.escape itself: every other engine here escapes by default.
+def page(items : Array(Row)) : String
+  title = &quot;Posts&quot;
+  ECR.render &quot;src/views/list.ecr&quot;
+end
+
+get &quot;/template&quot; { |env| env.response.content_type = &quot;text/html&quot;; page(rows) }</code></pre></div>
+<div data-code="template" data-stack="laravel_rust" hidden><pre><code class="language-rust">// GET /template: MiniJinja, resources/views/posts/list.html
+pub async fn template_only() -&gt; View {
+    let items = rows();
+    view(&quot;posts.list&quot;, data! { title =&gt; &quot;Posts&quot;, items })
+}
+
+// {% extends &quot;layouts.app&quot; %}
+// {% block content %}&lt;h1&gt;Posts&lt;/h1&gt;
+// &lt;table&gt;
+// {% for item in items %}&lt;tr&gt;&lt;td&gt;{{ item.id }}&lt;/td&gt;&lt;td&gt;{{ item.title }}&lt;/td&gt;&lt;td&gt;{{ item.views }}&lt;/td&gt;&lt;/tr&gt;
+// {% endfor %}&lt;/table&gt;{% endblock %}</code></pre></div>
+<div data-code="db" data-stack="soli" hidden><pre><code class="language-soli"># GET /db — projected on the database side: only the three fields travel
+def db_json
+  render_json(Post.pluck(:id, :title, :views).all)
+end</code></pre></div>
+<div data-code="db" data-stack="rails" hidden><pre><code class="language-ruby"># pluck returns arrays, so the map is what makes the payload match the others.
+def db_json
+  render json: Post.pluck(:id, :title, :views)
+    .map { |id, title, views| { id: id, title: title, views: views } }
+end</code></pre></div>
+<div data-code="db" data-stack="express" hidden><pre><code class="language-javascript">// raw: true projects without instantiating models — the analogue of pluck.
+const ORM_PROJECTION = { attributes: [&#x27;id&#x27;, &#x27;title&#x27;, &#x27;views&#x27;], raw: true };
+
+app.get(&#x27;/db&#x27;, async (req, res) =&gt; res.json(await PostModel.findAll(ORM_PROJECTION)));</code></pre></div>
+<div data-code="db" data-stack="adonis" hidden><pre><code class="language-typescript">// Projection without hydrating models — the Lucid analogue of pluck.
+// node-postgres renders int8 as a string, and the primary key is bigint, so
+// start/pg_types.ts registers a parser or the payload stops matching.
+private dbRows() {
+  return db.from(&#x27;posts&#x27;).select(&#x27;id&#x27;, &#x27;title&#x27;, &#x27;views&#x27;)
+}
+
+async dbJson({ response }: HttpContext) {
+  return response.json(await this.dbRows())
+}</code></pre></div>
+<div data-code="db" data-stack="laravel" hidden><pre><code class="language-php">// toBase() is Eloquent&#x27;s own way to project without hydrating models.
+private function dbRows()
+{
+    return Post::query()-&gt;toBase()-&gt;select(&#x27;id&#x27;, &#x27;title&#x27;, &#x27;views&#x27;)-&gt;get();
+}
+
+public function dbJson() { return response()-&gt;json($this-&gt;dbRows()); }</code></pre></div>
+<div data-code="db" data-stack="django" hidden><pre><code class="language-python"># .values() projects without instantiating model objects.
+def _db_rows():
+    return list(Post.objects.values(&quot;id&quot;, &quot;title&quot;, &quot;views&quot;))
+
+
+def db_json(request):
+    return JsonResponse(_db_rows(), safe=False, json_dumps_params=COMPACT)</code></pre></div>
+<div data-code="db" data-stack="fastapi" hidden><pre><code class="language-python"># select() on mapped columns projects without hydrating objects — SQLAlchemy&#x27;s
+# analogue of pluck / raw:true / toBase() / .values(). Compiled once.
+POSTS = select(Post.id, Post.title, Post.views)
+
+
+async def db_rows():
+    async with Session() as session:
+        result = await session.execute(POSTS)
+        return [dict(row) for row in result.mappings()]
+
+
+@app.get(&quot;/db&quot;)
+async def db_json():
+    return JSONResponse(await db_rows())</code></pre></div>
+<div data-code="db" data-stack="phoenix" hidden><pre><code class="language-elixir"># A select map projects in the database without loading structs — Ecto&#x27;s
+# analogue of pluck / raw:true / toBase() / .values(). Built at compile time.
+@posts from(p in Post, select: %{id: p.id, title: p.title, views: p.views})
+
+defp db_rows, do: Repo.all(@posts)
+
+def db_json(conn, _params), do: json(conn, db_rows())</code></pre></div>
+<div data-code="db" data-stack="kemal" hidden><pre><code class="language-ruby"># Jennifer&#x27;s pluck projects in the database without instantiating models.
+def db_rows : Array(Row)
+  Post.all.pluck(:id, :title, :views).map do |r|
+    {id: r[0].as(Int32), title: r[1].as(String), views: r[2].as(Int32)}
+  end
+end
+
+get &quot;/db&quot; { |env| json(env, db_rows.to_json) }</code></pre></div>
+<div data-code="db" data-stack="laravel_rust" hidden><pre><code class="language-rust">// The query builder projects in the database without models: a Laravel
+// Rust model query has no `select` (a model needs every column). The model
+// form, Post::query().get(), returns the same bytes.
+async fn db_rows() -&gt; laravel::Result&lt;Vec&lt;Row&gt;&gt; {
+    db::table(&quot;posts&quot;).select([&quot;id&quot;, &quot;title&quot;, &quot;views&quot;]).get().await
+}
+
+// GET /db
+pub async fn db_json() -&gt; laravel::Result&lt;Json&lt;Vec&lt;Row&gt;&gt;&gt; {
+    Ok(Json(db_rows().await?))
+}</code></pre></div>
+<div data-code="db_template" data-stack="soli" hidden><pre><code class="language-soli"># GET /db-template
+def db_template
+  render(&quot;posts/list&quot;, { &quot;title&quot;: &quot;Posts&quot;, &quot;items&quot;: Post.pluck(:id, :title, :views).all })
+end</code></pre></div>
+<div data-code="db_template" data-stack="rails" hidden><pre><code class="language-ruby">def db_template
+  @title = &quot;Posts&quot;
+  render &quot;posts/list&quot;, locals: {
+    items: Post.pluck(:id, :title, :views)
+      .map { |id, title, views| { id: id, title: title, views: views } }
+  }
+end</code></pre></div>
+<div data-code="db_template" data-stack="express" hidden><pre><code class="language-javascript">app.get(&#x27;/db-template&#x27;, async (req, res) =&gt; {
+  const rows = await PostModel.findAll(ORM_PROJECTION);
+  res.type(&#x27;html&#x27;).send(layout({ title: &#x27;Posts&#x27;, body: list({ items: rows }) }));
+});</code></pre></div>
+<div data-code="db_template" data-stack="adonis" hidden><pre><code class="language-typescript">async dbTemplate({ view }: HttpContext) {
+  return view.render(&#x27;posts/list&#x27;, { title: &#x27;Posts&#x27;, items: await this.dbRows() })
+}</code></pre></div>
+<div data-code="db_template" data-stack="laravel" hidden><pre><code class="language-php">public function dbTemplate()
+{
+    return view(&#x27;posts.list&#x27;, [&#x27;title&#x27; =&gt; &#x27;Posts&#x27;, &#x27;items&#x27; =&gt; $this-&gt;dbRows()]);
+}</code></pre></div>
+<div data-code="db_template" data-stack="django" hidden><pre><code class="language-python">def db_template(request):
+    return render(request, &quot;posts/list.html&quot;, {&quot;title&quot;: &quot;Posts&quot;, &quot;items&quot;: _db_rows()})</code></pre></div>
+<div data-code="db_template" data-stack="fastapi" hidden><pre><code class="language-python">@app.get(&quot;/db-template&quot;)
+async def db_template(request: Request):
+    return templates.TemplateResponse(
+        request, &quot;posts/list.html&quot;, {&quot;title&quot;: &quot;Posts&quot;, &quot;items&quot;: await db_rows()}
+    )</code></pre></div>
+<div data-code="db_template" data-stack="phoenix" hidden><pre><code class="language-elixir">def db_template(conn, _params) do
+  conn |&gt; bare() |&gt; render(:list, title: &quot;Posts&quot;, items: db_rows())
+end</code></pre></div>
+<div data-code="db_template" data-stack="kemal" hidden><pre><code class="language-ruby">get &quot;/db-template&quot; { |env| env.response.content_type = &quot;text/html&quot;; page(db_rows) }</code></pre></div>
+<div data-code="db_template" data-stack="laravel_rust" hidden><pre><code class="language-rust">// GET /db-template
+pub async fn db_template() -&gt; laravel::Result&lt;View&gt; {
+    let items = db_rows().await?;
+    Ok(view(&quot;posts.list&quot;, data! { title =&gt; &quot;Posts&quot;, items }))
+}</code></pre></div>
+<div data-code="json" data-stack="gin" hidden><pre><code class="language-go">type Post struct {
+	ID    int64  `json:&quot;id&quot;`
+	Title string `json:&quot;title&quot;`
+	Views int64  `json:&quot;views&quot;`
+}
+
+func rows() []Post {
+	out := make([]Post, 0, 50)
+	for i := int64(1); i &lt;= 50; i++ {
+		out = append(out, Post{ID: i, Title: &quot;Post title &quot; + strconv.FormatInt(i, 10), Views: i * 7})
+	}
+	return out
+}
+
+r.GET(&quot;/json&quot;, func(c *gin.Context) { c.JSON(http.StatusOK, rows()) })</code></pre></div>
+<div data-code="template" data-stack="gin" hidden><pre><code class="language-go">r.GET(&quot;/template&quot;, func(c *gin.Context) {
+	c.HTML(http.StatusOK, &quot;layout.html&quot;, page{Title: &quot;Posts&quot;, Items: rows()})
+})</code></pre></div>
+<div data-code="db" data-stack="gin" hidden><pre><code class="language-go">// GORM scans into the struct; the three columns are projected in the database.
+dbRows := func(c *gin.Context) ([]Post, error) {
+	var posts []Post
+	err := db.WithContext(c.Request.Context()).Select(&quot;id&quot;, &quot;title&quot;, &quot;views&quot;).Find(&amp;posts).Error
+	return posts, err
+}
+
+r.GET(&quot;/db&quot;, func(c *gin.Context) {
+	posts, err := dbRows(c)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, posts)
+})</code></pre></div>
+<div data-code="db_template" data-stack="gin" hidden><pre><code class="language-go">r.GET(&quot;/db-template&quot;, func(c *gin.Context) {
+	posts, err := dbRows(c)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	c.HTML(http.StatusOK, &quot;layout.html&quot;, page{Title: &quot;Posts&quot;, Items: posts})
+})</code></pre></div>

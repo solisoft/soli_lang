@@ -49,7 +49,7 @@ end
 def docs_og_description(view)
   descriptions = {
     "docs/getting-started/introduction": "Start here: install Soli, create an app with `soli new`, and tour the language and the web framework that ship together in one binary.",
-    "docs/getting-started/benchmarks": "Soli against the full stacks people ship — Rails, Laravel, Django, FastAPI, Phoenix, AdonisJS, Express — on one quiet machine: seven workloads, byte-identical payloads, every sweep control-checked."
+    "docs/getting-started/benchmarks": "Compare any two web stacks on seven tests, run on one machine: Soli, Rails, Laravel, Django, FastAPI, Phoenix, AdonisJS, Express, Gin and Kemal."
   }
   descriptions[view] ?? "Soli documentation: the language, the web framework, the ORM, views, jobs, mail, PDF, live views, testing and deploy — all in one binary."
 end

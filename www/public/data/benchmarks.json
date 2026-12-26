@@ -1,0 +1,807 @@
+{
+  "stacks": [
+    {
+      "id": "soli",
+      "name": "Soli",
+      "detail": "with SoliDB",
+      "setup": "Soli 2.34.0, one process with 16 worker threads, on SoliDB 2.9.3, or 2.15.0 for the update test. The query cache and the response cache are on, as they are by default."
+    },
+    {
+      "id": "soli_uncached",
+      "name": "Soli",
+      "detail": "query cache off",
+      "setup": "The same server with SoliDB’s query cache turned off, so every request runs its query. Compare this row with the PostgreSQL stacks."
+    },
+    {
+      "id": "kemal",
+      "name": "Kemal",
+      "detail": "Crystal",
+      "setup": "Kemal 1.14.0 on Crystal 1.21.1, 16 single-threaded processes, Jennifer 0.13.0 and ECR views. It has no sessions, CSRF protection or security headers in the request path."
+    },
+    {
+      "id": "express",
+      "name": "Express",
+      "detail": "Node.js",
+      "setup": "Express 5.2.1 on Node 26.10, 16 cluster workers, with Sequelize 6.37.8 and EJS 6.0. Express ships neither an ORM nor views."
+    },
+    {
+      "id": "laravel_rust",
+      "name": "Laravel Rust",
+      "detail": "Rust, beta",
+      "setup": "Laravel Rust 0.1.2, a public beta, on Rust 1.100.0. One process with 16 Tokio threads and MiniJinja views, with its usual web middleware minus CSRF."
+    },
+    {
+      "id": "gin",
+      "name": "Gin",
+      "detail": "Go",
+      "setup": "Gin 1.12 on Go 1.27.5, one process on 16 threads, with GORM 1.31 and Go’s own html/template. It has no sessions, CSRF protection or security headers in the request path.",
+      "caveat": "GORM’s default transaction around each write is off, as Express, Laravel and Django send none; with it, Gin creates 161,859 rows per second."
+    },
+    {
+      "id": "fastapi",
+      "name": "FastAPI",
+      "detail": "Python",
+      "setup": "FastAPI 0.141.1 on Python 3.14.7, 16 uvicorn workers, with SQLAlchemy 2.1.1, asyncpg and Jinja2. Handlers return a Response directly, which is faster than FastAPI’s default."
+    },
+    {
+      "id": "phoenix",
+      "name": "Phoenix",
+      "detail": "Elixir",
+      "setup": "Phoenix 1.8.15 on Elixir 1.20.4 and OTP 29, one process with 16 schedulers, Bandit, Ecto 3.14 and HEEx."
+    },
+    {
+      "id": "adonis",
+      "name": "AdonisJS",
+      "detail": "Node.js",
+      "setup": "AdonisJS 7.5.2 on Node 26.10, 16 cluster workers, with Lucid 22.4 and Edge 6.5."
+    },
+    {
+      "id": "rails",
+      "name": "Rails",
+      "detail": "Ruby, Puma",
+      "setup": "Rails 8.1.4 on Ruby 4.0.7, Puma 8.0.2 with 16 workers of 5 threads, ActiveRecord and ERB."
+    },
+    {
+      "id": "django",
+      "name": "Django",
+      "detail": "Python",
+      "setup": "Django 6.1.1 on Python 3.14.7, 16 gunicorn workers, the Django ORM and templates, persistent connections."
+    },
+    {
+      "id": "laravel",
+      "name": "Laravel",
+      "detail": "PHP, php-fpm",
+      "setup": "Laravel 13.33 on PHP 8.5.14, 16 php-fpm workers behind nginx, OPcache on, Eloquent and Blade."
+    },
+    {
+      "id": "shuttlebay",
+      "name": "Rails",
+      "detail": "on Shuttlebay",
+      "setup": "The same Rails app behind Shuttlebay 0.2.0, a front end written in Rust, with 16 Ruby workers of 5 threads.",
+      "variant_of": "rails",
+      "caveat": "Shuttlebay was measured in November beside its own Puma run. There it was 1 to 15% slower than Puma, with less than half the p99 on JSON and HTML. The Rails row here is from September."
+    },
+    {
+      "id": "octane",
+      "name": "Laravel",
+      "detail": "on FrankenPHP",
+      "setup": "The same Laravel app on Octane 2.28 and FrankenPHP 1.14.3, 16 workers that stay loaded between requests.",
+      "variant_of": "laravel"
+    },
+    {
+      "id": "cairo",
+      "name": "Laravel",
+      "detail": "on Cairo",
+      "setup": "The same Laravel app on Octane 2.28 and Cairo 0.20, a PHP server written in Rust, with 16 threads handling one request each.",
+      "variant_of": "laravel",
+      "caveat": "Cairo turns PHP’s JIT compiler on by itself; FrankenPHP and php-fpm run as shipped, without it. With the same setting on both, Cairo stays ahead (see How it was measured)."
+    },
+    {
+      "id": "cairo_fibers",
+      "name": "Laravel",
+      "detail": "on Cairo with fibers",
+      "setup": "The same Laravel app on Octane 2.28 and Cairo 0.20, with 16 threads handling up to five requests each.",
+      "variant_of": "laravel",
+      "caveat": "Cairo turns PHP’s JIT compiler on by itself; FrankenPHP and php-fpm run as shipped, without it. With the same setting on both, Cairo stays ahead (see How it was measured)."
+    }
+  ],
+  "workloads": [
+    {
+      "id": "json",
+      "label": "JSON",
+      "noun": "JSON responses",
+      "title": "50 objects, 2,268 bytes, no database",
+      "note": "This is what each framework costs by itself. Soli and Kemal are level: they are 1.2% apart and were measured six weeks apart.",
+      "results": {
+        "soli": {
+          "rps": 573411,
+          "p99": 0.87,
+          "cpu": 22
+        },
+        "kemal": {
+          "rps": 566686,
+          "p99": 1.2,
+          "cpu": 24
+        },
+        "express": {
+          "rps": 306503,
+          "p99": 1.25,
+          "cpu": 47
+        },
+        "laravel_rust": {
+          "rps": 191717,
+          "p99": 2.13,
+          "cpu": 75
+        },
+        "fastapi": {
+          "rps": 176502,
+          "p99": 2.16,
+          "cpu": 85
+        },
+        "phoenix": {
+          "rps": 106584,
+          "p99": 4.82,
+          "cpu": 140
+        },
+        "adonis": {
+          "rps": 67484,
+          "p99": 5.87,
+          "cpu": 228
+        },
+        "rails": {
+          "rps": 43369,
+          "p99": 24.28,
+          "cpu": 326
+        },
+        "shuttlebay": {
+          "rps": 39978,
+          "p99": 10.43,
+          "cpu": 363
+        },
+        "django": {
+          "rps": 21555,
+          "p99": 22.26,
+          "cpu": 327
+        },
+        "octane": {
+          "rps": 14422,
+          "p99": 20.49,
+          "cpu": 1070
+        },
+        "laravel": {
+          "rps": 7816,
+          "p99": 26.56,
+          "cpu": 1958
+        },
+        "cairo": {
+          "rps": 21129,
+          "p99": 15.24,
+          "cpu": 744
+        },
+        "cairo_fibers": {
+          "rps": 27396,
+          "p99": 11.15,
+          "cpu": 560
+        },
+        "gin": {
+          "rps": 475822,
+          "p99": 2.56,
+          "cpu": 27
+        }
+      }
+    },
+    {
+      "id": "template",
+      "label": "HTML",
+      "noun": "HTML pages",
+      "title": "A 50-row table in a layout, about 3 KB, no database",
+      "note": "Soli’s figure comes from its response cache, which returns the finished page when the data has not changed. It does not apply to requests with a session. Every other stack renders the page each time.",
+      "results": {
+        "soli": {
+          "rps": 538751,
+          "p99": 0.92,
+          "cpu": 24
+        },
+        "kemal": {
+          "rps": 513106,
+          "p99": 1.33,
+          "cpu": 27
+        },
+        "express": {
+          "rps": 149354,
+          "p99": 1.76,
+          "cpu": 101
+        },
+        "phoenix": {
+          "rps": 93973,
+          "p99": 2.59,
+          "cpu": 162
+        },
+        "laravel_rust": {
+          "rps": 75297,
+          "p99": 5.46,
+          "cpu": 203
+        },
+        "fastapi": {
+          "rps": 71775,
+          "p99": 5.37,
+          "cpu": 218
+        },
+        "adonis": {
+          "rps": 65695,
+          "p99": 5.42,
+          "cpu": 234
+        },
+        "rails": {
+          "rps": 32909,
+          "p99": 27.29,
+          "cpu": 433
+        },
+        "shuttlebay": {
+          "rps": 30889,
+          "p99": 13.82,
+          "cpu": 471
+        },
+        "octane": {
+          "rps": 12474,
+          "p99": 21.89,
+          "cpu": 1247
+        },
+        "django": {
+          "rps": 13134,
+          "p99": 16.15,
+          "cpu": 1183
+        },
+        "laravel": {
+          "rps": 7243,
+          "p99": 28.48,
+          "cpu": 2120
+        },
+        "cairo": {
+          "rps": 17666,
+          "p99": 18.32,
+          "cpu": 890
+        },
+        "cairo_fibers": {
+          "rps": 23085,
+          "p99": 13.03,
+          "cpu": 668
+        },
+        "gin": {
+          "rps": 79219,
+          "p99": 27.97,
+          "cpu": 186
+        }
+      }
+    },
+    {
+      "id": "db",
+      "label": "Database",
+      "noun": "database reads",
+      "title": "50 rows read by an ORM and returned as JSON, 2,268 bytes",
+      "note": "Soli runs on SoliDB, the others on PostgreSQL. SoliDB remembers the result of a repeated query, so use the row with the query cache off to compare databases.",
+      "results": {
+        "soli": {
+          "rps": 298609,
+          "p99": 1.14,
+          "cpu": 36,
+          "cpu_with_db": 45
+        },
+        "soli_uncached": {
+          "rps": 241081,
+          "p99": 1.16,
+          "cpu": 37,
+          "cpu_with_db": 64
+        },
+        "kemal": {
+          "rps": 193750,
+          "p99": 1.21,
+          "cpu": 57
+        },
+        "express": {
+          "rps": 94755,
+          "p99": 3.35,
+          "cpu": 156
+        },
+        "laravel_rust": {
+          "rps": 85156,
+          "p99": 3.55,
+          "cpu": 167
+        },
+        "phoenix": {
+          "rps": 67843,
+          "p99": 4.86,
+          "cpu": 220
+        },
+        "adonis": {
+          "rps": 44781,
+          "p99": 7.91,
+          "cpu": 341
+        },
+        "rails": {
+          "rps": 30841,
+          "p99": 13.36,
+          "cpu": 494
+        },
+        "shuttlebay": {
+          "rps": 28007,
+          "p99": 13.31,
+          "cpu": 517
+        },
+        "fastapi": {
+          "rps": 23958,
+          "p99": 21.87,
+          "cpu": 640
+        },
+        "django": {
+          "rps": 19060,
+          "p99": 21.73,
+          "cpu": 525
+        },
+        "octane": {
+          "rps": 11701,
+          "p99": 20.45,
+          "cpu": 1262
+        },
+        "laravel": {
+          "rps": 6229,
+          "p99": 33.64,
+          "cpu": 2336
+        },
+        "cairo": {
+          "rps": 17848,
+          "p99": 13.34,
+          "cpu": 848
+        },
+        "cairo_fibers": {
+          "rps": 22752,
+          "p99": 12.78,
+          "cpu": 674
+        },
+        "gin": {
+          "rps": 127672,
+          "p99": 4.75,
+          "cpu": 107
+        }
+      }
+    },
+    {
+      "id": "db_template",
+      "label": "Database + HTML",
+      "noun": "database pages",
+      "title": "50 rows read by an ORM and rendered into a page, about 3 KB",
+      "note": "With the query cache off, Soli runs the query every time but can still reuse the finished page, because the rows are the same.",
+      "results": {
+        "soli": {
+          "rps": 278887,
+          "p99": 1.18,
+          "cpu": 39,
+          "cpu_with_db": 48
+        },
+        "soli_uncached": {
+          "rps": 228622,
+          "p99": 1.24,
+          "cpu": 41,
+          "cpu_with_db": 67
+        },
+        "kemal": {
+          "rps": 192564,
+          "p99": 1.28,
+          "cpu": 59
+        },
+        "phoenix": {
+          "rps": 72263,
+          "p99": 4.4,
+          "cpu": 208
+        },
+        "express": {
+          "rps": 70143,
+          "p99": 4.04,
+          "cpu": 214
+        },
+        "laravel_rust": {
+          "rps": 48161,
+          "p99": 6.28,
+          "cpu": 305
+        },
+        "adonis": {
+          "rps": 42707,
+          "p99": 8.22,
+          "cpu": 358
+        },
+        "rails": {
+          "rps": 25024,
+          "p99": 15.92,
+          "cpu": 616
+        },
+        "shuttlebay": {
+          "rps": 23443,
+          "p99": 16.35,
+          "cpu": 624
+        },
+        "fastapi": {
+          "rps": 19497,
+          "p99": 27.48,
+          "cpu": 791
+        },
+        "octane": {
+          "rps": 11088,
+          "p99": 20.49,
+          "cpu": 1337
+        },
+        "django": {
+          "rps": 10896,
+          "p99": 19.72,
+          "cpu": 1390
+        },
+        "laravel": {
+          "rps": 5881,
+          "p99": 35.59,
+          "cpu": 2486
+        },
+        "cairo": {
+          "rps": 15636,
+          "p99": 14.89,
+          "cpu": 973
+        },
+        "cairo_fibers": {
+          "rps": 19689,
+          "p99": 14.42,
+          "cpu": 784
+        },
+        "gin": {
+          "rps": 53834,
+          "p99": 14.61,
+          "cpu": 268
+        }
+      }
+    },
+    {
+      "id": "create",
+      "label": "Create",
+      "noun": "inserts",
+      "title": "One new row per request",
+      "note": "On both databases, a write survives a crash of the process but not a power cut. Gin and Soli are level here: their rows come from different days, and side by side on 24 December, with a newer SoliDB, Soli created 290,495 rows per second and Gin 278,124.",
+      "results": {
+        "soli": {
+          "rps": 265965,
+          "p99": 2.36,
+          "cpu": 27,
+          "cpu_with_db": 41
+        },
+        "phoenix": {
+          "rps": 124305,
+          "p99": 3.65,
+          "cpu": 114
+        },
+        "laravel_rust": {
+          "rps": 115551,
+          "p99": 2.62,
+          "cpu": 119
+        },
+        "kemal": {
+          "rps": 97679,
+          "p99": 5.15,
+          "cpu": 27
+        },
+        "express": {
+          "rps": 91537,
+          "p99": 3.45,
+          "cpu": 162
+        },
+        "adonis": {
+          "rps": 53772,
+          "p99": 6.83,
+          "cpu": 282
+        },
+        "rails": {
+          "rps": 31778,
+          "p99": 12.92,
+          "cpu": 473
+        },
+        "fastapi": {
+          "rps": 29035,
+          "p99": 20.69,
+          "cpu": 526
+        },
+        "shuttlebay": {
+          "rps": 26495,
+          "p99": 14.34,
+          "cpu": 528
+        },
+        "django": {
+          "rps": 19957,
+          "p99": 22.19,
+          "cpu": 459
+        },
+        "octane": {
+          "rps": 12386,
+          "p99": 18.29,
+          "cpu": 1176
+        },
+        "laravel": {
+          "rps": 6160,
+          "p99": 34.14,
+          "cpu": 2346
+        },
+        "cairo": {
+          "rps": 16525,
+          "p99": 15.72,
+          "cpu": 906
+        },
+        "cairo_fibers": {
+          "rps": 22342,
+          "p99": 12.82,
+          "cpu": 689
+        },
+        "gin": {
+          "rps": 276384,
+          "p99": 2.98,
+          "cpu": 33
+        }
+      }
+    },
+    {
+      "id": "update",
+      "label": "Update",
+      "noun": "updates",
+      "title": "One random row per request, by primary key",
+      "note": "Laravel on PHP and Rails on Shuttlebay updated a table of 20 million rows, which is harder on PostgreSQL. The others updated one of 800,000. Soli, Gin and Laravel Rust were measured side by side on 24 December, with a newer SoliDB than for Soli’s other figures.",
+      "results": {
+        "soli": {
+          "rps": 293673,
+          "p99": 1.5,
+          "cpu": 27,
+          "cpu_with_db": 45
+        },
+        "phoenix": {
+          "rps": 123792,
+          "p99": 3.57,
+          "cpu": 114
+        },
+        "kemal": {
+          "rps": 107399,
+          "p99": 11.19,
+          "cpu": 15
+        },
+        "express": {
+          "rps": 85882,
+          "p99": 3.83,
+          "cpu": 173
+        },
+        "laravel_rust": {
+          "rps": 122473,
+          "p99": 2.45,
+          "cpu": 112
+        },
+        "adonis": {
+          "rps": 58444,
+          "p99": 6.36,
+          "cpu": 259
+        },
+        "rails": {
+          "rps": 37502,
+          "p99": 12.29,
+          "cpu": 394
+        },
+        "shuttlebay": {
+          "rps": 30633,
+          "p99": 25.01,
+          "cpu": 429
+        },
+        "fastapi": {
+          "rps": 27576,
+          "p99": 20.27,
+          "cpu": 555
+        },
+        "django": {
+          "rps": 19475,
+          "p99": 22.47,
+          "cpu": 481
+        },
+        "octane": {
+          "rps": 11715,
+          "p99": 46.23,
+          "cpu": 1138
+        },
+        "laravel": {
+          "rps": 6230,
+          "p99": 33.78,
+          "cpu": 2254
+        },
+        "cairo": {
+          "rps": 16942,
+          "p99": 20.12,
+          "cpu": 804
+        },
+        "cairo_fibers": {
+          "rps": 20747,
+          "p99": 51.64,
+          "cpu": 638
+        },
+        "gin": {
+          "rps": 245649,
+          "p99": 2.66,
+          "cpu": 30
+        }
+      }
+    },
+    {
+      "id": "delete",
+      "label": "Delete",
+      "noun": "deletes",
+      "title": "One random row per request, by primary key, from a table of 20 million",
+      "note": "Some requests ask for a row that is already gone. Counting only rows really removed, Soli deletes about 163,000 per second and Phoenix 77,000.",
+      "results": {
+        "soli": {
+          "rps": 187715,
+          "p99": 3.02,
+          "cpu": 30,
+          "cpu_with_db": 62,
+          "removed": 87
+        },
+        "laravel_rust": {
+          "rps": 86485,
+          "p99": 26.59,
+          "cpu": 103,
+          "removed": 94
+        },
+        "phoenix": {
+          "rps": 82431,
+          "p99": 28.99,
+          "cpu": 117,
+          "removed": 94
+        },
+        "express": {
+          "rps": 74373,
+          "p99": 26.21,
+          "cpu": 104,
+          "removed": 95
+        },
+        "kemal": {
+          "rps": 67995,
+          "p99": 10.23,
+          "cpu": 14,
+          "removed": 95
+        },
+        "adonis": {
+          "rps": 51683,
+          "p99": 16.5,
+          "cpu": 274,
+          "removed": 96
+        },
+        "rails": {
+          "rps": 38586,
+          "p99": 12.68,
+          "cpu": 356,
+          "removed": 97
+        },
+        "shuttlebay": {
+          "rps": 32999,
+          "p99": 14.81,
+          "cpu": 412,
+          "removed": 98
+        },
+        "fastapi": {
+          "rps": 30031,
+          "p99": 18.84,
+          "cpu": 501,
+          "removed": 98
+        },
+        "django": {
+          "rps": 18523,
+          "p99": 22.44,
+          "cpu": 543,
+          "removed": 99
+        },
+        "octane": {
+          "rps": 12608,
+          "p99": 19.21,
+          "cpu": 1130,
+          "removed": 99
+        },
+        "laravel": {
+          "rps": 6324,
+          "p99": 33.28,
+          "cpu": 2241,
+          "removed": 100
+        },
+        "cairo": {
+          "rps": 17034,
+          "p99": 15.43,
+          "cpu": 842,
+          "removed": 99
+        },
+        "cairo_fibers": {
+          "rps": 23460,
+          "p99": 14.32,
+          "cpu": 636,
+          "removed": 98
+        },
+        "gin": {
+          "rps": 85819,
+          "p99": 29.64,
+          "cpu": 25,
+          "removed": 94
+        }
+      }
+    }
+  ],
+  "memory": {
+    "laravel_rust": {
+      "processes": "1 (16 Tokio threads)",
+      "idle": 24,
+      "load": 52
+    },
+    "kemal": {
+      "processes": "17 (16 processes + launcher)",
+      "idle": 44,
+      "load": 247
+    },
+    "phoenix": {
+      "processes": "1 (16 BEAM schedulers)",
+      "idle": 101,
+      "load": 170
+    },
+    "laravel": {
+      "processes": "17 (fpm + nginx)",
+      "idle": 189,
+      "load": 194
+    },
+    "soli": {
+      "processes": "1 × 16 threads",
+      "idle": 105,
+      "load": 135
+    },
+    "shuttlebay": {
+      "processes": "18 (Mothership + fork + CoW)",
+      "idle": 172,
+      "load": 1120
+    },
+    "rails": {
+      "processes": "17 (fork + CoW)",
+      "idle": 221,
+      "load": 1157
+    },
+    "octane": {
+      "processes": "16 resident workers",
+      "idle": 334,
+      "load": 679
+    },
+    "django": {
+      "processes": "17 (fork + CoW)",
+      "idle": 624,
+      "load": 704
+    },
+    "express": {
+      "processes": "17 (fork + CoW)",
+      "idle": 668,
+      "load": 1599
+    },
+    "adonis": {
+      "processes": "17 (fork + CoW)",
+      "idle": 898,
+      "load": 2467
+    },
+    "fastapi": {
+      "processes": "18 (spawn, no CoW)",
+      "idle": 1013,
+      "load": 1044
+    },
+    "cairo": {
+      "processes": "1 (16 threads)",
+      "idle": 459,
+      "load": 928
+    },
+    "cairo_fibers": {
+      "processes": "1 (16 threads)",
+      "idle": 503,
+      "load": 602
+    },
+    "gin": {
+      "processes": "1 (GOMAXPROCS=16)",
+      "idle": 22,
+      "load": 51
+    }
+  }
+}

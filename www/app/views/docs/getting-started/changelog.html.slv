@@ -50,6 +50,12 @@
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">The CI that <code>soli init --ci</code> writes runs on SoliDB 3.11.1.</strong> On GitHub Actions and GitLab it installed SoliDB 3.8.0. It now installs the version Soli itself is tested with. A workflow you already have keeps 3.8.0: delete the file and run the command again. <a class="text-cyan-400 hover:underline" href="/docs/testing#affected-tests"><code>soli ci</code> →</a></li>
         </ul>
+        <h3 id="unreleased-documentation" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Documentation</h3>
+        <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">Interactive benchmarks.</strong> Choose two stacks, a test and a measure: the chart, the comparison, the code and the full table follow. The address keeps the choice, so a comparison can be shared. <a class="text-cyan-400 hover:underline" href="/docs/getting-started/benchmarks#head-to-head">Head to head →</a></li>
+            <li><strong class="text-white">Gin and Laravel on Cairo.</strong> The benchmarks add Gin with GORM, and the Laravel app served by Cairo. Laravel on FrankenPHP is measured again: in the former run its workers restarted every 500 requests. <a class="text-cyan-400 hover:underline" href="/docs/getting-started/benchmarks#every-number">Every number →</a></li>
+            <li><strong class="text-white">Updates measured on the same table.</strong> Soli, Gin and Laravel Rust updated a table of 20 million rows, and most other stacks one of 800,000. On 800,000 rows, Soli handles 293,673 updates per second, Gin 245,649 and Laravel Rust 122,473. <a class="text-cyan-400 hover:underline" href="/docs/getting-started/benchmarks#how-it-was-measured">When each stack was measured →</a></li>
+        </ul>
     </section>
 
     <section id="v3-10-1" class="mb-16 scroll-mt-24">

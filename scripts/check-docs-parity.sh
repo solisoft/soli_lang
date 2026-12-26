@@ -72,6 +72,7 @@ while IFS= read -r p; do
     */docs/builtins/*|*/docs/language/*|*/docs/database/*) continue ;;
   esac
   [ "$base" = "index" ] && continue
+  [[ "$base" == _* ]] && continue   # a partial: part of a page, not one
   in_list "$base" "${SLV_ONLY[@]}" && continue
   # the markdown may live in a subdirectory of its own (www/docs/eui/, native/)
   if ! find www/docs -name "${base}.md" -o -name "${base//_/-}.md" | grep -q .; then
