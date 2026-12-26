@@ -1320,6 +1320,7 @@ mod enqueue_tests {
             headers: hyper::HeaderMap::new(),
             body: SoliStr::new(),
             raw_body: None,
+            raw_query: None,
             body_reservation: None,
             multipart_form: None,
             multipart_files: None,

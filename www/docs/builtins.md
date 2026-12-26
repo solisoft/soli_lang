@@ -5139,6 +5139,19 @@ multipart form, whose files are in `req["files"]`
 size = raw_body().length   # bytes, not characters
 ```
 
+### raw_query()
+
+Returns the query string of the current request as it was sent, without the `?`.
+`req["query"]` is the same query decoded. See
+[Request parameters](/docs/core-concepts/request-params#raw-query).
+
+**Returns:** String — `nil` when the URL has no query string, and outside a request
+
+**Example:**
+```soli
+raw_query()   # "amount=10%2e50&sig=ab12"
+```
+
 ### csrf_token()
 
 Returns the per-session CSRF token, creating it (and the session) on first

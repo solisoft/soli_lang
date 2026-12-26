@@ -16,9 +16,11 @@ use base64::Engine as _;
 use serde_json::{json, Value as Json};
 use solilang::scaffold::{create_auth, create_saml};
 
-const SAML_FILES: [&str; 4] = [
+const SAML_FILES: [&str; 6] = [
     "app/models/saml_identity.sl",
     "app/models/saml_assertion.sl",
+    "app/models/saml_session.sl",
+    "app/middleware/saml_session.sl",
     "app/services/saml_sso.sl",
     "app/controllers/saml_controller.sl",
 ];
@@ -26,6 +28,8 @@ const SAML_FILES: [&str; 4] = [
 const IDP_KEY: &str = include_str!("fixtures/saml/idp.key");
 const IDP_CERT: &str = include_str!("fixtures/saml/idp.crt");
 const OTHER_KEY: &str = include_str!("fixtures/saml/other.key");
+const SP_KEY: &str = include_str!("fixtures/saml/sp.key");
+const SP_CERT: &str = include_str!("fixtures/saml/sp.crt");
 
 const ORIGIN: &str = "https://app.test";
 /// Behind an https:// APP_BASE_URL the request cookie carries the `__Host-`
@@ -34,6 +38,7 @@ const REQUEST_COOKIE: &str = "__Host-saml_request";
 const EMAIL_FORMAT: &str = "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress";
 const IDP: &str = "https://idp.test/metadata";
 const SSO: &str = "https://idp.test/sso";
+const IDP_SLO: &str = "https://idp.test/slo";
 
 fn make_app_skeleton(root: &Path) {
     for sub in ["app/controllers", "app/models", "app/views", "config"] {
@@ -68,12 +73,16 @@ fn saml_writes_its_files_migration_and_routes() {
     }
     assert_eq!(migrations(root, "create_saml_identities"), 1);
     assert_eq!(migrations(root, "create_saml_assertions"), 1);
+    assert_eq!(migrations(root, "create_saml_sessions"), 1);
     let routes = fs::read_to_string(root.join("config/routes.sl")).unwrap();
     for route in [
         r#"get("/saml/login", "saml#login")"#,
         r#"post("/saml/acs", "saml#acs")"#,
         r#"get("/saml/metadata", "saml#metadata")"#,
+        r#"get("/saml/slo", "saml#slo")"#,
+        r#"post("/saml/slo", "saml#slo")"#,
         r#"skip_csrf("/saml/acs")"#,
+        r#"skip_csrf("/saml/slo")"#,
     ] {
         assert!(routes.contains(route), "missing {route}");
     }
@@ -264,6 +273,11 @@ fn serve_workers(root: &Path, provision: &str, extra: &[(&str, &str)], workers: 
         .env_remove("SAML_LINK_EXISTING")
         .env_remove("SAML_LINK_DIRECTORY")
         .env_remove("SAML_SESSION_TTL")
+        .env_remove("SAML_SINGLE_LOGOUT")
+        .env_remove("SAML_SP_PRIVATE_KEY")
+        .env_remove("SAML_SP_OLD_PRIVATE_KEY")
+        .env_remove("SAML_SP_CERTIFICATE")
+        .env_remove("SAML_IDP_SLO_URL")
         .envs(extra.iter().copied())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
@@ -1208,9 +1222,8 @@ print("#{a._errors.nil?} #{b._errors.nil?}")"##
     );
 }
 
-/// There is no single logout: a SAML sign-in ends here after
-/// SAML_SESSION_TTL, so a user removed at the identity provider does not keep
-/// a session for the whole session-store TTL.
+/// A SAML sign-in ends here after SAML_SESSION_TTL, so a user removed at the
+/// identity provider does not keep a session for the whole session-store TTL.
 #[test]
 fn a_saml_session_ends_after_its_ttl() {
     let dir = served_app();
@@ -1650,4 +1663,340 @@ fn a_first_sign_in_that_lost_the_link_leaves_the_account_to_the_winner() {
         "{}",
         later.whoami()
     );
+}
+
+// ---------------------------------------------------------------------------
+// Encrypted assertions and single logout
+// ---------------------------------------------------------------------------
+
+type Done = Result<(), Box<dyn std::error::Error>>;
+
+/// Sign `browser` in as whoever `overrides` makes the assertion name.
+fn sign_in(browser: &mut Browser, root: &Path, overrides: Json) {
+    let id = browser.start("/saml/login");
+    let reply = browser.post_response(&issue(root, &id, overrides));
+    assert_eq!(reply.status, 302, "{}", reply.body);
+}
+
+/// The value a Soli expression prints, read as JSON.
+fn evaluate(root: &Path, expression: &str) -> Result<Json, Box<dyn std::error::Error>> {
+    fs::write(
+        root.join("idp.sl"),
+        format!("print(JSON.stringify({expression}))\n"),
+    )?;
+    let (ok, output) = soli(root, &["idp.sl"]);
+    assert!(ok, "{output}");
+    Ok(serde_json::from_str(output.trim())?)
+}
+
+#[test]
+fn an_encrypted_assertion_signs_in_with_the_applications_key() -> Done {
+    let dir = served_app();
+    let root = dir.path();
+    // In one line, as a secret store or a systemd unit holds it.
+    let key = SP_KEY.replace('\n', "\\n");
+    let certificate = SP_CERT.replace('\n', "\\n");
+    let server = serve_with(
+        root,
+        "on",
+        &[
+            ("SAML_SP_PRIVATE_KEY", key.as_str()),
+            ("SAML_SP_OLD_PRIVATE_KEY", OTHER_KEY),
+            ("SAML_SP_CERTIFICATE", certificate.as_str()),
+        ],
+    );
+    let mut ada = Browser::new(&server);
+    let metadata = ada.get("/saml/metadata").body;
+    let published: String = SP_CERT.lines().filter(|l| !l.contains("-----")).collect();
+    assert_eq!(metadata.matches(&published).count(), 2, "{metadata}");
+    assert!(metadata.contains("use=\"encryption\""), "{metadata}");
+    assert!(!metadata.contains("SingleLogoutService"), "{metadata}");
+
+    sign_in(&mut ada, root, json!({"encryption_certificate": SP_CERT}));
+    assert!(ada.whoami().starts_with("ada@example.com member "));
+
+    // Sealed for the key this one replaces, by an identity provider that has
+    // not read the metadata again.
+    let old = include_str!("fixtures/saml/other.crt");
+    let mut late = Browser::new(&server);
+    let sealed = json!({"encryption_certificate": old, "encryption": "aes256-cbc"});
+    sign_in(&mut late, root, sealed);
+    assert!(late.whoami().starts_with("ada@example.com member "));
+
+    // Sealed for somebody else, and sealed but signed by nobody we trust.
+    for refused in [
+        json!({"encryption_certificate": IDP_CERT}),
+        json!({"encryption_certificate": SP_CERT, "private_key": OTHER_KEY}),
+    ] {
+        let mut eve = Browser::new(&server);
+        let id = eve.start("/saml/login");
+        assert_eq!(eve.post_response(&issue(root, &id, refused)).status, 401);
+        assert_eq!(eve.whoami(), "guest");
+    }
+    // Single logout is off: nothing is recorded, nothing is answered.
+    assert_eq!(ada.get("/saml/slo").status, 404);
+    assert_eq!(runner(root, "print(SamlSession.count)"), "0");
+    let origin = format!("http://127.0.0.1:{}", ada.port);
+    let out = ada.request("DELETE", "/logout", None, &origin);
+    assert_eq!((out.status, out.location.as_str()), (302, "/login"));
+    Ok(())
+}
+
+fn single_logout_app(root: &Path) -> Server {
+    serve_with(
+        root,
+        "on",
+        &[
+            ("SAML_SINGLE_LOGOUT", "on"),
+            ("SAML_SP_PRIVATE_KEY", SP_KEY),
+            ("SAML_SP_CERTIFICATE", SP_CERT),
+            ("SAML_IDP_SLO_URL", IDP_SLO),
+        ],
+    )
+}
+
+/// The path and query of the logout request the identity provider sends for
+/// `name_id`, signed with `key`.
+fn logout_request(
+    root: &Path,
+    key: &str,
+    name_id: &str,
+    sessions: &[&str],
+) -> Result<(String, String), Box<dyn std::error::Error>> {
+    let opts = json!({
+        "idp_slo_url": format!("{ORIGIN}/saml/slo"), "sp_entity_id": IDP, "private_key": key,
+        "name_id": name_id, "session_indexes": sessions, "relay_state": "r&1",
+    });
+    let sent = evaluate(root, &format!("Saml.logout_request({opts})"))?;
+    let url = sent["url"].as_str().ok_or("no url")?;
+    let path = url.strip_prefix(ORIGIN).ok_or("another origin")?;
+    Ok((path.to_string(), sent["id"].to_string()))
+}
+
+/// What the application sent to the identity provider's logout address, read
+/// as the identity provider would.
+fn read_by_the_idp(
+    root: &Path,
+    location: &str,
+    method: &str,
+    request_id: &str,
+) -> Result<Json, Box<dyn std::error::Error>> {
+    let query = location
+        .strip_prefix(&format!("{IDP_SLO}?"))
+        .ok_or_else(|| format!("not sent to the identity provider: {location}"))?;
+    let held = json!({
+        "certificate": SP_CERT, "idp_entity_id": format!("{ORIGIN}/saml/metadata"),
+        "slo_url": IDP_SLO, "binding": "redirect", "request_id": request_id,
+    });
+    evaluate(root, &format!("Saml.{method}({}, {held})", json!(query)))
+}
+
+#[test]
+fn a_logout_at_the_identity_provider_ends_the_sessions_it_names() -> Done {
+    let dir = served_app();
+    let root = dir.path();
+    let server = single_logout_app(root);
+    let mut laptop = Browser::new(&server);
+    let mut phone = Browser::new(&server);
+    let mut grace = Browser::new(&server);
+    let metadata = laptop.get("/saml/metadata").body;
+    let offered = format!("Location=\"{ORIGIN}/saml/slo\"");
+    assert_eq!(metadata.matches(&offered).count(), 2, "{metadata}");
+
+    sign_in(&mut laptop, root, json!({"session_index": "_laptop"}));
+    sign_in(&mut phone, root, json!({"session_index": "_phone"}));
+    let other = json!({
+        "session_index": "_grace", "name_id": "grace-at-idp",
+        "attributes": {"email": "grace@example.com"},
+    });
+    sign_in(&mut grace, root, other);
+    assert_eq!(runner(root, "print(SamlSession.count)"), "3");
+
+    // From a frame of the identity provider's page, or its server: the
+    // request comes with no cookie of this site.
+    let mut idp = Browser::new(&server);
+    let (forged, _) = logout_request(root, OTHER_KEY, "ada-at-idp", &[])?;
+    assert_eq!(idp.get(&forged).status, 400);
+    let (genuine, _) = logout_request(root, IDP_KEY, "ada-at-idp", &["_laptop"])?;
+    let edited = genuine.replacen("RelayState=", "RelayState=x", 1);
+    assert_eq!(idp.get(&edited).status, 400);
+    assert!(laptop.whoami().starts_with("ada@example.com"));
+
+    let (path, id) = logout_request(root, IDP_KEY, "ada-at-idp", &["_laptop"])?;
+    let answer = idp.get(&path);
+    assert_eq!(answer.status, 302, "{}", answer.body);
+    let id = id.trim_matches('"');
+    let read = read_by_the_idp(root, &answer.location, "verify_logout_response", id)?;
+    assert_eq!(read["partial"], json!(false));
+    assert_eq!(read["relay_state"], json!("r&1"));
+    assert_eq!(laptop.whoami(), "guest");
+    assert!(phone.whoami().starts_with("ada@example.com"));
+    assert!(grace.whoami().starts_with("grace@example.com"));
+
+    // Naming no session, it ends them all — that user's.
+    sign_in(&mut laptop, root, json!({"session_index": "_laptop2"}));
+    let (path, _) = logout_request(root, IDP_KEY, "ada-at-idp", &[])?;
+    assert_eq!(idp.get(&path).status, 302);
+    assert_eq!(laptop.whoami(), "guest");
+    assert_eq!(phone.whoami(), "guest");
+    assert!(grace.whoami().starts_with("grace@example.com"));
+
+    // Posted, with the signature inside.
+    let posted = posted_logout_request("grace-at-idp")?;
+    let form = |message: &str| Some(json!({"SAMLRequest": message, "RelayState": "b+a&c"}));
+    let tampered = STANDARD.encode(String::from_utf8(STANDARD.decode(&posted)?)?.replacen(
+        "grace-at-idp",
+        "ada-at-idp",
+        1,
+    ));
+    let refused = idp.request("POST", "/saml/slo", form(&tampered), "https://idp.test");
+    assert_eq!(refused.status, 400);
+    assert!(grace.whoami().starts_with("grace@example.com"));
+    let answer = idp.request("POST", "/saml/slo", form(&posted), "https://idp.test");
+    assert_eq!(answer.status, 302, "{}", answer.body);
+    let read = read_by_the_idp(root, &answer.location, "verify_logout_response", "_posted")?;
+    assert_eq!(read["relay_state"], json!("b+a&c"));
+    assert_eq!(grace.whoami(), "guest");
+    assert_eq!(runner(root, "print(SamlSession.count)"), "0");
+    Ok(())
+}
+
+/// A logout request for the HTTP-POST binding, signed here rather than by
+/// Soli. Written in canonical form, so that its bytes are what is digested.
+fn posted_logout_request(name_id: &str) -> Result<String, Box<dyn std::error::Error>> {
+    use sha2::{Digest, Sha256};
+    const SAML: &str = "xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\"";
+    const DSIG: &str = "xmlns:ds=\"http://www.w3.org/2000/09/xmldsig#\"";
+    const EXC: &str = "http://www.w3.org/2001/10/xml-exc-c14n#";
+    let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ");
+    let open = format!(
+        "<samlp:LogoutRequest xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" \
+         Destination=\"{ORIGIN}/saml/slo\" ID=\"_posted\" IssueInstant=\"{now}\" Version=\"2.0\">\
+         <saml:Issuer {SAML}>{IDP}</saml:Issuer>"
+    );
+    let rest = format!("<saml:NameID {SAML}>{name_id}</saml:NameID></samlp:LogoutRequest>");
+    let digest = STANDARD.encode(Sha256::digest(format!("{open}{rest}")));
+    let info = |scope: &str| {
+        format!(
+            "<ds:SignedInfo{scope}>\
+             <ds:CanonicalizationMethod Algorithm=\"{EXC}\"></ds:CanonicalizationMethod>\
+             <ds:SignatureMethod Algorithm=\"http://www.w3.org/2001/04/xmldsig-more#rsa-sha256\">\
+             </ds:SignatureMethod><ds:Reference URI=\"#_posted\"><ds:Transforms>\
+             <ds:Transform Algorithm=\"http://www.w3.org/2000/09/xmldsig#enveloped-signature\">\
+             </ds:Transform><ds:Transform Algorithm=\"{EXC}\"></ds:Transform></ds:Transforms>\
+             <ds:DigestMethod Algorithm=\"http://www.w3.org/2001/04/xmlenc#sha256\"></ds:DigestMethod>\
+             <ds:DigestValue>{digest}</ds:DigestValue></ds:Reference></ds:SignedInfo>"
+        )
+    };
+    let pem: String = IDP_KEY.lines().filter(|l| !l.contains("-----")).collect();
+    let key = ring::signature::RsaKeyPair::from_pkcs8(&STANDARD.decode(pem)?)
+        .map_err(|e| e.to_string())?;
+    let mut signature = vec![0; key.public().modulus_len()];
+    key.sign(
+        &ring::signature::RSA_PKCS1_SHA256,
+        &ring::rand::SystemRandom::new(),
+        info(&format!(" {DSIG}")).as_bytes(),
+        &mut signature,
+    )
+    .map_err(|e| e.to_string())?;
+    let signature = format!(
+        "<ds:Signature {DSIG}>{}<ds:SignatureValue>{}</ds:SignatureValue></ds:Signature>",
+        info(""),
+        STANDARD.encode(signature)
+    );
+    Ok(STANDARD.encode(format!("{open}{signature}{rest}")))
+}
+
+/// The path of the identity provider's answer to the request `id`.
+fn logout_answer(root: &Path, id: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let opts = json!({
+        "idp_slo_url": format!("{ORIGIN}/saml/slo"), "sp_entity_id": IDP, "private_key": IDP_KEY,
+        "in_response_to": id,
+    });
+    let sent = evaluate(root, &format!("Saml.logout_response({opts})"))?;
+    let url = sent["url"].as_str().ok_or("no url")?;
+    Ok(url
+        .strip_prefix(ORIGIN)
+        .ok_or("another origin")?
+        .to_string())
+}
+
+#[test]
+fn signing_out_here_goes_on_to_the_identity_provider() -> Done {
+    let dir = served_app();
+    let root = dir.path();
+    let server = single_logout_app(root);
+    let mut ada = Browser::new(&server);
+    let mut phone = Browser::new(&server);
+    let origin = format!("http://127.0.0.1:{}", ada.port);
+    let named = json!({
+        "session_index": "_s1", "name_qualifier": "q", "sp_name_qualifier": "s",
+        "name_id": "Ada-At-IdP",
+    });
+    sign_in(&mut ada, root, named);
+    let more = json!({"session_index": "_s2", "name_id": "Ada-At-IdP"});
+    sign_in(&mut phone, root, more);
+
+    let out = ada.request("DELETE", "/logout", None, &origin);
+    assert_eq!(out.status, 302, "{}", out.body);
+    // Out at once: nothing waits for the identity provider.
+    assert_eq!(ada.whoami(), "guest");
+    let request = read_by_the_idp(root, &out.location, "verify_logout_request", "")?;
+    assert_eq!(request["name_id"], json!("Ada-At-IdP"));
+    assert_eq!(request["name_qualifier"], json!("q"));
+    assert_eq!(request["sp_name_qualifier"], json!("s"));
+    assert_eq!(request["session_indexes"], json!(["_s1"]));
+    // Another device's session is the identity provider's to end.
+    assert!(phone.whoami().starts_with("ada@example.com"));
+
+    let id = request["id"].as_str().ok_or("no id")?;
+    let unconfirmed = "did not confirm it signed you out there";
+    let other = ada.get(&logout_answer(root, "_another")?);
+    assert_eq!(other.status, 200);
+    assert!(other.body.contains(unconfirmed), "{}", other.body);
+    let answer = logout_answer(root, id)?;
+    let done = ada.get(&answer);
+    assert_eq!((done.status, done.location.as_str()), (302, "/login"));
+    // Once: the browser no longer waits for an answer.
+    assert!(ada.get(&answer).body.contains(unconfirmed));
+
+    // A session no identity provider opened ends here.
+    let mut local = Browser::new(&server);
+    join(&mut local, root, "local@example.com");
+    let out = local.request("DELETE", "/logout", None, &origin);
+    assert_eq!((out.status, out.location.as_str()), (302, "/login"));
+    Ok(())
+}
+
+/// Without a key, or somewhere to send it, a sign-out is still a sign-out.
+#[test]
+fn a_sign_out_does_not_depend_on_the_identity_provider() -> Done {
+    for (name, value) in [
+        ("SAML_SP_PRIVATE_KEY", "not a key"),
+        ("SAML_IDP_SLO_URL", ""),
+    ] {
+        let dir = served_app();
+        let root = dir.path();
+        let mut settings = vec![
+            ("SAML_SINGLE_LOGOUT", "on"),
+            ("SAML_SP_PRIVATE_KEY", SP_KEY),
+            ("SAML_IDP_SLO_URL", IDP_SLO),
+            // Kept across the restart below.
+            ("SOLI_SESSION_DRIVER", "cookie"),
+        ];
+        let server = serve_with(root, "on", &settings);
+        let mut ada = Browser::new(&server);
+        sign_in(&mut ada, root, json!({}));
+        drop(server);
+        settings.push((name, value));
+        let server = serve_with(root, "on", &settings);
+        ada.port = server.1;
+        assert!(ada.whoami().starts_with("ada@example.com"), "{name}");
+        let origin = format!("http://127.0.0.1:{}", ada.port);
+        let out = ada.request("DELETE", "/logout", None, &origin);
+        assert_eq!((out.status, out.location.as_str()), (302, "/login"));
+        assert_eq!(ada.whoami(), "guest");
+        assert_eq!(runner(root, "print(SamlSession.count)"), "0");
+    }
+    Ok(())
 }

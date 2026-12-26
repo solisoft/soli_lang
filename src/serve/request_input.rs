@@ -20,7 +20,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::interpreter::builtins::server::{set_raw_body, RawBody};
+use crate::interpreter::builtins::server::{set_raw_body, set_raw_query, RawBody};
 use crate::interpreter::value::{HashKey, HashPairs};
 use crate::interpreter::{Interpreter, Value};
 
@@ -71,6 +71,7 @@ pub(super) fn build(
         None if in_files => None,
         None => Some(RawBody::Text(data.body.clone())),
     });
+    set_raw_query(data.raw_query.take());
 
     // Skip body parsing for GET/HEAD requests (no body to parse)
     let parsed_body = if data.method == "GET" || data.method == "HEAD" {

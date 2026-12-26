@@ -19,7 +19,9 @@ pub mod jwt;
 #[cfg(feature = "paseto")]
 pub mod paseto;
 pub mod rsa_key;
+pub mod rsa_oaep;
 pub mod webauthn;
+pub mod xml_cipher;
 
 #[cfg(test)]
 mod small_vectors;

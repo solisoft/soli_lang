@@ -1,0 +1,157 @@
+{
+ "note": "Made with OpenSSL (openssl pkeyutl, node:crypto), for crates/soli-crypto: RSA-OAEP under tests/fixtures/saml/sp.key, and AES as XML Encryption lays it out (IV first).",
+ "oaep": [
+  {
+   "hash": "sha1",
+   "mask_hash": "sha1",
+   "label": "",
+   "message": "2525e8bc1d9330de4845159ae5ffc24d7d64c7e028456ad26c92d97c8117eebe",
+   "ciphertext": "55ab89fab195b45fe48b2e306c7d9d61bd088431af6ba1e56eaa86caf5deac3fb2d66a997fd16c3943edae84c33a91d67af0e2b5256127a9b476ed2acc8f3b3c559361a2fdb05afd37ec492d6952bb474572668b64dc7934b92b7b29768d3c4b69df12e87c941b108bc5464b6c280733e1f700083e84f1d2f2c3f28f3998b1077e24ec8a349c913f6c6d85640cc80c9340ef6134f1f88b37febdfbeb9fcf7df4a0164a2e37804d55dfde38ca837f65998485535fc854ae5dfac40042ba967d2014f8e230d059917c891a256ca3f9ce875eacb24cc97f5b7e0a13666a7b4d18c0703d74e6a5db707b3ffe95385fe4c66b895f5ea1e99371b1e33ab9c3c87aba59"
+  },
+  {
+   "hash": "sha256",
+   "mask_hash": "sha1",
+   "label": "",
+   "message": "ebcc482afdc078ef53f028ae05eeb4266c6cf1b1240ff68c287ddb58e7ceaa43",
+   "ciphertext": "38e52caea56e86959bf76eaf9c2f3db15b7b7a04444034aba5bcc17ea1d2ff513cf5cbbca52c23604065b1f80b3154c6a5914435dd4541008a34e5f97520b35ad1bda7e000348e5aea9b5077e258e08157759ac5a39d5a79f3ca481518083c48928782afc820c678cd06f315708ad72c39e46df72164362c84084788c4b1081b2345770cd38b4a09063918ed269c0bafd1784c677e361303ba114bc0b199966e900faee4af9d07cd0ec74c0aa364d1d2d1c42d26076528fcba434d7c970c8d91391d0f2295522b691d964e3256d8420ae9ac1bc1e9731c3f693d4d494dc149e7b60073da3386638f4b0b489945148165fac97e706dc9d87f22472cdaddc0e0b2"
+  },
+  {
+   "hash": "sha256",
+   "mask_hash": "sha256",
+   "label": "",
+   "message": "60132c406c7c95c222d503e343a4fff3db8d1202bf4c3c0727fceb4495c33d86",
+   "ciphertext": "2fbf7ffde9f524f5ba42206892d482dfe76d726ea6d6cf5cd2c706aa8b89000d9e8c3ef64c6980bc4da8f0ade6dc07428a70e8b06758d9c913e224874a6b1c52eb244f913f80976f510911b8b3ff8ea3b3877046a0070603751ee4bae326e9d222840cfffe04b7b2601c9161c35043c452a833dd61544f550983d89f6ccd2e327e19883c6b7d6ce2f02f566e4ccc8eddf286283ab0c8c4e811152a36e9f6b73e022be02492ebb1da17f2ac9b6e3a85ba12b56230174f453d78064f526aec99fdfd73f89857b1803d1429c77d5e3826e41af72c7329f14bf91687b697a1bee091ee18137d9f18f582aa37e20ac70b566ce60a6be0c27487ffb420573a8f63b07b"
+  },
+  {
+   "hash": "sha384",
+   "mask_hash": "sha384",
+   "label": "",
+   "message": "1a470def31dd2c134d59e7c0110b42174f580ad28252991c4a0fbf925167bfbd",
+   "ciphertext": "3936106f0f4c059d84449df17cf2603a6bca2d3b1f5be20492736e4e6ea431112ba3916306a0a5b1c082a7871e83f9a2afcd83788baba081cb54c26d59eac47f2cba7e2dbbbbb1c72b84c8fed98b0d188b9176b2d946817ca0349b9edeb90a0820284f837ad2929c40a5eb0328b8d90dace0b6bf5f2f525fe0e8416ba6208da101c0d1dbaf72da96cdbceb7a0280c7039892efeddcff684c66fddd5b02a4f8372a16a4fd98cade76b5d955d4d1cd677f3d12eb9d4827f6c168f6145a9567919588f5b94eaf30d99862dd2630e603171d6bec618ab9c8c37d676735dec6186928ba00b15e327b2bfbdd6b78c52fff50d305fccd4b0876b04a2673ba84239dc9cf"
+  },
+  {
+   "hash": "sha512",
+   "mask_hash": "sha512",
+   "label": "soli",
+   "message": "f758fcf56e9e8fc53a55e01ce6a7bd29a458e1089d8f93561a3e2a96a4218801",
+   "ciphertext": "7e323b76a64a7906dbdb8b5c847615d859af84e46814c64d0d7d117a28cf866d27240ef9e07f0708058cccf7522c29e680ce0f8619455d23ce97db59133a1a487916ca0f752c9a46888d839fa045c95599e05d6bf214f62dbcf7a25699f92ad20ea6527a7f4c944a106a8b446b79e768faf4a1cf618af8ee28c149872220715630cc27cb5ab9648b1136ca783d1502c706240747e0dcf913177fe5f51a0bee30579cb66cf691dbb968d2bebdf152dd91ece5d9f733410e11a792b05980f21f4d587a58aecb0e8ca0f78eb1c42c943854785d529cbc554fc0976dade047e6f58a4a586bb10983196ebe546a2f43740c3e3945b7eb635cf6f5a9dd69dc0740e86c"
+  },
+  {
+   "hash": "sha1",
+   "mask_hash": "sha256",
+   "label": "soli",
+   "message": "aff1aeb4b675567dc15a6ddbc33be8a49f0d47c408a86b52a6a9c02877d48064",
+   "ciphertext": "237c958d5d8a3cb1e9999d36c4c7915559cafeb63b52df960a2709493664c1b461fb3d5a28e2f56b55b1f0e3cc7e9a42419c031836c8df73cfb2c96df31861137dd3ca11c59c7f780eeb268a0f2fd844a64c3cc64dbd7edf9b817bcd994cc6d236f65cbda0f8641d4b38953f5715362b8ac21b87d75e8005883431334b57fd78281370df9442e4afc43b151f95ec5aaaf5b2f12d94cf54b1b90074c6bd616c9fd53aba0651b48e3137f609b27b0fdde2c2f8afd67826b4e812bba3f4fd1a3d221983490866b666c92918964687035ccedca7c95d4c4603be0a6471815aeb2285460e94c2039fbb3a33a673b2715c8943d099ebbeac915dacf2fee86dbe413c35"
+  }
+ ],
+ "aes": [
+  {
+   "cipher": "aes128-gcm",
+   "key": "472afe1055488ce9bc2070a1339bf57d",
+   "plain": "",
+   "sealed": "15290e58cf7762c5deda2759ee73f1bfa85d31f22c27003743e68418"
+  },
+  {
+   "cipher": "aes128-gcm",
+   "key": "9992d509d60e9e13548ef7f713941bc2",
+   "plain": "sixteen octets..",
+   "sealed": "95fbfe72699a8372562c7f20ed0d4e0142f2d3f94c0a69df1484971099028d77f4371a6d0819c81cb8ecd20c"
+  },
+  {
+   "cipher": "aes128-gcm",
+   "key": "9e52aa031ef957b02da3c7016645df1c",
+   "plain": "<saml:Assertion/> and more than one block",
+   "sealed": "c71dbe1a2c958a26518b0c8ec92f0c0b8a56e12391754a004da7936b07d4662c30325d38381795e069155b35385904c7d060e183d45a6179cfcc87872d0a82809dfbb78cb6"
+  },
+  {
+   "cipher": "aes128-cbc",
+   "key": "3fea3a0deb9ede8b14e4d34a810301e4",
+   "plain": "",
+   "sealed": "a3da035f00f16494793a7f62fff3d6912a4231dd23bd38569cb29b49dbde6f83"
+  },
+  {
+   "cipher": "aes128-cbc",
+   "key": "98abcc0d24ecad9ee45dab5e153d1696",
+   "plain": "sixteen octets..",
+   "sealed": "6827edc89693a4cd3efba32ff3861a620cfe7891ad564c1a94f7609e8d3082796f75a499a28cd175b3762669cde33ef5"
+  },
+  {
+   "cipher": "aes128-cbc",
+   "key": "ada3b49c530f8a7bb6eb6d60c02a8062",
+   "plain": "<saml:Assertion/> and more than one block",
+   "sealed": "6ee40df65dec3a3750adb7dbd8a504b37f548518f490f7ba2f306e84596a423bd4cae37d6c256bc2de515acd6adbd170d1d099b908eca786361bea6691e4fc0e"
+  },
+  {
+   "cipher": "aes192-gcm",
+   "key": "0fd9cb8509c53f246f6aac252346d668d8dff4beaa3fff8c",
+   "plain": "",
+   "sealed": "80a25d6add03fc7fbab4bf2831f479920bc3081177586107eb4c085c"
+  },
+  {
+   "cipher": "aes192-gcm",
+   "key": "552e59e70ffbc04d04b7ed31174d249c7cadfe2fcfbcdb72",
+   "plain": "sixteen octets..",
+   "sealed": "4af04151835a35f2f9411b7cdbb905716d1510ba149c237da3214c87ae0134cc3531d57f4cdf76feab1887ae"
+  },
+  {
+   "cipher": "aes192-gcm",
+   "key": "f31aa041db3602a68ed7673ab85dd3e22c7aa8beccc509f0",
+   "plain": "<saml:Assertion/> and more than one block",
+   "sealed": "1c1b57a00cf8e790c0deb80dcb79ea11dd7364f189ff247c7a7ea8bdf341a52c2f8b70553120381c8f924a185797e691c088f708b385fb9266ac0c3e6ddfa92916e6f5210d"
+  },
+  {
+   "cipher": "aes192-cbc",
+   "key": "cebdf3d1dd75b5878716cb037132962e8601a00174a2e1f9",
+   "plain": "",
+   "sealed": "1c26321fce8e2ba94a8033558de99e2e30bb38b942f05128715f2416f621ca9b"
+  },
+  {
+   "cipher": "aes192-cbc",
+   "key": "2332f66a2ad2ce8d29355058290bdab9312aa6945d977598",
+   "plain": "sixteen octets..",
+   "sealed": "d6b5fec2c3121fefca012c2bdba7f988cc0afca292661ea5993da8a66c5b01331b248a87400ca67e6bab46959d218cbf"
+  },
+  {
+   "cipher": "aes192-cbc",
+   "key": "b69ef2db24cc33a8130c74eec0dfdbeb91db3ff906e58705",
+   "plain": "<saml:Assertion/> and more than one block",
+   "sealed": "14f0c6ff7293198db9eade7234f6c996e94fd37fa7be0f0e287843925fcd1439235695f1218479c9ddb0a8f0881f5e4e8d9980dd4740874698a29063c95f7dfc"
+  },
+  {
+   "cipher": "aes256-gcm",
+   "key": "4fddf5ccf7a384a147207e408778ca96bb36470e773be628096f9554df93e125",
+   "plain": "",
+   "sealed": "3961946df42359382f34ac4a17c9dfbe6384eb39636d5560b2e0c7d3"
+  },
+  {
+   "cipher": "aes256-gcm",
+   "key": "286d1ba793fb6668857e47a10da9c23009c4f943c70377224bc6a08275cde2e6",
+   "plain": "sixteen octets..",
+   "sealed": "ac146fffb6a9f7f7306c835528d1334c01340ed01dbed3db75878bf568a623649a37465d0803d231f5289f1b"
+  },
+  {
+   "cipher": "aes256-gcm",
+   "key": "15c511555165b05eaaf886924d8d0973b43559a67b2b8ec601c5438e3d8c23df",
+   "plain": "<saml:Assertion/> and more than one block",
+   "sealed": "6bc712a78bcc526b7f01941ea9f9b7d3a4f33afdb123826b7a7f5a9d0555eb8a5d82aaae7498031aa738a6ec9d3d45afe5cff7d1838c8d97bc8809bb149fdcc2e5c39c2f96"
+  },
+  {
+   "cipher": "aes256-cbc",
+   "key": "84cf0b9cefdf271e2060426d835b8b84c0b50e81e0f50af90348ff0da66ef115",
+   "plain": "",
+   "sealed": "e2c8afa19251dd8e94493ce995f5f33f0665e0eaec91209212885f9ae667dc39"
+  },
+  {
+   "cipher": "aes256-cbc",
+   "key": "169b4b0aded115b06805e8fff0b28b0325bcd9114555de9c9b1293c7672f23ab",
+   "plain": "sixteen octets..",
+   "sealed": "aa35050253fa9be6fce0cd276e3deb4d1ada627b7f505f01286c4e9a1620cbf806e4a2e1e7949308b4b2966d0a092147"
+  },
+  {
+   "cipher": "aes256-cbc",
+   "key": "7786168e04849f26827f092f52481aa5480522f19b8ed64934c53ab022c8cf83",
+   "plain": "<saml:Assertion/> and more than one block",
+   "sealed": "ea42d367dbafd9949aa7888999529e44a47e290972a9c0a0fa254247e899f66a4695b847b4f49bb1f4170c83067ca77febe217ccea4e007b21cdb923e7ce0a3c"
+  }
+ ]
+}

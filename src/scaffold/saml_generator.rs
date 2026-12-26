@@ -29,6 +29,7 @@ pub fn create_saml(folder: &str) -> Result<(), String> {
         "app/models",
         "app/services",
         "app/controllers",
+        "app/middleware",
         "config",
         "db/migrations",
     ] {
@@ -42,6 +43,11 @@ pub fn create_saml(folder: &str) -> Result<(), String> {
     for (rel, contents) in [
         ("app/models/saml_identity.sl", saml::SAML_IDENTITY_MODEL),
         ("app/models/saml_assertion.sl", saml::SAML_ASSERTION_MODEL),
+        ("app/models/saml_session.sl", saml::SAML_SESSION_MODEL),
+        (
+            "app/middleware/saml_session.sl",
+            saml::SAML_SESSION_MIDDLEWARE,
+        ),
         ("app/services/saml_sso.sl", saml::SAML_SSO_SERVICE),
         ("app/controllers/saml_controller.sl", saml::SAML_CONTROLLER),
     ] {
@@ -58,6 +64,12 @@ pub fn create_saml(folder: &str) -> Result<(), String> {
         "create_saml_assertions",
         1,
         &saml::assertions_migration(),
+    )?;
+    write_migration_once(
+        app_path,
+        "create_saml_sessions",
+        2,
+        &saml::sessions_migration(),
     )?;
     append_routes_once(
         app_path,
@@ -98,6 +110,8 @@ pub fn print_saml_success_message() {
         "  \x1b[36mpersistent\x1b[0m NameID (the metadata does): an email NameID inherits its"
     );
     println!("  address reuse.");
+    println!("  Encrypted assertions and single logout need a key of the application's own:");
+    println!("  \x1b[36mSAML_SP_PRIVATE_KEY\x1b[0m + \x1b[36mSAML_SP_CERTIFICATE\x1b[0m; \x1b[36mSAML_SINGLE_LOGOUT=on\x1b[0m ends sessions both ways.");
     println!("  Docs: /docs/security/saml");
     println!();
 }

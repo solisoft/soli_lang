@@ -22,6 +22,7 @@ get("/visit", "home#visit")
 post("/gz", "home#gz")
 post("/raw", "home#raw")
 get("/query", "home#query")
+get("/sent-query", "home#sent_query")
 get("/clients", "home#clients")
 get("/mklogo", "home#mklogo")
 get("/enqueue", "home#enqueue")
@@ -81,6 +82,11 @@ const HOME: &str = r#"class HomeController < Controller
   # POST /raw
   def raw
     { "status": 200, "body": raw_body() ?? "read as files" }
+  end
+
+  # GET /sent-query
+  def sent_query
+    render_text(raw_query() ?? "none")
   end
 
   # GET /query
@@ -650,6 +656,20 @@ fn raw_body_gives_the_request_back_byte_for_byte() -> Outcome {
         .set("Content-Type", "multipart/form-data; boundary=b")
         .send_string(form)?;
     assert_eq!(answer.into_string()?, "read as files");
+    Ok(())
+}
+
+/// Not decoded and encoded again: `%2B` and `%2b` are the same text, and not
+/// the same bytes under a signature.
+#[test]
+fn raw_query_gives_the_query_back_as_it_was_sent() -> Outcome {
+    let dir = app()?;
+    let server = serve(dir.path(), &[])?;
+    for sent in ["a=%2B&b=%2b&c=+&&d", "a=1&a=2", "%C3%A9=%c3%a9"] {
+        assert_eq!(body(&server, &format!("/sent-query?{sent}"))?, sent);
+        // Whichever worker answers, it does not read the one before.
+        assert_eq!(body(&server, "/sent-query")?, "none");
+    }
     Ok(())
 }
 

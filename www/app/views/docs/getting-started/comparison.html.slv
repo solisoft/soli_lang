@@ -164,11 +164,11 @@
         (Okta, Entra ID, Google Workspace, Keycloak, ADFS), over a native
         <a href="/docs/security/saml" class="text-amber-400 hover:text-amber-300"><code>Saml</code></a> class that verifies the
         signature and refuses signature wrapping, a wrong audience or recipient, an expired assertion and a response to another
-        request. Rails, Laravel and Django reach for a gem or package here (ruby-saml, laravel-saml2, python3-saml).
+        request, reads encrypted assertions, and signs users out on both sides. Rails, Laravel and Django reach for a gem or package here (ruby-saml, laravel-saml2, python3-saml).
         <code class="text-cyan-400">soli generate scim</code> adds the other half, a
         <a href="/docs/security/scim" class="text-amber-400 hover:text-amber-300">SCIM 2.0 server</a> the directory uses to
         create and deactivate users and to manage groups, which the app maps to roles &mdash; never to administrator (Okta&rsquo;s and Entra&rsquo;s request shapes both).
-        Ceiling: one identity provider per app out of the box, RSA signatures only, no encrypted assertions, no single logout;
+        Ceiling: one identity provider per app out of the box, RSA signatures only, unsigned sign-in requests;
         one role per account, no nested groups.
     </p>
     <p class="text-gray-400 mb-8">

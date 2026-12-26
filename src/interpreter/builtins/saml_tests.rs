@@ -212,7 +212,7 @@ fn the_envelope_and_the_assertion_are_what_they_say() -> Done {
         (
             "<saml:SubjectConfirmation ",
             "<saml:EncryptedID/><saml:SubjectConfirmation ",
-            "an encrypted NameID is not supported",
+            "the <Subject> names more than one subject",
         ),
         (
             "<saml:Conditions ",
@@ -685,14 +685,15 @@ fn what_a_response_is_held_to_is_read_by_type() -> Done {
         let err = expected(option.clone()).err().ok_or("it was accepted")?;
         assert!(err.contains(why), "{option}: {err}");
     }
-    assert_eq!(expected(json!({"clock_skew": 600}))?.clock_skew, 600);
-    assert_eq!(expected(json!({"clock_skew": 0}))?.clock_skew, 0);
-    let plain = expected(json!({"clock_skew": null, "allow_sha1": false}))?;
+    let trust = |more: Json| expected(more).map(|expected| expected.trust);
+    assert_eq!(trust(json!({"clock_skew": 600}))?.clock_skew, 600);
+    assert_eq!(trust(json!({"clock_skew": 0}))?.clock_skew, 0);
+    let plain = trust(json!({"clock_skew": null, "allow_sha1": false}))?;
     assert_eq!(plain.clock_skew, 120);
     assert!(!plain.allow_sha1 && !plain.require_valid_certificate);
-    assert!(expected(json!({"allow_sha1": true}))?.allow_sha1);
+    assert!(trust(json!({"allow_sha1": true}))?.allow_sha1);
     // Both keys of the hash are read.
-    assert_eq!(expected(json!({"certificates": IDP_CERT}))?.keys.len(), 2);
+    assert_eq!(trust(json!({"certificates": IDP_CERT}))?.keys.len(), 2);
     Ok(())
 }
 
@@ -704,7 +705,7 @@ fn without_a_clock_of_its_own_a_response_is_held_to_this_one() -> Done {
             .as_secs() as i64)
     };
     let before = real()?;
-    let now = expected(json!({"now": null}))?.now;
+    let now = expected(json!({"now": null}))?.trust.now;
     assert!((before..=real()?).contains(&now), "{now}");
     Ok(())
 }
@@ -833,9 +834,64 @@ fn metadata_names_one_provider_with_what_it_takes() -> Done {
     }
 
     let ours = metadata(&json!({"sp_entity_id": SP, "acs_url": ACS, "name_id_format": "urn:f"}))?;
-    assert!(ours
-        .as_str()
-        .is_some_and(|xml| xml.contains("<md:NameIDFormat>urn:f<")));
+    let ours = ours.as_str().unwrap_or_default();
+    assert!(ours.contains("<md:NameIDFormat>urn:f<"));
+    // Neither is offered unless it was asked for.
+    assert!(!ours.contains("KeyDescriptor") && !ours.contains("SingleLogoutService"));
+    Ok(())
+}
+
+#[test]
+fn metadata_says_where_a_logout_goes() -> Done {
+    let read = parse_metadata(&provider(|xml| xml))?;
+    assert_eq!(read["slo_url"], json!(null));
+    assert_eq!(read["slo_response_url"], json!(null));
+
+    let with = |services: &str| {
+        parse_metadata(&provider(|xml| {
+            xml.replacen(
+                "<md:SingleSignOnService",
+                &format!("{services}<md:SingleSignOnService"),
+                1,
+            )
+        }))
+    };
+    let service = |binding: &str, more: &str| {
+        format!("<md:SingleLogoutService Binding=\"{binding}\" {more}/>")
+    };
+    let posted = service(BINDING_POST, "Location=\"https://idp.test/post\"");
+    assert_eq!(with(&posted)?["slo_url"], json!(null));
+    let redirected = service(BINDING_REDIRECT, "Location=\"https://idp.test/out\"");
+    let read = with(&format!("{posted}{redirected}"))?;
+    assert_eq!(read["slo_url"], json!("https://idp.test/out"));
+    assert_eq!(read["slo_response_url"], json!("https://idp.test/out"));
+    let split = service(
+        BINDING_REDIRECT,
+        "Location=\"https://idp.test/out\" ResponseLocation=\"https://idp.test/done\"",
+    );
+    let read = with(&split)?;
+    assert_eq!(read["slo_url"], json!("https://idp.test/out"));
+    assert_eq!(read["slo_response_url"], json!("https://idp.test/done"));
+
+    let slo = "https://app.test/saml/slo?a=1&b=2";
+    let ours = metadata(&json!({"sp_entity_id": SP, "acs_url": ACS, "slo_url": slo}))?;
+    let ours = ours.as_str().unwrap_or_default();
+    let document = parse_document(ours)?;
+    let descriptor = Scoped::root(&document).only(MD_NS, "SPSSODescriptor")?;
+    let offered: Vec<_> = descriptor
+        .named(MD_NS, "SingleLogoutService")
+        .iter()
+        .map(|service| (service.attr("Binding"), service.attr("Location")))
+        .collect();
+    assert_eq!(
+        offered,
+        [
+            (Some(BINDING_REDIRECT), Some(slo)),
+            (Some(BINDING_POST), Some(slo))
+        ]
+    );
+    let bad = json!({"sp_entity_id": SP, "acs_url": ACS, "slo_url": "/saml/slo"});
+    refused(metadata(&bad), "slo_url must be an http(s) URL");
     Ok(())
 }
 
@@ -869,6 +925,32 @@ fn the_class_reads_its_arguments() -> Done {
     assert_eq!(read["entity_id"], json!(IDP));
     let ours = call("metadata", &[json!({"sp_entity_id": SP, "acs_url": ACS})])?;
     assert!(ours.as_str().is_some_and(|xml| xml.contains(SP)));
+
+    let sent = json!({
+        "idp_slo_url": ACS, "sp_entity_id": IDP, "private_key": IDP_KEY, "name_id": "ada",
+        "in_response_to": "_req1",
+    });
+    let mut held_out = held.clone();
+    held_out["now"] = json!(unix_now());
+    held_out["binding"] = json!("redirect");
+    held_out["slo_url"] = json!(ACS);
+    for (send, verify, read) in [
+        ("logout_request", "verify_logout_request", "name_id"),
+        (
+            "logout_response",
+            "verify_logout_response",
+            "in_response_to",
+        ),
+    ] {
+        let message = call(send, std::slice::from_ref(&sent))?;
+        let query = message["url"].as_str().and_then(|url| url.split_once('?'));
+        let query = query.ok_or("no query")?.1;
+        let verified = call(verify, &[json!(query), held_out.clone()])?;
+        assert!(verified[read].is_string(), "{verified}");
+        let error = call(verify, &[json!(query), held.clone()]).err();
+        let why = format!("Saml.{verify}(): binding is required");
+        assert_eq!(error, Some(why));
+    }
 
     for (method, args, why) in [
         (

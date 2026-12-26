@@ -80,7 +80,8 @@ pub(super) fn reset_worker_thread_locals(dev_mode: bool) {
 /// - the request and headers views read: a view rendered from the next
 ///   request's middleware saw the previous visitor's cookies and path, and
 ///   `redirect(:back)` sent them to the previous visitor's referer;
-/// - the body `raw_body()` answers: a socket event would read a visitor's;
+/// - the body `raw_body()` answers and the query `raw_query()` does: a socket
+///   event would read a visitor's;
 /// - the action name: `authorize(record)` in middleware checked the policy of
 ///   the previous request's action;
 /// - the `req`/`params`/`session`/`cookies`/`headers` view helpers read: a
@@ -99,6 +100,7 @@ pub(super) fn forget_unfinished_request() {
 
     server::take_fast_path_response();
     server::set_raw_body(None);
+    server::set_raw_query(None);
     template::clear_current_request();
     template::clear_current_headers();
     template::clear_helper_request_context();
@@ -137,6 +139,7 @@ pub(super) fn release_bindings(
     template::clear_current_headers();
     template::clear_helper_request_context();
     crate::interpreter::builtins::server::set_raw_body(None);
+    crate::interpreter::builtins::server::set_raw_query(None);
     crate::interpreter::taint::clear_request_values();
 }
 

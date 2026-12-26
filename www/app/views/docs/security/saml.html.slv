@@ -35,12 +35,15 @@ soli generate saml</code></pre>
                 </thead>
                 <tbody class="divide-y divide-white/10 text-gray-400">
                     <tr><td class="py-3 px-4"><code>app/services/saml_sso.sl</code></td><td class="py-3 px-4"><code>SamlSso</code>: where the identity provider is, the request in flight, which account an assertion maps to</td></tr>
-                    <tr><td class="py-3 px-4"><code>app/controllers/saml_controller.sl</code></td><td class="py-3 px-4"><code>GET /saml/login</code>, <code>POST /saml/acs</code>, <code>GET /saml/metadata</code></td></tr>
+                    <tr><td class="py-3 px-4"><code>app/controllers/saml_controller.sl</code></td><td class="py-3 px-4"><code>GET /saml/login</code>, <code>POST /saml/acs</code>, <code>GET /saml/metadata</code>, and <code>/saml/slo</code> for <a href="#single-logout" class="text-amber-400 hover:text-amber-300">single logout</a></td></tr>
                     <tr><td class="py-3 px-4"><code>app/models/saml_identity.sl</code></td><td class="py-3 px-4"><code>SamlIdentity</code>: the link between a <code>User</code> and <code>(issuer, NameID)</code></td></tr>
                     <tr><td class="py-3 px-4"><code>app/models/saml_assertion.sl</code></td><td class="py-3 px-4"><code>SamlAssertion</code>: the assertions that already signed someone in, kept until they expire</td></tr>
+                    <tr><td class="py-3 px-4"><code>app/models/saml_session.sl</code></td><td class="py-3 px-4"><code>SamlSession</code>: the sessions SAML opened, while single logout is on</td></tr>
+                    <tr><td class="py-3 px-4"><code>app/middleware/saml_session.sl</code></td><td class="py-3 px-4">Closes a session whose <code>SamlSession</code> is gone</td></tr>
                     <tr><td class="py-3 px-4"><code>db/migrations/…_create_saml_identities.sl</code></td><td class="py-3 px-4">Unique indexes on <code>(issuer, name_id)</code> and on <code>(user_id, issuer)</code> &mdash; one identity per account at each IdP</td></tr>
                     <tr><td class="py-3 px-4"><code>db/migrations/…_create_saml_assertions.sl</code></td><td class="py-3 px-4">Index on <code>expires_at</code></td></tr>
-                    <tr><td class="py-3 px-4"><code>config/routes.sl</code></td><td class="py-3 px-4">The three routes, and <code>skip_csrf("/saml/acs")</code></td></tr>
+                    <tr><td class="py-3 px-4"><code>db/migrations/…_create_saml_sessions.sl</code></td><td class="py-3 px-4">Indexes on <code>(issuer, name_id)</code>, <code>user_id</code> and <code>expires_at</code></td></tr>
+                    <tr><td class="py-3 px-4"><code>config/routes.sl</code></td><td class="py-3 px-4">The routes, and <code>skip_csrf</code> for <code>/saml/acs</code> and <code>/saml/slo</code></td></tr>
                 </tbody>
             </table>
         </div>
@@ -67,6 +70,7 @@ soli generate saml</code></pre>
                 <tbody class="divide-y divide-white/10 text-gray-400">
                     <tr><td class="py-3 px-4"><code>SAML_IDP_METADATA_FILE</code></td><td class="py-3 px-4">Path to the IdP&rsquo;s metadata XML, inside the app (the server reads no file outside it)</td></tr>
                     <tr><td class="py-3 px-4"><code>SAML_IDP_ENTITY_ID</code>, <code>SAML_IDP_SSO_URL</code>, <code>SAML_IDP_CERTIFICATE</code></td><td class="py-3 px-4">Or its three values: entity id, single sign-on URL (HTTP-Redirect binding), signing certificate (PEM; <code>\n</code> for newlines)</td></tr>
+                    <tr><td class="py-3 px-4"><code>SAML_IDP_SLO_URL</code></td><td class="py-3 px-4">With the three values, for <a href="#single-logout" class="text-amber-400 hover:text-amber-300">single logout</a>: the IdP&rsquo;s single logout URL (HTTP-Redirect binding). A metadata file already names it</td></tr>
                 </tbody>
             </table>
         </div>
@@ -113,8 +117,50 @@ soli generate saml</code></pre>
     </section>
 
     <section>
-        <h2 id="flow" class="flex items-center gap-3 text-2xl font-bold text-white mb-6 scroll-mt-20">
+        <h2 id="own-key" class="flex items-center gap-3 text-2xl font-bold text-white mb-6 scroll-mt-20">
             <span class="flex items-center justify-center w-8 h-8 rounded-full bg-amber-500/20 text-amber-400 text-sm border border-amber-500/30">3</span>
+            The application&rsquo;s own key
+        </h2>
+        <p class="text-gray-400 my-4">Encrypted assertions and single logout need an RSA key of the application&rsquo;s own (2048 bits or more) and its certificate. Self-signed will do: the identity provider takes it from the metadata, not from an authority.</p>
+        <pre data-filename="Terminal"><code class="language-bash text-sm">openssl req -x509 -newkey rsa:3072 -nodes -keyout sp.key -out sp.crt \
+  -days 3650 -subj "/CN=app.example.com"</code></pre>
+        <div class="mt-4"></div>
+        <div class="overflow-x-auto rounded-xl border border-white/10 mb-4">
+            <table class="w-full text-sm text-left">
+                <thead class="bg-white/5 text-gray-300">
+                    <tr><th class="py-3 px-4 font-semibold">Variable</th><th class="py-3 px-4 font-semibold">What it holds</th></tr>
+                </thead>
+                <tbody class="divide-y divide-white/10 text-gray-400">
+                        <tr><td class="py-3 px-4"><code>SAML_SP_PRIVATE_KEY</code></td><td class="py-3 px-4">The key (PEM; <code>\n</code> for newlines). A secret: it reads what was encrypted for this application, and signs its logout messages</td></tr>
+                        <tr><td class="py-3 px-4"><code>SAML_SP_CERTIFICATE</code></td><td class="py-3 px-4">Its certificate, published at <code>/saml/metadata</code></td></tr>
+                        <tr><td class="py-3 px-4"><code>SAML_SP_OLD_PRIVATE_KEY</code></td><td class="py-3 px-4">The key it replaces, still read with</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <p class="text-gray-400 my-4">To change the key, set the new pair, move the old key to <code>SAML_SP_OLD_PRIVATE_KEY</code>, give the IdP <code>/saml/metadata</code> again, and remove the old key once it encrypts for the new one.</p>
+        <h3 id="encrypted-assertions" class="text-xl font-semibold text-white mt-8 mb-3 scroll-mt-20">Encrypted assertions</h3>
+        <p class="text-gray-400 my-4">With the key set there is nothing else to turn on: <code>/saml/metadata</code> carries the certificate, and an <code>EncryptedAssertion</code> or an <code>EncryptedID</code> is read with the key. Plain assertions are still accepted.</p>
+        <ul class="list-disc pl-6 space-y-3 text-gray-400">
+            <li><strong class="text-white">Content:</strong> AES-128, 192 or 256, in GCM or CBC. Prefer GCM where the IdP offers it: CBC does not detect a change to what it seals. Entra ID encrypts with AES-256-CBC.</li>
+            <li><strong class="text-white">Key transport:</strong> RSA-OAEP. RSA 1.5 (<code>rsa-1_5</code>) is refused by name, because accepting it would let an attacker read sealed messages one guess at a time. At an IdP that offers both, choose OAEP.</li>
+        </ul>
+        <p class="text-gray-400 my-4"><strong class="text-white">The IdP still has to sign.</strong> Anyone who has the certificate can encrypt for the application, so encryption says nothing about who wrote the assertion: a signature is required inside it or on the response, as without encryption.</p>
+        <h3 id="single-logout" class="text-xl font-semibold text-white mt-8 mb-3 scroll-mt-20">Single logout</h3>
+        <p class="text-gray-400 my-4">With <code class="text-amber-300">SAML_SINGLE_LOGOUT=on</code>, signing out in one place signs out in the other. It is off unless set, and needs <code>SAML_SP_PRIVATE_KEY</code>.</p>
+        <ol class="list-decimal pl-6 space-y-3 text-gray-400">
+            <li>Set <code>SAML_SINGLE_LOGOUT=on</code>, the key and its certificate, and run <code>soli db:migrate up</code>.</li>
+            <li>Give the IdP <code>/saml/metadata</code> again: it now names <code>APP_BASE_URL/saml/slo</code>, for the HTTP-Redirect and HTTP-POST bindings.</li>
+            <li>With <code>SAML_IDP_METADATA_FILE</code>, the file must hold the IdP&rsquo;s <code>SingleLogoutService</code>. Without it, set <code>SAML_IDP_SLO_URL</code>.</li>
+        </ol>
+        <p class="text-gray-400 my-4"><strong class="text-white">Signing out here.</strong> <code>DELETE /logout</code> ends the session at once, then sends the browser to the IdP with a signed <code>LogoutRequest</code>. The IdP sends it back to <code>/saml/slo</code>, which goes to the sign-in page. If the answer is missing, refused or partial, the page says that the IdP did not confirm. When the request cannot be built, the session here still ends and the reason is logged. Only this browser&rsquo;s session ends here: the user&rsquo;s other sessions are the IdP&rsquo;s to end. If your Content-Security-Policy has a <code>form-action</code>, add the IdP&rsquo;s origin to it: the sign-out form is redirected there.</p>
+        <p class="text-gray-400 my-4"><strong class="text-white">Signing out at the IdP.</strong> It sends a signed <code>LogoutRequest</code> to <code>/saml/slo</code>. The sessions it names end &mdash; all of that user&rsquo;s if it names none &mdash; and the browser goes back to the IdP with a signed <code>LogoutResponse</code>. The request often comes without the session cookie, so sessions are found through <code>SamlSession</code> and closed at their next request, by <code>app/middleware/saml_session.sl</code>.</p>
+        <p class="text-gray-400 my-4">Sessions opened before single logout was on have no <code>SamlSession</code>: they end as before, at <code>SAML_SESSION_TTL</code>. A user removed at the IdP is not always signed out of it, so keep that limit, or <a href="/docs/security/scim" class="text-amber-400 hover:text-amber-300">SCIM</a>.</p>
+        <p class="text-gray-400 my-4"><strong class="text-white">An app generated before</strong> needs three edits next to the new files: <code>_single_logout_url</code> and its call in <code>SessionsController#destroy</code>, the <code>Session.delete("saml_session")</code> line of <code>auth_open_session</code>, and <code>["SamlSession", "user_id"]</code> in <code>USER_CREDENTIAL_MODELS</code>. Copy them from a freshly generated app.</p>
+    </section>
+
+    <section>
+        <h2 id="flow" class="flex items-center gap-3 text-2xl font-bold text-white mb-6 scroll-mt-20">
+            <span class="flex items-center justify-center w-8 h-8 rounded-full bg-amber-500/20 text-amber-400 text-sm border border-amber-500/30">4</span>
             How a sign-in runs
         </h2>
         <ol class="list-decimal pl-6 space-y-3 text-gray-400 mb-4">
@@ -187,7 +233,7 @@ soli generate saml</code></pre>
 
     <section>
         <h2 id="verified" class="flex items-center gap-3 text-2xl font-bold text-white mb-6 scroll-mt-20">
-            <span class="flex items-center justify-center w-8 h-8 rounded-full bg-amber-500/20 text-amber-400 text-sm border border-amber-500/30">4</span>
+            <span class="flex items-center justify-center w-8 h-8 rounded-full bg-amber-500/20 text-amber-400 text-sm border border-amber-500/30">5</span>
             What is verified
         </h2>
         <p class="text-gray-400 mb-4"><code class="text-amber-300">Saml.verify_response</code> raises unless all of this holds:</p>
@@ -215,7 +261,7 @@ soli generate saml</code></pre>
 
     <section>
         <h2 id="class" class="flex items-center gap-3 text-2xl font-bold text-white mb-6 scroll-mt-20">
-            <span class="flex items-center justify-center w-8 h-8 rounded-full bg-amber-500/20 text-amber-400 text-sm border border-amber-500/30">5</span>
+            <span class="flex items-center justify-center w-8 h-8 rounded-full bg-amber-500/20 text-amber-400 text-sm border border-amber-500/30">6</span>
             The Saml class
         </h2>
         <p class="text-gray-400 mb-4">
@@ -253,6 +299,7 @@ request["xml"]   # the &lt;samlp:AuthnRequest&gt;</code></pre>
                     <tr><td class="py-3 px-4"><code>attributes</code></td><td class="py-3 px-4"><code>{name: [values]}</code> &mdash; always arrays</td></tr>
                     <tr><td class="py-3 px-4"><code>issuer</code></td><td class="py-3 px-4">The identity provider&rsquo;s entity id</td></tr>
                     <tr><td class="py-3 px-4"><code>session_index</code>, <code>session_expires_at</code></td><td class="py-3 px-4">The IdP session (<code>nil</code> when not stated; times are Unix seconds)</td></tr>
+                    <tr><td class="py-3 px-4"><code>encrypted</code></td><td class="py-3 px-4">Whether the assertion came encrypted</td></tr>
                     <tr><td class="py-3 px-4"><code>authn_context</code></td><td class="py-3 px-4">The <code>AuthnContextClassRef</code></td></tr>
                     <tr><td class="py-3 px-4"><code>assertion_id</code>, <code>in_response_to</code></td><td class="py-3 px-4">Ids</td></tr>
                     <tr><td class="py-3 px-4"><code>response_id</code></td><td class="py-3 px-4">The response&rsquo;s id &mdash; <code>nil</code> when only the assertion is signed, since nothing vouches for it then</td></tr>
@@ -263,7 +310,7 @@ request["xml"]   # the &lt;samlp:AuthnRequest&gt;</code></pre>
             </table>
         </div>
         <p class="text-gray-400 mb-4">
-            Other <code>expected</code> keys: <code>allow_unsolicited</code>, <code>any_issuer</code> (skip the
+            Other <code>expected</code> keys: <code>private_key</code> or <code>private_keys</code> (up to four PEM keys, to read an encrypted assertion with), <code>allow_unsolicited</code>, <code>any_issuer</code> (skip the
             <code>Issuer</code> check when <code>idp_entity_id</code> is not given), <code>clock_skew</code>,
             <code>allow_sha1</code> (SHA-1 signatures are refused otherwise), <code>require_valid_certificate</code> (refuse a signature made with a certificate outside its validity period &mdash; off by default, because SAML treats the certificate as a key container and identity providers do sign with expired ones; the result reports it either way), <code>now</code> (Unix seconds, for specs).
             Listing several certificates accepts any of them &mdash; that is how an IdP&rsquo;s certificate is rotated without
@@ -275,14 +322,58 @@ request["xml"]   # the &lt;samlp:AuthnRequest&gt;</code></pre>
         </p>
 
         <h3 id="metadata" class="text-xl font-semibold text-white mt-8 mb-3">Saml.metadata(options)</h3>
-        <p class="text-gray-400 mb-4">The service provider&rsquo;s metadata XML, from <code>sp_entity_id</code> and <code>acs_url</code>. <code>name_id_format</code> defaults to <code>emailAddress</code>; the generated <code>SamlSso.metadata</code> passes <code>persistent</code> (see <a href="#setup" class="text-amber-400 hover:text-amber-300">Setup</a>).</p>
+        <p class="text-gray-400 mb-4">The service provider&rsquo;s metadata XML, from <code>sp_entity_id</code> and <code>acs_url</code>. <code>name_id_format</code> defaults to <code>emailAddress</code>; the generated <code>SamlSso.metadata</code> passes <code>persistent</code> (see <a href="#setup" class="text-amber-400 hover:text-amber-300">Setup</a>). <code>certificate</code> (or <code>certificates</code>) publishes the application&rsquo;s own, for encryption and for its logout messages. <code>slo_url</code> announces single logout.</p>
 
         <h3 id="parse-metadata" class="text-xl font-semibold text-white mt-8 mb-3">Saml.parse_metadata(xml)</h3>
         <pre data-filename="Soli"><code class="language-soli text-sm">idp = Saml.parse_metadata(File.read("idp-metadata.xml"))
-idp["entity_id"]      # "https://idp.example.com/metadata"
-idp["sso_url"]        # the HTTP-Redirect SingleSignOnService
-idp["certificates"]   # signing certificates, PEM</code></pre>
+idp["entity_id"]         # "https://idp.example.com/metadata"
+idp["sso_url"]           # the HTTP-Redirect SingleSignOnService
+idp["certificates"]      # signing certificates, PEM
+idp["slo_url"]           # the HTTP-Redirect SingleLogoutService, or nil
+idp["slo_response_url"]  # where answers go: its ResponseLocation, or the same</code></pre>
         <p class="text-gray-400 my-4">The metadata&rsquo;s own signature is not checked: read it from a file you were given or an <code>https://</code> URL you trust.</p>
+
+        <h3 id="logout-request" class="text-xl font-semibold text-white mt-8 mb-3 scroll-mt-20">Saml.logout_request(options)</h3>
+        <pre data-filename="Soli"><code class="language-soli text-sm">request = Saml.logout_request({
+  "idp_slo_url": idp["slo_url"],
+  "sp_entity_id": "https://app.example.com/saml/metadata",
+  "private_key": getenv("SAML_SP_PRIVATE_KEY"),
+  "name_id": assertion["name_id"],
+  "name_id_format": assertion["name_id_format"],
+  "session_index": assertion["session_index"]
+})
+request["id"]    # keep it; the answer must name it
+request["url"]   # redirect the browser here</code></pre>
+        <p class="text-gray-400 my-4">Signed with RSA-SHA256, HTTP-Redirect binding. Other options: <code>name_qualifier</code>, <code>sp_name_qualifier</code>, <code>session_indexes</code>, <code>relay_state</code>. Send back the NameID as the assertion gave it, qualifiers included.</p>
+
+        <h3 id="logout-response" class="text-xl font-semibold text-white mt-8 mb-3 scroll-mt-20">Saml.logout_response(options)</h3>
+        <p class="text-gray-400 my-4">The answer to the IdP&rsquo;s request, always <code>Success</code>: <code>idp_slo_url</code>, <code>sp_entity_id</code>, <code>private_key</code>, <code>in_response_to</code> (the request&rsquo;s <code>id</code>) and <code>relay_state</code> (returned as it came). Returns <code>id</code>, <code>url</code> and <code>xml</code>.</p>
+
+        <h3 id="verify-logout-request" class="text-xl font-semibold text-white mt-8 mb-3 scroll-mt-20">Saml.verify_logout_request(message, expected)</h3>
+        <pre data-filename="Soli"><code class="language-soli text-sm">request = Saml.verify_logout_request(raw_query(), {
+  "binding": "redirect",
+  "certificates": idp["certificates"],
+  "idp_entity_id": idp["entity_id"],
+  "slo_url": "https://app.example.com/saml/slo"
+})
+request["name_id"]           # whose sessions to end
+request["session_indexes"]   # which ones; empty: all of them</code></pre>
+        <div class="mt-4"></div>
+        <div class="overflow-x-auto rounded-xl border border-white/10 mb-4">
+            <table class="w-full text-sm text-left">
+                <thead class="bg-white/5 text-gray-300">
+                    <tr><th class="py-3 px-4 font-semibold"><code>binding</code></th><th class="py-3 px-4 font-semibold"><code>message</code></th></tr>
+                </thead>
+                <tbody class="divide-y divide-white/10 text-gray-400">
+                        <tr><td class="py-3 px-4"><code>"redirect"</code></td><td class="py-3 px-4"><a href="/docs/core-concepts/request-params#raw-query" class="text-amber-400 hover:text-amber-300"><code>raw_query()</code></a>: the signature is over the query exactly as it was sent</td></tr>
+                        <tr><td class="py-3 px-4"><code>"post"</code></td><td class="py-3 px-4"><code>params["SAMLRequest"]</code>: the signature is inside the message</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <p class="text-gray-400 my-4">Also returns <code>id</code>, <code>issuer</code>, <code>name_id_format</code>, <code>name_qualifier</code>, <code>sp_name_qualifier</code> and <code>relay_state</code> (<code>nil</code> for a posted message: its <code>RelayState</code> is a form field of its own, <code>params["RelayState"]</code>, and nothing signs it). A request must be signed, be addressed to <code>slo_url</code> when it names a <code>Destination</code>, and be less than five minutes old. <code>private_keys</code>, <code>any_issuer</code>, <code>clock_skew</code>, <code>allow_sha1</code>, <code>require_valid_certificate</code> and <code>now</code> work as in <code>verify_response</code>.</p>
+
+        <h3 id="verify-logout-response" class="text-xl font-semibold text-white mt-8 mb-3 scroll-mt-20">Saml.verify_logout_response(message, expected)</h3>
+        <p class="text-gray-400 my-4">The same, for the IdP&rsquo;s answer: <code>expected</code> also takes <code>request_id</code>, and the message is <code>raw_query()</code> or <code>params["SAMLResponse"]</code>. Raises unless the IdP says it succeeded. <code>partial</code> is <code>true</code> when it could not end every session it knew of.</p>
 
         <h3 id="test-response" class="text-xl font-semibold text-white mt-8 mb-3">Saml.test_response(options)</h3>
         <p class="text-gray-400 mb-4">
@@ -299,19 +390,20 @@ idp["certificates"]   # signing certificates, PEM</code></pre>
   "request_id": request_id,
   "attributes": {"groups": ["admin", "staff"]}
 })</code></pre>
-        <p class="text-gray-400 my-4">Options: <code>sign</code> (<code>"assertion"</code> by default, <code>"response"</code>, <code>"both"</code>, <code>"none"</code>), <code>name_id_format</code>, <code>session_index</code>, <code>status</code>, <code>now</code>, <code>lifetime</code> (seconds, 300), <code>response_id</code>, <code>assertion_id</code>.</p>
+        <p class="text-gray-400 my-4">Options: <code>sign</code> (<code>"assertion"</code> by default, <code>"response"</code>, <code>"both"</code>, <code>"none"</code>), <code>name_id_format</code>, <code>session_index</code>, <code>status</code>, <code>now</code>, <code>lifetime</code> (seconds, 300), <code>response_id</code>, <code>assertion_id</code>, <code>encryption_certificate</code> (encrypts the assertion for that certificate&rsquo;s key) and <code>encryption</code> (<code>"aes256-gcm"</code> by default, or <code>aes192-gcm</code>, <code>aes128-gcm</code>, <code>aes256-cbc</code>, <code>aes192-cbc</code>, <code>aes128-cbc</code>).</p>
+        <p class="text-gray-400 my-4">For a logout, <code>Saml.logout_request</code> and <code>Saml.logout_response</code> play the identity provider as well: give them its key, its entity id as <code>sp_entity_id</code> and your <code>/saml/slo</code> as <code>idp_slo_url</code>.</p>
     </section>
 
     <section>
         <h2 id="limits" class="flex items-center gap-3 text-2xl font-bold text-white mb-6 scroll-mt-20">
-            <span class="flex items-center justify-center w-8 h-8 rounded-full bg-amber-500/20 text-amber-400 text-sm border border-amber-500/30">6</span>
+            <span class="flex items-center justify-center w-8 h-8 rounded-full bg-amber-500/20 text-amber-400 text-sm border border-amber-500/30">7</span>
             Limits
         </h2>
         <ul class="list-disc pl-6 space-y-3 text-gray-400">
             <li><strong class="text-white">One identity provider per application.</strong> For one per customer, make <code>SamlSso.identity_provider</code> read it from the tenant instead of the environment &mdash; and scope the accounts per tenant too (a database per tenant, or a tenant key on <code>User</code> and <code>SamlIdentity</code> that <code>user_for</code> filters on). Keep <code>SAML_LINK_EXISTING</code> off there: each customer&rsquo;s IdP asserts whatever addresses its own administrator types, so linking by email would let one tenant&rsquo;s IdP sign in to another tenant&rsquo;s accounts.</li>
-            <li><strong class="text-white">Not supported, and refused by name:</strong> encrypted assertions and <code>EncryptedID</code> (turn assertion encryption off at the IdP), ECDSA and RSA-PSS signatures, SHA-384, inclusive canonicalization. <code>SignatureMethod</code> takes only <code>rsa-sha256</code>/<code>rsa-sha512</code> (and <code>rsa-sha1</code> with <code>allow_sha1</code>), <code>DigestMethod</code> only <code>sha256</code>/<code>sha512</code> (and <code>sha1</code>, also only with <code>allow_sha1</code>).</li>
-            <li><strong class="text-white">Requests are not signed</strong>, and the HTTP-POST binding is not offered for them. Most identity providers accept unsigned requests.</li>
-            <li><strong class="text-white">No single logout.</strong> Signing out of the application does not sign out of the identity provider, and the reverse. A SAML session here ends after <code>SAML_SESSION_TTL</code> instead.</li>
+            <li><strong class="text-white">Not supported, and refused by name:</strong> RSA 1.5 key transport for encrypted assertions, ECDSA and RSA-PSS signatures, SHA-384 signatures, inclusive canonicalization. <code>SignatureMethod</code> takes only <code>rsa-sha256</code>/<code>rsa-sha512</code> (and <code>rsa-sha1</code> with <code>allow_sha1</code>), <code>DigestMethod</code> only <code>sha256</code>/<code>sha512</code> (and <code>sha1</code>, also only with <code>allow_sha1</code>).</li>
+            <li><strong class="text-white">Sign-in requests are not signed</strong>, and the HTTP-POST binding is not offered for them. Most identity providers accept unsigned requests. Logout messages are always signed.</li>
+            <li><strong class="text-white">Single logout goes through the browser.</strong> The SOAP binding, where the IdP calls the application from its server, is not offered.</li>
             <li><strong class="text-white">No account deprovisioning.</strong> A user removed at the IdP can no longer sign in through it, and an <code>sso_only</code> account has no other way in; but the account and its open sessions remain &mdash; that is what <a href="/docs/security/scim" class="text-amber-400 hover:text-amber-300">SCIM</a> is for.</li>
             <li><strong class="text-white">Attributes are not mapped to roles.</strong> <code>assertion["attributes"]</code> is there in <code>SamlSso.user_for</code> if you want to.</li>
         </ul>

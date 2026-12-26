@@ -539,7 +539,8 @@ async fn handle_replay(id: &str, request_tx: &WorkerSender) -> Response<Response
         query: raw.query,
         headers: raw.headers,
         body: raw.body.into(),
-        // The dev store keeps the text only.
+        // The dev store keeps the decoded pairs and the text only.
+        raw_query: None,
         raw_body: None,
         // Dev-tool replay of a stashed request: the body is already resident
         // in the dev store, so it claims no new budget.

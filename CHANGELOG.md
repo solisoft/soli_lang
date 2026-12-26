@@ -2,7 +2,14 @@
 
 ## [Unreleased]
 
-Models on real tables get their batches, their filtered relations and, on MySQL, their timestamps. Every request costs less, and lists on SQLite tables answer twice as fast.
+Models on real tables get their batches, their filtered relations and, on MySQL, their timestamps. Every request costs less, and lists on SQLite tables answer twice as fast. SAML sign-in reads encrypted assertions and signs users out on both sides.
+
+### SAML
+
+- **SAML sign-in reads encrypted assertions.** An identity provider set to encrypt was refused by name. `soli generate saml` now reads an `EncryptedAssertion` or an `EncryptedID` with the application's own key, set in `SAML_SP_PRIVATE_KEY`, and publishes its certificate at `/saml/metadata`. AES in GCM or CBC, with RSA-OAEP. RSA 1.5 stays refused, and the identity provider still has to sign. [Encrypted assertions](https://soli.solisoft.net/docs/security/saml#encrypted-assertions)
+- **Signing out reaches the identity provider, and the reverse.** With `SAML_SINGLE_LOGOUT=on`, `DELETE /logout` ends the session here, then the one at the identity provider. A user who signs out there loses the sessions opened here, on every browser it names. Off unless set. An app generated before needs three edits, listed in the guide. [Single logout](https://soli.solisoft.net/docs/security/saml#single-logout)
+- **`Saml` builds and verifies logout messages.** `logout_request`, `logout_response`, `verify_logout_request` and `verify_logout_response` work without the generated files too. `verify_response` takes `private_keys`, and `test_response` takes `encryption_certificate`, so that a spec can sign in with an encrypted assertion. [The `Saml` class](https://soli.solisoft.net/docs/security/saml#class)
+- **`raw_query()` answers the query string as it was sent.** For a signature made over the query, which decoding and encoding again can break. [raw_query()](https://soli.solisoft.net/docs/core-concepts/request-params#raw-query)
 
 ### Fixes
 
