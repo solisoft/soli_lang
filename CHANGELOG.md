@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-Models on real tables get their batches, their filtered relations and, on MySQL, their timestamps. Every request costs less, and lists on SQLite tables answer twice as fast.
+Models on real tables get their batches, their filtered relations and, on MySQL, their timestamps. Every request costs less, large pages behind a `before_action` are served up to three times as fast, and lists on SQLite tables answer twice as fast.
 
 ### Fixes
 
@@ -17,6 +17,7 @@ Models on real tables get their batches, their filtered relations and, on MySQL,
 
 - **Lists on SQLite tables answer faster.** On a `table "…"` model, `Post.order("id", "desc").limit(50)` answers twice as many requests per second as JSON, and 1.8 times as many in an HTML page (one core, 50 rows of six columns). Records are built straight from the row. Nothing to change in the app. [SQLite specifics](https://soli.solisoft.net/docs/database/multi-database#sqlite)
 - **SQLite prepares a limited query once.** A query with a `limit` was prepared again each time it ran, though its statement was cached. Lists, `.first` and lookups by key now keep it. A query that filters on another column is still prepared each time. [SQLite specifics](https://soli.solisoft.net/docs/database/multi-database#sqlite)
+- **Large pages behind a `before_action` are served up to three times as fast.** After each action of a controller with a hook, Soli copied the whole response for an `after_action` to change, even when there was none. It now does so only when one applies to the action. A 420 KB page sent compressed answers 66,000 requests per second instead of 22,000 (four cores, SoliDB). The gain is largest on Linux x86-64, where the released binaries since 3.7.3 made that copy one byte at a time. A page of a few KB gains little. [Lifecycle hooks](https://soli.solisoft.net/docs/core-concepts/controllers#lifecycle-hooks)
 - **Every request costs less.** An action that answers a short text serves 15 to 20 % more requests per second, and one that reads a row by its key 17 % more (SQLite, one to four cores). The work kept for rare requests, such as the pages under `/__soli`, no longer weighs on the others. [render_text](https://soli.solisoft.net/docs/core-concepts/controllers#fn-render_text)
 - **A record that is only read is no longer copied.** What `changed?` compares a record with was copied for each row loaded, on every adapter. It is now copied before the first assignment. A list of 50 records gains 9 to 13 % as JSON. [Dirty tracking](https://soli.solisoft.net/docs/database/models#dirty-tracking)
 - **Long texts are escaped faster in views.** `<%= %>` looks for the characters to escape 16 bytes at a time: about three times as fast on a text of 120 characters with none. An HTML page of 50 records gains about 5 %. [HTML functions](https://soli.solisoft.net/docs/core-concepts/views#html-functions)

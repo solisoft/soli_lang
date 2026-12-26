@@ -127,6 +127,22 @@ impl Hash for DecimalValue {
 /// dominated the clone savings on construction-heavy workloads.)
 pub type SoliStr = ecow::EcoString;
 
+/// `text` as a [`SoliStr`], copied in one block: for a text that may be long,
+/// a page above all. `SoliStr::from` clones a long text byte by byte in a loop
+/// (`EcoVec::extend_from_slice`), and whether the compiler turns that into
+/// larger copies depends on the build. The same source gave a fast binary when
+/// the profile was trained on 32 threads and a slow one on 4: in the released
+/// 3.7.3 to 3.10.1, the loop was over half the CPU time of a large page.
+#[inline]
+pub fn copied_str(text: &str) -> SoliStr {
+    if text.len() <= SoliStr::INLINE_LIMIT {
+        return SoliStr::from(text);
+    }
+    let mut copy = SoliStr::with_capacity(text.len());
+    copy.push_str(text);
+    copy
+}
+
 /// Whether `current` is still the string `before` was read as, in O(1) for a
 /// long one. With `before` still held, a heap buffer at the same address and
 /// length cannot have changed (copy-on-write detaches on any edit). A short
@@ -6218,7 +6234,7 @@ mod sensitive_name_tests {
 
 #[cfg(test)]
 mod interpolation_format_tests {
-    use super::{build_interpolated, write_float, Value};
+    use super::{build_interpolated, copied_str, write_float, SoliStr, Value};
 
     fn via_ryu(n: f64) -> String {
         let mut out = String::new();
@@ -6284,6 +6300,22 @@ mod interpolation_format_tests {
                 let n = i as f64 / divisor;
                 assert_eq!(via_ryu(n), format!("{}", n));
             }
+        }
+    }
+
+    /// Inline up to 15 bytes, one block past that: the same string either way,
+    /// and one that a later edit of a clone leaves alone.
+    #[test]
+    fn copied_str_is_the_string_that_from_builds() {
+        for len in [0, 1, 14, 15, 16, 17, 31, 32, 33, 4096, 140_001] {
+            let text = "é".repeat(len / 2) + &"x".repeat(len % 2);
+            assert_eq!(text.len(), len);
+            let copy = copied_str(&text);
+            assert_eq!(copy.as_str(), text);
+            assert_eq!(copy, SoliStr::from(text.as_str()));
+            let mut edited = copy.clone();
+            edited.push('!');
+            assert_eq!(copy.as_str(), text);
         }
     }
 

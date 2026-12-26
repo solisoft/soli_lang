@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use web_time::Instant;
 
-use crate::interpreter::value::{SoliStr, StrKey, Value};
+use crate::interpreter::value::{copied_str, SoliStr, StrKey, Value};
 use crate::serve::{vfs_exists, vfs_read_to_string};
 use parser::parse_template;
 use std::rc::Rc;
@@ -355,7 +355,7 @@ impl TemplateCache {
             layout_name,
             data_sig,
             false,
-            SoliStr::from(body.as_str()),
+            copied_str(&body),
             SoliStr::new(),
         );
         Ok(body)
@@ -398,7 +398,7 @@ impl TemplateCache {
             return Ok(html_response(body, status));
         }
         let (body, etag) = finish_html(body);
-        let (body, etag) = (SoliStr::from(body), SoliStr::from(etag));
+        let (body, etag) = (copied_str(&body), SoliStr::from(etag));
         response_cache::put(
             template_path,
             layout_name,
@@ -1250,7 +1250,7 @@ impl TemplateCache {
 /// Create a response hash for rendered HTML content.
 pub fn html_response(body: String, status: i64) -> Value {
     let (body, etag) = finish_html(body);
-    html_response_parts(SoliStr::from(body), SoliStr::from(etag), status)
+    html_response_parts(copied_str(&body), SoliStr::from(etag), status)
 }
 
 /// The bytes an HTML page goes out as, and their ETag: the rendered body with

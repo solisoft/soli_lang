@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
 
-use crate::interpreter::value::Value;
+use crate::interpreter::value::{copied_str, Value};
 
 const RENDER_BUFFER_POOL_LIMIT: usize = 64;
 const RENDER_BUFFER_MAX_CAPACITY: usize = 256 * 1024;
@@ -54,7 +54,7 @@ pub(crate) fn recycle_include_page(page: String) {
 /// string is copied either way (`EcoString` has its own layout), so the page
 /// buffer goes back to the pool rather than to the allocator.
 pub(crate) fn page_into_value(page: String) -> Value {
-    let value = Value::String(page.as_str().into());
+    let value = Value::String(copied_str(&page));
     recycle_include_page(page);
     value
 }
