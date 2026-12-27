@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+The documentation says when fewer network threads shorten the slowest requests.
+
+### Documentation
+
+- **When to set `SOLI_NET_RUNTIMES`.** With as many workers as processors, half as many network threads can divide the wait of the slowest requests by two or more, without a loss of throughput. The shortest answers and WebSocket echoes lose about half of theirs, so the default stays at one per worker. [Fewer network threads](https://soli.solisoft.net/docs/getting-started/configuration#fewer-network-threads)
+
 ## [3.11.2] - 2026-12-27
 
 Short requests take about a quarter less work, and the processors wait less for each other. Nothing to change in the app.
