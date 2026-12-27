@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [3.11.2] - 2026-12-27
+
+Short requests take about a quarter less work, and the processors no longer wait for each other to answer them. Nothing to change in the app.
+
+### Performance
+
+- **Short requests cost less.** Under full load on 8 cores, a server answers about a quarter more of them, and about a third more with `SOLI_WORKER_IO=1` (a `GET` with two parameters, a `POST` with a short body). An answer that takes more work gains less: 1 to 8 % with a JSON list, compression, HTTPS or a database query. [Workers that read their connections](https://soli.solisoft.net/docs/getting-started/configuration#workers-that-read-their-connections)
+
+### Observability
+
+- **The log line of a worker that did not answer in time loses `elapsed_ms`.** It counted from the arrival of the request, so every request had to note that time. `worker response timed out` still has `timeout_secs`, how long the worker was waited for. The 504 and `soli_http_worker_timeouts_total` do not change. [Metrics](https://soli.solisoft.net/docs/development-tools/observability#metrics)
+
 ## [3.11.1] - 2026-12-26
 
 The commands of the REPL answer, and `exit` leaves it. In a script, a block changes the variables of the `if` or the loop around it. A setting lets each worker read its own connections, so that short requests cost less.
