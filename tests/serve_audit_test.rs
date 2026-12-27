@@ -425,7 +425,7 @@ fn the_query_of_a_url_without_one_is_an_empty_hash() -> Outcome {
     Ok(())
 }
 
-// ---------- one network runtime per worker ----------
+// ---------- the network runtimes ----------
 
 /// The threads of the network runtimes of a server.
 #[cfg(target_os = "linux")]
@@ -440,11 +440,12 @@ fn net_threads(server: &Process) -> Fallible<usize> {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn connections_are_spread_over_one_runtime_per_worker() -> Outcome {
+fn connections_are_spread_over_several_runtimes() -> Outcome {
     let dir = app()?;
     // Not the workers' own runtimes, which have no threads.
     let server = serve(dir.path(), &[("SOLI_WORKER_IO", "0")])?;
-    assert!(net_threads(&server)? >= 8);
+    // 8 workers: from 4 runtimes to 8, as the machine has processors to spare.
+    assert!(net_threads(&server)? >= 4);
     let clients: Vec<_> = (0..32)
         .map(|n| {
             let url = server.url(&format!("/query?page={n}"));
@@ -462,6 +463,11 @@ fn connections_are_spread_over_one_runtime_per_worker() -> Outcome {
     for client in clients {
         client.join().map_err(|_| "a client panicked")??;
     }
+
+    let asked = [("SOLI_WORKER_IO", "0"), ("SOLI_NET_RUNTIMES", "11")];
+    let several = serve(dir.path(), &asked)?;
+    assert!(net_threads(&several)? >= 11);
+    assert_eq!(body(&several, "/up")?, "ready");
 
     let alone = serve(dir.path(), &[("SOLI_NET_RUNTIMES", "1")])?;
     assert_eq!(net_threads(&alone)?, 0);

@@ -4,11 +4,12 @@
 
 ## [3.11.2] - 2026-12-27
 
-Short requests take about a quarter less work, and the processors no longer wait for each other to answer them. Nothing to change in the app.
+Short requests take about a quarter less work, and the processors no longer wait for each other to answer them. When the workers fill the machine, the slowest requests wait less. Nothing to change in the app.
 
 ### Performance
 
 - **Short requests cost less.** Under full load on 8 cores, a server answers about a quarter more of them, and about a third more with `SOLI_WORKER_IO=1` (a `GET` with two parameters, a `POST` with a short body). An answer that takes more work gains less: 1 to 8 % with a JSON list, compression, HTTPS or a database query. [Workers that read their connections](https://soli.solisoft.net/docs/getting-started/configuration#workers-that-read-their-connections)
+- **Fewer network threads where the workers fill the machine.** On Linux, `soli serve` started one network thread per worker. With as many workers as processors, they waited for each other. It now starts one for each processor the workers leave free: at most one per worker, at least one per two workers. With 16 workers on 16 processors, the slowest 1 % of small JSON answers take 1.0 ms instead of 2.9, and pages that read SoliDB 1.8 ms instead of 2.6, with 4 to 7 % more requests a second. With a whole core per worker, small JSON answers lose 9 %: `SOLI_NET_RUNTIMES=16` brings the former number back. Nothing changes with 2 workers on 4 processors or more. [SOLI_NET_RUNTIMES](https://soli.solisoft.net/docs/getting-started/configuration#net-runtimes)
 
 ### Observability
 

@@ -23,10 +23,11 @@
 
     <section id="v3-11-2" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">v3.11.2 <span class="text-gray-500 text-xl font-normal">&mdash; 2026-12-27</span></h2>
-        <p class="text-gray-300 leading-relaxed mb-6">Short requests take about a quarter less work, and the processors no longer wait for each other to answer them. Nothing to change in the app.</p>
+        <p class="text-gray-300 leading-relaxed mb-6">Short requests take about a quarter less work, and the processors no longer wait for each other to answer them. When the workers fill the machine, the slowest requests wait less. Nothing to change in the app.</p>
         <h3 id="v3-11-2-performance" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Performance</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Short requests cost less.</strong> Under full load on 8 cores, a server answers about a quarter more of them, and about a third more with <code>SOLI_WORKER_IO=1</code> (a <code>GET</code> with two parameters, a <code>POST</code> with a short body). An answer that takes more work gains less: 1 to 8 % with a JSON list, compression, HTTPS or a database query. <a class="text-cyan-400 hover:underline" href="/docs/getting-started/configuration#workers-that-read-their-connections">Workers that read their connections</a></li>
+            <li><strong class="text-white">Fewer network threads where the workers fill the machine.</strong> On Linux, <code>soli serve</code> started one network thread per worker. With as many workers as processors, they waited for each other. It now starts one for each processor the workers leave free: at most one per worker, at least one per two workers. With 16 workers on 16 processors, the slowest 1 % of small JSON answers take 1.0 ms instead of 2.9, and pages that read SoliDB 1.8 ms instead of 2.6, with 4 to 7 % more requests a second. With a whole core per worker, small JSON answers lose 9 %: <code>SOLI_NET_RUNTIMES=16</code> brings the former number back. Nothing changes with 2 workers on 4 processors or more. <a href="/docs/getting-started/configuration#net-runtimes" class="text-cyan-400 hover:underline">SOLI_NET_RUNTIMES</a></li>
         </ul>
         <h3 id="v3-11-2-observability" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Observability</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">

@@ -1,4 +1,5 @@
-//! The runtimes connections are spread over: one per worker in production.
+//! The runtimes connections are spread over: one per worker in production, one
+//! per two workers where those fill the machine (`net_runtimes`).
 //!
 //! One runtime for every connection has a ceiling. A worker answers from its
 //! own thread, outside the runtime, so each answer goes through the runtime's

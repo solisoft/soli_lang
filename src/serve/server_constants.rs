@@ -226,11 +226,31 @@ pub fn max_connections() -> usize {
 }
 
 /// How many runtimes `soli serve` spreads its connections over (see `lanes`):
-/// one per worker, a single one in development and for an embedded server.
-/// `SOLI_NET_RUNTIMES` overrides it; `1` puts every connection on one runtime.
+/// as many as [`net_runtimes_for`] says on this machine, a single one in
+/// development and for an embedded server. `SOLI_NET_RUNTIMES` overrides it;
+/// `1` puts every connection on one runtime.
 pub fn net_runtimes(workers: usize, one_by_default: bool) -> usize {
-    let default = if one_by_default { 1 } else { workers };
+    let default = if one_by_default {
+        1
+    } else {
+        let processors = std::thread::available_parallelism().map_or(workers, |n| n.get());
+        net_runtimes_for(workers, processors)
+    };
     env_usize("SOLI_NET_RUNTIMES", default).clamp(1, 1024)
+}
+
+/// One runtime for each processor the workers leave free: at most one per
+/// worker, at least one per two workers.
+///
+/// Each runtime is a thread. Where the workers already fill the machine, one
+/// per worker makes them all wait for a processor: with 16 workers on 16
+/// processors, the slowest 1 % of small JSON answers took 2.9 ms, and 1.0 ms
+/// with 8 runtimes. Where processors are free, fewer runtimes are the limit: 4
+/// workers on 16 processors answered 410,000 requests a second with 4 of them,
+/// and 286,000 with 2.
+fn net_runtimes_for(workers: usize, processors: usize) -> usize {
+    let free = processors.saturating_sub(workers);
+    free.clamp(workers.div_ceil(2), workers).max(1)
 }
 
 /// How long a request body may take to arrive in full.
@@ -642,6 +662,32 @@ mod tests {
                 );
             }
         }
+    }
+
+    // ---------- net_runtimes ----------
+
+    #[test]
+    fn a_full_machine_gets_a_network_runtime_per_two_workers() {
+        assert_eq!(net_runtimes_for(16, 16), 8);
+        assert_eq!(net_runtimes_for(64, 64), 32);
+        assert_eq!(net_runtimes_for(8, 2), 4);
+        assert_eq!(net_runtimes_for(3, 3), 2);
+        assert_eq!(net_runtimes_for(2, 2), 1);
+    }
+
+    #[test]
+    fn free_processors_get_a_network_runtime_each_up_to_one_per_worker() {
+        assert_eq!(net_runtimes_for(10, 17), 7);
+        assert_eq!(net_runtimes_for(8, 16), 8);
+        assert_eq!(net_runtimes_for(4, 16), 4);
+        assert_eq!(net_runtimes_for(2, 64), 2);
+    }
+
+    #[test]
+    fn there_is_always_a_network_runtime() {
+        assert_eq!(net_runtimes_for(1, 1), 1);
+        assert_eq!(net_runtimes_for(1, 32), 1);
+        assert_eq!(net_runtimes_for(0, 8), 1);
     }
 
     // ---------- resolve_http_workers_from_env ----------
