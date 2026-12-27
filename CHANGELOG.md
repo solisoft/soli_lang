@@ -4,11 +4,11 @@
 
 ## [3.11.2] - 2026-12-27
 
-Short requests take about a quarter less work, and the processors no longer wait for each other to answer them. Nothing to change in the app.
+Short requests take about a quarter less work, and the processors wait less for each other. Nothing to change in the app.
 
 ### Performance
 
-- **Short requests cost less.** Under full load on 8 cores, a server answers about a quarter more of them, and about a third more with `SOLI_WORKER_IO=1` (a `GET` with two parameters, a `POST` with a short body). An answer that takes more work gains less: 1 to 8 % with a JSON list, compression, HTTPS or a database query. [Workers that read their connections](https://soli.solisoft.net/docs/getting-started/configuration#workers-that-read-their-connections)
+- **Short requests cost less.** Under full load on 8 cores, a server answers 29 % more of them, and 38 % more with `SOLI_WORKER_IO=1` (a `GET` with two parameters, a `POST` with a short body). On one core, 20 % more. The more work an answer takes, the less it gains: 16 % for JSON lists over HTTPS, 8 % when they are compressed, 3 to 4 % for a list or a page read from Postgres. [Workers that read their connections](https://soli.solisoft.net/docs/getting-started/configuration#workers-that-read-their-connections)
 
 ### Observability
 
