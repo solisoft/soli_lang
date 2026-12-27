@@ -58,7 +58,7 @@ pub struct CorsDecision {
 /// may call it from a browser. Shared across a process serving two, one app's
 /// allowed origins would apply to the other's `/api/*` — which is the whole
 /// thing CORS exists to decide.
-static CORS_RULES: TenantValue<Vec<CorsRule>> = TenantValue::new(Vec::new);
+static CORS_RULES: TenantValue<Vec<CorsRule>> = TenantValue::read_mostly(Vec::new);
 
 /// Register (or update) the rule for a path pattern. Keyed by pattern so a
 /// routes hot-reload re-running `cors(...)` picks up config edits instead

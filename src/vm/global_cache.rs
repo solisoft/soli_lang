@@ -6,6 +6,9 @@
 //! current without manually invalidating call sites. On a hit, `Op::GetGlobal`
 //! resolves in a single array probe and pointer/epoch compare — no string
 //! hashing and no `HashMap` lookup.
+//!
+//! The names a request brings ([`is_of_a_request`]) are the exception, on both
+//! sides: never cached, and rebound without a new epoch.
 
 use std::cell::Cell;
 use std::ops::Deref;
@@ -32,6 +35,21 @@ fn next_globals_epoch() -> u64 {
         cell.set(e.wrapping_add(1));
         e
     })
+}
+
+/// Whether `name` is one of those a request brings, each time with a value of
+/// its own.
+///
+/// [`GlobalCache`] does not keep them. An epoch change prevents stale reads but
+/// leaves the old value alive until this bytecode site (or a collision) runs
+/// again: a rarely used route could keep an entire POST body alive on each
+/// worker. Nor does rebinding one move the epoch, which would have every
+/// request look up again each function and class its code names.
+fn is_of_a_request(name: &str) -> bool {
+    matches!(
+        name,
+        "req" | "params" | "cookies" | "session" | "headers" | "flash" | "res" | "response"
+    )
 }
 
 /// VM global variable table backed by `ahash::AHashMap` with an automatic
@@ -125,15 +143,30 @@ impl GlobalsTable {
         self.map.entry(key)
     }
 
-    /// Reuse an existing key on a worker while still invalidating cached reads.
+    /// Reuse an existing key on a worker, still invalidating cached reads of it.
     #[inline]
     pub(crate) fn define_or_update(&mut self, key: &str, value: Value) {
-        self.bump_epoch();
-        if let Some(slot) = self.map.get_mut(key) {
-            *slot = value;
-        } else {
-            self.map.insert(key.to_owned(), value);
+        if let Some(value) = self.rebind(key, value) {
+            self.insert(key.to_owned(), value);
         }
+    }
+
+    /// Let go of what `key` holds: the name stays, with nothing in it.
+    pub(crate) fn release(&mut self, key: &str) {
+        self.rebind(key, Value::Null);
+    }
+
+    /// Another value for `key`, or that value back when there is no such name.
+    #[inline]
+    fn rebind(&mut self, key: &str, value: Value) -> Option<Value> {
+        let Some(slot) = self.map.get_mut(key) else {
+            return Some(value);
+        };
+        *slot = value;
+        if !is_of_a_request(key) {
+            self.bump_epoch();
+        }
+        None
     }
 
     #[inline]
@@ -253,13 +286,7 @@ impl GlobalCache {
         code: impl FnOnce() -> Arc<FunctionProto>,
     ) -> Option<Value> {
         let value = clone_value_fast(globals.get(name)?);
-        // An epoch change prevents stale reads but leaves the old value alive
-        // until this bytecode site (or a collision) runs again. A rarely used
-        // route could therefore keep an entire POST body alive on each worker.
-        if matches!(
-            name,
-            "req" | "params" | "cookies" | "session" | "headers" | "flash" | "res" | "response"
-        ) {
+        if is_of_a_request(name) {
             return Some(value);
         }
         let slots = self
@@ -303,6 +330,43 @@ mod tests {
             globals.insert(name.into(), Value::Null);
             assert!(old.upgrade().is_none(), "{name} retained by global cache");
         }
+    }
+
+    #[test]
+    fn a_request_leaves_what_is_kept_of_the_other_globals() {
+        // A place in the code names one global.
+        let (names_helper, names_req) = (dummy_proto(), dummy_proto());
+        let mut globals = GlobalsTable::new();
+        let mut cache = GlobalCache::default();
+        globals.insert("helper".into(), Value::Int(1));
+        globals.insert("req".into(), Value::Null);
+        // The code is asked for when what was looked up is to be kept.
+        let mut read = |globals: &GlobalsTable, name: &str, to_keep: bool| {
+            let code = match name {
+                "req" => &names_req,
+                _ => &names_helper,
+            };
+            let mut kept = false;
+            let value = cache.lookup(code.chunk.code.as_ptr(), globals, name, || {
+                kept = true;
+                code.clone()
+            });
+            assert_eq!(kept, to_keep, "{name}");
+            value
+        };
+        assert_eq!(read(&globals, "helper", true), Some(Value::Int(1)));
+        for request in 0..3 {
+            globals.define_or_update("req", Value::Int(request));
+            let current = read(&globals, "req", false);
+            assert_eq!(current, Some(Value::Int(request)), "never an old one");
+            assert_eq!(read(&globals, "helper", false), Some(Value::Int(1)));
+            globals.release("req");
+            assert_eq!(read(&globals, "req", false), Some(Value::Null));
+        }
+        globals.define_or_update("helper", Value::Int(2));
+        assert_eq!(read(&globals, "helper", true), Some(Value::Int(2)));
+        globals.release("never defined");
+        assert_eq!(globals.get("never defined"), None);
     }
 
     #[test]

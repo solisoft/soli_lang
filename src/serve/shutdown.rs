@@ -22,6 +22,8 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
+use soli_ctx::own_lines::OwnLines;
+
 // The server's fault isolation is `std::panic::catch_unwind`, which is a no-op
 // under `panic = "abort"` — the process aborts at the panic site instead. That
 // silently turns the per-request guard in `dispatch_http_request`, the
@@ -45,8 +47,9 @@ static READY: AtomicBool = AtomicBool::new(false);
 /// Set when a shutdown signal arrives. One-way — nothing clears it.
 static DRAINING: AtomicBool = AtomicBool::new(false);
 
-/// Connections currently being served. Maintained by [`ConnectionGuard`].
-static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
+/// Connections currently being served. Maintained by [`ConnectionGuard`], on
+/// lines of its own: every request reads the two flags above.
+static IN_FLIGHT: OwnLines<AtomicUsize> = OwnLines(AtomicUsize::new(0));
 
 /// Default seconds to wait for in-flight connections before exiting anyway.
 /// Comfortably under Kubernetes' default 30s `terminationGracePeriodSeconds`
@@ -100,7 +103,7 @@ pub fn begin_drain() -> bool {
 
 /// Connections currently being served.
 pub fn in_flight() -> usize {
-    IN_FLIGHT.load(Ordering::Acquire)
+    IN_FLIGHT.0.load(Ordering::Acquire)
 }
 
 /// How long to wait for in-flight connections before exiting anyway.
@@ -120,7 +123,7 @@ pub struct ConnectionGuard;
 
 impl ConnectionGuard {
     pub fn new() -> Self {
-        IN_FLIGHT.fetch_add(1, Ordering::AcqRel);
+        IN_FLIGHT.0.fetch_add(1, Ordering::AcqRel);
         Self
     }
 }
@@ -133,7 +136,7 @@ impl Default for ConnectionGuard {
 
 impl Drop for ConnectionGuard {
     fn drop(&mut self) {
-        IN_FLIGHT.fetch_sub(1, Ordering::AcqRel);
+        IN_FLIGHT.0.fetch_sub(1, Ordering::AcqRel);
     }
 }
 

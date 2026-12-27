@@ -523,6 +523,7 @@ pub(crate) fn run(
                 status: rendered.status,
                 headers: rendered.headers,
                 body: rendered.body.into(),
+                shared: None,
             });
         }
     }
@@ -535,6 +536,7 @@ pub(crate) fn run(
                     status,
                     headers,
                     body,
+                    shared: None,
                 })
             }
             MiddlewareResult::Error(err) => {
@@ -566,6 +568,7 @@ pub(crate) fn run(
                             "text/html; charset=utf-8".to_string(),
                         )],
                         body: error_html.into(),
+                        shared: None,
                     });
                 }
                 Step::Halt(middleware_prod_error_string(
@@ -627,6 +630,7 @@ pub(crate) fn run(
                         "text/html; charset=utf-8".to_string(),
                     )],
                     body: error_html.into(),
+                    shared: None,
                 });
             }
             Step::Halt(middleware_prod_error_runtime(
@@ -1143,7 +1147,7 @@ end
         let (response_tx, _rx) = tokio::sync::oneshot::channel();
         RequestData {
             method: std::borrow::Cow::Borrowed("GET"),
-            path: "/probe".to_string(),
+            path: "/probe".into(),
             query: Vec::new(),
             headers: hyper::HeaderMap::new(),
             body: Default::default(),
@@ -1152,7 +1156,7 @@ end
             body_reservation: None,
             multipart_form: None,
             multipart_files: None,
-            peer_ip: "127.0.0.1".to_string(),
+            peer: crate::serve::Peer::named("127.0.0.1"),
             over_tls: false,
             enqueued_at: None,
             replay: false,

@@ -579,7 +579,8 @@ fn insecure_session_store_allowed(test_run: bool, setting: Option<&str>) -> bool
 /// attributes and — through `SOLI_SESSION_SECRET` — the key that seals a
 /// cookie-driver session. Two applications sharing this would share the
 /// sealing key, which means either could mint a session the other trusts.
-static SESSION_CONFIG: TenantValue<SessionConfig> = TenantValue::new(SessionConfig::default);
+static SESSION_CONFIG: TenantValue<SessionConfig> =
+    TenantValue::read_mostly(SessionConfig::default);
 
 /// The live session store for the application on this thread.
 ///
@@ -591,7 +592,7 @@ static SESSION_CONFIG: TenantValue<SessionConfig> = TenantValue::new(SessionConf
 /// Per application for the same reason as the config, and one more: a session
 /// id is looked up by key, so a shared store would resolve one application's id
 /// inside another.
-static CURRENT_STORE: TenantValue<Arc<dyn SessionStore>> = TenantValue::new(default_store);
+static CURRENT_STORE: TenantValue<Arc<dyn SessionStore>> = TenantValue::read_mostly(default_store);
 
 fn default_store() -> Arc<dyn SessionStore> {
     let cfg = SessionConfig::default();
@@ -1354,13 +1355,14 @@ pub fn finalize_session_cookie(
     cookie: Option<&str>,
     secure: bool,
 ) -> Option<String> {
-    let store = get_current_store();
-    if store.driver_name() == "cookie" {
-        return store
-            .outgoing_cookie_value()
-            .map(|sealed| create_session_cookie(&sealed, secure));
+    // Read in place, on every request: a clone of the store would have every
+    // core write to its reference count.
+    let sealed = CURRENT_STORE
+        .read(|store| (store.driver_name() == "cookie").then(|| store.outgoing_cookie_value()));
+    match sealed {
+        Some(sealed) => sealed.map(|sealed| create_session_cookie(&sealed, secure)),
+        None => session_cookie_if_changed(current, cookie, secure),
     }
-    session_cookie_if_changed(current, cookie, secure)
 }
 
 /// Serializes the tests that swap the session store or config with those that

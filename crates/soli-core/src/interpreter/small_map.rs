@@ -8,6 +8,7 @@
 //! reason. `SmallMap` does the same: up to [`SMALL_MAX`] entries live in a
 //! `Vec` in insertion order and are found by comparing keys, with no hashing;
 //! the ninth insert moves them into the `IndexMap` every hash used before.
+//! ([`SmallMap::from_distinct_pairs`] is the one that may hold more that way.)
 //!
 //! The API is the subset of `IndexMap`'s that the interpreter uses, with the
 //! same meaning — insertion order, `shift_remove` / `swap_remove`, positions,
@@ -144,6 +145,26 @@ impl SmallMap {
             SmallMap {
                 repr: Repr::Large(map),
             }
+        }
+    }
+
+    /// A map of entries the caller guarantees to have distinct keys: no key is
+    /// compared, and none is hashed however many there are. They stay linear
+    /// until a key that is not there is inserted: for a map made once and read
+    /// a few times, as the request hash.
+    #[inline]
+    pub fn from_distinct_pairs(entries: Vec<(HashKey, Value)>) -> Self {
+        debug_assert!(
+            entries
+                .iter()
+                .map(|(key, _)| key)
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                == entries.len(),
+            "from_distinct_pairs called with duplicate keys"
+        );
+        SmallMap {
+            repr: Repr::Small(entries),
         }
     }
 
@@ -359,7 +380,8 @@ impl SmallMap {
                 } else if entries.len() < SMALL_MAX {
                     entries.push((owned(), value));
                 } else {
-                    self.promote(SMALL_MAX + 1);
+                    let len = entries.len();
+                    self.promote(len + 1);
                     self.insert_absent(owned(), value);
                 }
             }
@@ -918,6 +940,37 @@ mod tests {
             let reference_keys: Vec<_> = reference.keys().cloned().collect();
             assert_eq!(fast_keys, reference_keys, "n = {n}");
             assert_eq!(fast, reference, "n = {n}");
+        }
+    }
+
+    /// A map made of its entries is the one `insert` makes, whatever is done to
+    /// it next: more than [`SMALL_MAX`] of them stay linear until a new key.
+    #[test]
+    fn a_map_of_distinct_pairs_is_the_one_insert_makes() {
+        type Change = fn(&mut SmallMap);
+        let changes: [Change; 7] = [
+            |_| (),
+            |map| drop(map.insert(key("k1"), Value::Int(99))),
+            |map| drop(map.insert(key("fresh"), Value::Int(7))),
+            |map| map.set_str(&"fresh".into(), Value::Int(7)),
+            |map| assert!(map.insert_absent(key("fresh"), Value::Int(7)) == map.len() - 1),
+            |map| drop(map.shift_remove(&key("k0"))),
+            |map| map.reserve(3),
+        ];
+        for n in [2, SMALL_MAX, SMALL_MAX + 1, 12] {
+            for (at, change) in changes.iter().enumerate() {
+                let mut made = SmallMap::from_distinct_pairs(filled(n).into_iter().collect());
+                let mut inserted = filled(n);
+                assert!(matches!(made.repr, Repr::Small(_)));
+                change(&mut made);
+                change(&mut inserted);
+                assert_eq!(made, inserted, "change {at} of {n}");
+                assert!(made.keys().eq(inserted.keys()), "order, change {at} of {n}");
+                assert_eq!(
+                    made.get_index_of(&key("k1")),
+                    inserted.get_index_of(&key("k1"))
+                );
+            }
         }
     }
 

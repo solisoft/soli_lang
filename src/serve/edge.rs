@@ -229,14 +229,13 @@ pub fn handle(request: EdgeRequest) -> EdgeResponse {
         return text(403, &format!("CSRF check failed: {reason}"));
     }
     let query = url::form_urlencoded::parse(request.query.as_bytes())
-        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .map(|(k, v)| ((*k).into(), (*v).into()))
         .collect();
-    let peer_ip = request
+    let client = request
         .headers
         .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case("cf-connecting-ip"))
-        .map(|(_, ip)| ip.clone())
-        .unwrap_or_default();
+        .find(|(name, _)| name.eq_ignore_ascii_case("cf-connecting-ip"));
+    let peer = Peer::named(client.map_or("", |(_, ip)| ip));
     let raw_query = Some(request.query).filter(|query| !query.is_empty());
     let content_type = request
         .headers
@@ -269,7 +268,7 @@ pub fn handle(request: EdgeRequest) -> EdgeResponse {
     let (response_tx, _response_rx) = oneshot::channel();
     let mut data = RequestData {
         method,
-        path: request.path,
+        path: request.path.into(),
         query,
         raw_query,
         headers,
@@ -278,7 +277,7 @@ pub fn handle(request: EdgeRequest) -> EdgeResponse {
         body_reservation: None,
         multipart_form,
         multipart_files,
-        peer_ip,
+        peer,
         over_tls: false,
         enqueued_at: None,
         replay: false,
@@ -307,9 +306,13 @@ pub fn handle(request: EdgeRequest) -> EdgeResponse {
                 "Streaming responses are not available on the edge (Cloudflare Workers) build",
             );
         }
+        let mut headers = response.headers;
+        if let Some(shared) = &response.shared {
+            headers.extend(shared_headers::as_text(shared));
+        }
         EdgeResponse {
             status: response.status,
-            headers: response.headers,
+            headers,
             body: response.body.to_vec(),
         }
     })

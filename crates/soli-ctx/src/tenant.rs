@@ -32,8 +32,11 @@
 //! and a thread-local already is per application. The HTTP side is not
 //! thread-bound — see `TASK_TENANT`.
 
+use std::cell::{Cell, OnceCell};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, RwLock};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, RwLock};
 
 /// Identifies one application within the process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -425,10 +428,46 @@ impl<T: Clone> TenantCell<T> {
 /// its value without the shared map's lock, its hash lookup, or a reference
 /// count bumped on a cache line every worker shares. It is also why `read` and
 /// `write` take `&'static self`: a `TenantValue` is always declared `static`.
+///
+/// **What every request reads** is declared with [`TenantValue::read_mostly`].
+/// Taking a read lock writes to the lock, so the cores that read a value under
+/// it wait for one another all the same, longer the more of them there are.
 pub struct TenantValue<T: 'static> {
     init: fn() -> T,
-    slots: RwLock<Option<std::collections::HashMap<TenantId, &'static RwLock<T>>>>,
+    /// How a thread copies the value, see [`TenantValue::read_mostly`].
+    copy: Option<fn(&T) -> T>,
+    slots: RwLock<Option<std::collections::HashMap<TenantId, &'static Slot<T>>>>,
 }
+
+/// One tenant's value.
+struct Slot<T> {
+    value: RwLock<T>,
+    /// Counts the writes. Bumped before the write lock is released.
+    version: Version,
+    /// The copy the threads share, made by the first one that wants it, under
+    /// the read lock, and dropped by a write.
+    copy: Mutex<Option<Arc<T>>>,
+}
+
+/// On lines of its own: readers write to what surrounds it.
+#[repr(align(128))]
+struct Version(AtomicU64);
+
+/// What one thread knows of a [`TenantValue::read_mostly`] value, for as long
+/// as nobody writes it.
+struct Seen<T: 'static> {
+    slot: &'static Slot<T>,
+    version: u64,
+    reads: Cell<u32>,
+    copy: OnceCell<Arc<T>>,
+}
+
+/// How many times a thread reads the same version of a value before it reads a
+/// copy. A value is read many times while the application that writes it loads,
+/// and each of those versions would be copied for nothing.
+const SETTLED: u32 = 64;
+
+type SlotKey = (usize, u32);
 
 thread_local! {
     /// Per-thread memo of `TenantValue` slots: `(address of the static, tenant)`
@@ -436,30 +475,115 @@ thread_local! {
     /// permanent — the `TenantValue` is `'static` and its slots are never
     /// removed — and the entry is type-checked on the way out by `downcast_ref`.
     static TENANT_VALUE_SLOTS: std::cell::RefCell<
-        ahash::AHashMap<(usize, u32), &'static dyn std::any::Any>,
+        ahash::AHashMap<SlotKey, &'static dyn std::any::Any>,
     > = std::cell::RefCell::new(ahash::AHashMap::new());
+
+    /// The same for what this thread has [`Seen`] of each value.
+    static TENANT_VALUE_COPIES: std::cell::RefCell<
+        ahash::AHashMap<SlotKey, Rc<dyn std::any::Any>>,
+    > = std::cell::RefCell::new(ahash::AHashMap::new());
+}
+
+/// Tells the readers that the value has changed. Dropped before the write
+/// lock is, whether or not the writer panicked: it may have changed half of it.
+struct Changed<'a, T>(&'a Slot<T>);
+
+impl<T> Drop for Changed<'_, T> {
+    fn drop(&mut self) {
+        *self.0.copy.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.0.version.0.fetch_add(1, Ordering::Release);
+    }
+}
+
+impl<T> Seen<T> {
+    /// The copy, once this thread has read this version [`SETTLED`] times.
+    fn settle(&self, copy: fn(&T) -> T) -> Option<&T> {
+        let reads = self.reads.get() + 1;
+        self.reads.set(reads);
+        if reads < SETTLED {
+            return None;
+        }
+        // No writer while this is held, so the version is the value's own.
+        let value = self.slot.value.read().unwrap_or_else(|e| e.into_inner());
+        if self.slot.version.0.load(Ordering::Acquire) != self.version {
+            return None;
+        }
+        let mut shared = self.slot.copy.lock().unwrap_or_else(|e| e.into_inner());
+        let shared = shared.get_or_insert_with(|| Arc::new(copy(&value)));
+        Some(self.copy.get_or_init(|| shared.clone()))
+    }
+}
+
+impl<T: Clone + 'static> TenantValue<T> {
+    /// A value that requests read all the time and that is written when the
+    /// application loads: its configuration, its registries.
+    ///
+    /// A thread that keeps reading it reads a copy, shared by all of them, and
+    /// checks that it is current by a version number. Nothing is written, so
+    /// no core waits for another. A write is seen by the next read, as under
+    /// the lock; it costs one copy of the value to each version that is read
+    /// long enough, which is what makes this wrong for a value written in the
+    /// course of a request.
+    pub const fn read_mostly(init: fn() -> T) -> Self {
+        Self {
+            init,
+            copy: Some(T::clone),
+            slots: RwLock::new(None),
+        }
+    }
 }
 
 impl<T: 'static> TenantValue<T> {
     pub const fn new(init: fn() -> T) -> Self {
         Self {
             init,
+            copy: None,
             slots: RwLock::new(None),
         }
     }
 
+    fn key(&'static self, id: TenantId) -> SlotKey {
+        (self as *const Self as usize, id.0)
+    }
+
+    /// What this thread has seen of the value as it is now.
+    fn seen(&'static self) -> Rc<Seen<T>> {
+        let key = self.key(current_id());
+        // `try_with`: as in `slot`.
+        let known = TENANT_VALUE_COPIES
+            .try_with(|memo| memo.borrow().get(&key).cloned())
+            .ok()
+            .flatten()
+            .and_then(|any| any.downcast::<Seen<T>>().ok());
+        if let Some(seen) = known {
+            if seen.slot.version.0.load(Ordering::Acquire) == seen.version {
+                return seen;
+            }
+        }
+        let slot = self.slot();
+        let seen = Rc::new(Seen {
+            slot,
+            version: slot.version.0.load(Ordering::Acquire),
+            reads: Cell::new(0),
+            copy: OnceCell::new(),
+        });
+        // ignored: a thread that is ending keeps nothing, and reads the shared one
+        let _ = TENANT_VALUE_COPIES.try_with(|memo| memo.borrow_mut().insert(key, seen.clone()));
+        seen
+    }
+
     /// This tenant's slot, created on first use. Served from this thread's
     /// [`TENANT_VALUE_SLOTS`] memo after the first access.
-    fn slot(&'static self) -> &'static RwLock<T> {
+    fn slot(&'static self) -> &'static Slot<T> {
         let id = current_id();
-        let key = (self as *const Self as usize, id.0);
+        let key = self.key(id);
         // `try_with`: during thread teardown the memo may already be gone, in
         // which case the shared map still answers.
         let memo = TENANT_VALUE_SLOTS
             .try_with(|memo| memo.borrow().get(&key).copied())
             .ok()
             .flatten();
-        if let Some(slot) = memo.and_then(|any| any.downcast_ref::<RwLock<T>>()) {
+        if let Some(slot) = memo.and_then(|any| any.downcast_ref::<Slot<T>>()) {
             return slot;
         }
         let slot = self.shared_slot(id);
@@ -477,7 +601,7 @@ impl<T: 'static> TenantValue<T> {
     /// belongs under a lock other tenants wait on. Two threads racing to build
     /// the same slot both run `init`; the first insert wins and the other value
     /// is dropped, which is the price of not holding a lock across it.
-    fn shared_slot(&self, id: TenantId) -> &'static RwLock<T> {
+    fn shared_slot(&self, id: TenantId) -> &'static Slot<T> {
         {
             // Poison-tolerant, like every lock in this file: see `read`.
             let slots = self.slots.read().unwrap_or_else(|e| e.into_inner());
@@ -487,11 +611,17 @@ impl<T: 'static> TenantValue<T> {
         }
         let fresh = (self.init)();
         let mut slots = self.slots.write().unwrap_or_else(|e| e.into_inner());
-        let slot: &mut &'static RwLock<T> = slots
+        let slot: &mut &'static Slot<T> = slots
             .get_or_insert_with(Default::default)
             .entry(id)
-            .or_insert_with(|| -> &'static RwLock<T> { Box::leak(Box::new(RwLock::new(fresh))) });
-        let slot: &'static RwLock<T> = slot;
+            .or_insert_with(|| -> &'static Slot<T> {
+                Box::leak(Box::new(Slot {
+                    value: RwLock::new(fresh),
+                    version: Version(AtomicU64::new(0)),
+                    copy: Mutex::new(None),
+                }))
+            });
+        let slot: &'static Slot<T> = slot;
         slot
     }
 
@@ -505,8 +635,15 @@ impl<T: 'static> TenantValue<T> {
     /// security boundary, and the value is a plain map that a panicking writer
     /// leaves with an entry, not torn.
     pub fn read<R>(&'static self, f: impl FnOnce(&T) -> R) -> R {
+        if let Some(copy) = self.copy {
+            let seen = self.seen();
+            let settled = seen.copy.get().map(|copy| &**copy);
+            if let Some(value) = settled.or_else(|| seen.settle(copy)) {
+                return f(value);
+            }
+        }
         let slot = self.slot();
-        let guard = slot.read().unwrap_or_else(|e| e.into_inner());
+        let guard = slot.value.read().unwrap_or_else(|e| e.into_inner());
         f(&guard)
     }
 
@@ -518,7 +655,8 @@ impl<T: 'static> TenantValue<T> {
     /// blocks this tenant only.
     pub fn write<R>(&'static self, f: impl FnOnce(&mut T) -> R) -> R {
         let slot = self.slot();
-        let mut guard = slot.write().unwrap_or_else(|e| e.into_inner());
+        let mut guard = slot.value.write().unwrap_or_else(|e| e.into_inner());
+        let _changed = self.copy.map(|_| Changed(slot));
         f(&mut guard)
     }
 }
@@ -796,6 +934,122 @@ mod tests {
             Ok(value) => assert_eq!(value, 2, "the write that completed before the panic stands"),
             Err(_) => panic!("read spun forever on a poisoned lock"),
         }
+    }
+
+    /// A value that counts how many times it was copied.
+    #[derive(Debug, Default)]
+    struct Copied(u32, Arc<std::sync::atomic::AtomicU32>);
+
+    impl Clone for Copied {
+        fn clone(&self) -> Self {
+            self.1.fetch_add(1, Ordering::Relaxed);
+            Copied(self.0, self.1.clone())
+        }
+    }
+
+    fn read_until_settled(value: &'static TenantValue<Copied>) -> u32 {
+        (0..2 * SETTLED)
+            .map(|_| value.read(|v| v.0))
+            .max()
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn a_settled_value_is_copied_once_for_all_the_threads() {
+        static VALUE: TenantValue<Copied> = TenantValue::read_mostly(Copied::default);
+        let id = register(PathBuf::from("/srv/settled"));
+        scoped(id, || {
+            let copies = VALUE.read(|v| v.1.clone());
+            for n in 1..=10 {
+                VALUE.write(|v| v.0 = n);
+                assert_eq!(VALUE.read(|v| v.0), n);
+            }
+            assert_eq!(
+                copies.load(Ordering::Relaxed),
+                0,
+                "read while it is written"
+            );
+            std::thread::scope(|threads| {
+                for _ in 0..4 {
+                    threads.spawn(|| scoped(id, || assert_eq!(read_until_settled(&VALUE), 10)));
+                }
+            });
+            assert_eq!(copies.load(Ordering::Relaxed), 1);
+        });
+    }
+
+    #[test]
+    fn a_write_is_seen_by_the_next_read_of_a_settled_thread() {
+        static VALUE: TenantValue<Copied> = TenantValue::read_mostly(Copied::default);
+        let id = register(PathBuf::from("/srv/rewritten"));
+        let (ask, asked) = std::sync::mpsc::channel::<()>();
+        let (answer, answers) = std::sync::mpsc::channel::<u32>();
+        let other = std::thread::spawn(move || {
+            scoped(id, || {
+                let mut read = read_until_settled(&VALUE);
+                // Settled again each time before it answers.
+                while answer.send(read).is_ok() && asked.recv().is_ok() {
+                    read = VALUE.read(|v| v.0);
+                    read_until_settled(&VALUE);
+                }
+            })
+        });
+        scoped(id, || {
+            assert_eq!(answers.recv(), Ok(0));
+            for n in 1..=3 {
+                assert_eq!(read_until_settled(&VALUE), n - 1);
+                VALUE.write(|v| v.0 = n);
+                assert_eq!(VALUE.read(|v| v.0), n, "by the thread that wrote it");
+                assert_eq!(ask.send(()), Ok(()));
+                assert_eq!(answers.recv(), Ok(n), "by another one");
+            }
+        });
+        drop(ask);
+        assert!(other.join().is_ok());
+    }
+
+    #[test]
+    fn a_settled_thread_reads_what_a_panicking_writer_left() {
+        static VALUE: TenantValue<Copied> = TenantValue::read_mostly(Copied::default);
+        scoped(register(PathBuf::from("/srv/panicked")), || {
+            assert_eq!(read_until_settled(&VALUE), 0);
+            let writer = std::panic::catch_unwind(|| {
+                VALUE.write(|v| {
+                    v.0 = 7;
+                    panic!("writer dies holding the lock");
+                })
+            });
+            assert!(writer.is_err());
+            assert_eq!(VALUE.read(|v| v.0), 7);
+            assert_eq!(read_until_settled(&VALUE), 7);
+        });
+    }
+
+    #[test]
+    fn a_settled_copy_belongs_to_one_tenant() {
+        static VALUE: TenantValue<Copied> = TenantValue::read_mostly(Copied::default);
+        let a = register(PathBuf::from("/srv/copy-a"));
+        let b = register(PathBuf::from("/srv/copy-b"));
+        scoped(a, || VALUE.write(|v| v.0 = 1));
+        for _ in 0..2 * SETTLED {
+            assert_eq!(scoped(a, || VALUE.read(|v| v.0)), 1);
+            assert_eq!(scoped(b, || VALUE.read(|v| v.0)), 0);
+        }
+    }
+
+    #[test]
+    fn a_settled_value_may_be_read_and_others_written_while_it_is_read() {
+        static VALUE: TenantValue<Copied> = TenantValue::read_mostly(Copied::default);
+        static OTHER: TenantValue<Copied> = TenantValue::read_mostly(Copied::default);
+        scoped(register(PathBuf::from("/srv/nested")), || {
+            for n in 1..=2 * SETTLED {
+                let read = VALUE.read(|outer| {
+                    OTHER.write(|v| v.0 = n);
+                    outer.0 + VALUE.read(|inner| inner.0) + OTHER.read(|v| v.0)
+                });
+                assert_eq!(read, n);
+            }
+        });
     }
 
     #[tokio::test]

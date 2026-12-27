@@ -162,7 +162,7 @@ pub struct ModelMetadata {
 /// names collide just as readily, which is why the four maps below are keyed
 /// per application too.
 pub static MODEL_REGISTRY: TenantValue<HashMap<String, ModelMetadata>> =
-    TenantValue::new(HashMap::new);
+    TenantValue::read_mostly(HashMap::new);
 
 /// Bumped by every write to [`MODEL_REGISTRY`]: a class's cached list of the
 /// members that need model resolution (`Class::model_member_needs_resolution`)
@@ -204,21 +204,23 @@ pub(crate) fn members_needing_model_resolution(class_name: &str) -> (Vec<String>
 /// Collection name -> encrypted field names. Keyed by collection so the DB
 /// write layer (exec_insert/exec_update) can encrypt without a class handle.
 static ENCRYPTED_COLLECTIONS: TenantValue<HashMap<String, Vec<EncryptedField>>> =
-    TenantValue::new(HashMap::new);
+    TenantValue::read_mostly(HashMap::new);
 
 /// Collection name -> SolidB collection type ("edge", "timeseries", ...).
 /// Keyed by collection so the auto-create path (try_create_collection_once)
 /// can send the right `type` without a class handle.
-static COLLECTION_TYPES: TenantValue<HashMap<String, String>> = TenantValue::new(HashMap::new);
+static COLLECTION_TYPES: TenantValue<HashMap<String, String>> =
+    TenantValue::read_mostly(HashMap::new);
 
 /// Collection name -> database connection name (for multi-DB routing).
 static COLLECTION_CONNECTIONS: TenantValue<HashMap<String, String>> =
-    TenantValue::new(HashMap::new);
+    TenantValue::read_mostly(HashMap::new);
 
 /// Collection name -> physical table, for column-aware models. Keyed by
 /// collection so the CRUD paths can look it up without a class handle,
 /// mirroring COLLECTION_CONNECTIONS.
-static COLLECTION_TABLES: TenantValue<HashMap<String, String>> = TenantValue::new(HashMap::new);
+static COLLECTION_TABLES: TenantValue<HashMap<String, String>> =
+    TenantValue::read_mostly(HashMap::new);
 
 /// Record the SolidB collection type declared for a collection (via the
 /// `edge`/`timeseries` class-body DSL). Re-declaring overwrites.

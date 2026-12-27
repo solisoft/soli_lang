@@ -3682,6 +3682,29 @@ impl FieldMap {
         self.insert_slow(name, value)
     }
 
+    /// [`insert`](Self::insert) for fields always set together and in one order.
+    /// The class keeps them side by side: a name is looked up only when it is
+    /// not the one after the last.
+    pub fn insert_in_turn<const N: usize>(&mut self, fields: [(&str, Value); N]) {
+        self.open_slots();
+        let mut next = 0;
+        for (name, value) in fields {
+            let in_turn = self.shape.names.get(next).is_some_and(|n| n == name);
+            let slot = if in_turn {
+                Some(next)
+            } else {
+                self.slot_of(name)
+            };
+            if let Some(slot) = slot {
+                self.set_slot(slot, value);
+                next = slot + 1;
+            } else {
+                self.insert(name.into(), value);
+                next = self.shape.names.len();
+            }
+        }
+    }
+
     #[cold]
     #[inline(never)]
     fn insert_slow(&mut self, name: SoliStr, value: Value) -> Option<Value> {
@@ -6551,6 +6574,46 @@ mod construction_tests {
         let model = class("Model", None);
         let post = class("Post", Some(&model));
         assert!(!post.intercepts_new(), "a model's `new` is the ORM's");
+    }
+
+    /// Whatever the class already knows, and past the slots it may have.
+    #[test]
+    fn fields_inserted_in_turn_are_those_insert_makes() {
+        let many: Vec<String> = (0..MAX_FIELD_SLOTS - 1).map(|i| format!("f{i}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        for known in [
+            &[][..],
+            &["req", "params", "cookies"],
+            &["a", "req", "params", "b"],
+            &["cookies", "params", "req"],
+            &many,
+        ] {
+            let made = |insert: fn(&mut FieldMap)| {
+                let class = class("PostsController", None);
+                let mut first = Instance::new(class.clone());
+                for name in known {
+                    first.fields.insert((*name).into(), Value::Null);
+                }
+                let mut fields = Instance::new(class).fields;
+                insert(&mut fields);
+                let pairs = fields.iter().map(|(k, v)| (k.to_string(), v.clone()));
+                (pairs.collect::<Vec<_>>(), fields.len())
+            };
+            let one_by_one = made(|fields| {
+                for (i, name) in ["req", "params", "cookies"].into_iter().enumerate() {
+                    fields.insert(name.into(), Value::Int(i as i64));
+                }
+            });
+            let in_turn = made(|fields| {
+                fields.insert_in_turn([
+                    ("req", Value::Int(0)),
+                    ("params", Value::Int(1)),
+                    ("cookies", Value::Int(2)),
+                ]);
+            });
+            assert_eq!(in_turn, one_by_one, "{known:?}");
+            assert_eq!(in_turn.1, 3);
+        }
     }
 
     /// A new instance has room for every field its class and their

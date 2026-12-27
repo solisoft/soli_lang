@@ -1,7 +1,6 @@
 use soli_core::interpreter::environment::Environment;
 use soli_core::interpreter::value::{HashKey, HashPairs, NativeFunction, Value};
 use soli_ctx::tenant::TenantValue;
-use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The headers this application sends, and whether it sends them.
@@ -20,23 +19,16 @@ static SECURITY_HEADERS_CONFIG: TenantValue<SecurityHeadersConfig> =
 static SECURITY_HEADERS_ENABLED: TenantValue<bool> = TenantValue::new(|| true);
 
 /// Global version counter incremented on every config change.
-/// Thread-local caches compare against this to detect staleness.
+/// What is made of [`get_security_headers`] and kept (`serve::shared_headers`)
+/// compares against this to detect staleness.
 static SECURITY_HEADERS_VERSION: AtomicU64 = AtomicU64::new(0);
 
-// Thread-local cache of built security headers to avoid RwLock reads per request.
-//
-// The seed version is `u64::MAX`, NOT `0`: the global counter starts at 0 and
-// only ever increments, so a `0` seed makes the empty cache look *valid* on a
-// fresh thread and `get_security_headers()` returns nothing forever unless the
-// app happens to call a `secure_headers_*` builtin. That silently dropped the
-// SEC-056 baseline (`X-Frame-Options`, `X-Content-Type-Options`) from every
-// default-configured production app.
-thread_local! {
-    static CACHED_SECURITY_HEADERS: RefCell<(u64, Vec<(String, String)>)> =
-        const { RefCell::new((u64::MAX, Vec::new())) };
+/// The number of the configuration in force: another one after each change.
+pub fn security_headers_version() -> u64 {
+    SECURITY_HEADERS_VERSION.load(Ordering::Acquire)
 }
 
-/// Bump the global version to invalidate all thread-local caches.
+/// Bump the global version to invalidate what threads made of the headers.
 fn invalidate_security_headers_cache() {
     SECURITY_HEADERS_VERSION.fetch_add(1, Ordering::Release);
 }
@@ -606,36 +598,10 @@ pub fn register_security_headers_builtins(env: &mut Environment) {
     );
 }
 
+/// The security headers of this application, in the order they are sent. Reads
+/// what every thread shares: whoever needs them for each reply keeps them until
+/// [`security_headers_version`] changes.
 pub fn get_security_headers() -> Vec<(String, String)> {
-    let mut headers = Vec::new();
-    append_security_headers(&mut headers);
-    headers
-}
-
-/// Append this thread's cached security headers to `out` — the response path's
-/// form of [`get_security_headers`], which skips the intermediate `Vec` (and,
-/// with headers disabled, does no work beyond the version check).
-pub fn append_security_headers(out: &mut Vec<(String, String)>) {
-    let current_version = SECURITY_HEADERS_VERSION.load(Ordering::Acquire);
-
-    CACHED_SECURITY_HEADERS.with(|cache| {
-        {
-            let cached = cache.borrow();
-            if cached.0 == current_version {
-                out.extend(cached.1.iter().cloned());
-                return;
-            }
-        }
-
-        // Rebuild from global state (only once per thread per config change)
-        let headers = build_security_headers_vec();
-        out.extend(headers.iter().cloned());
-        *cache.borrow_mut() = (current_version, headers);
-    })
-}
-
-/// Build the security headers Vec from global RwLock state.
-fn build_security_headers_vec() -> Vec<(String, String)> {
     if !SECURITY_HEADERS_ENABLED.read(|enabled| *enabled) {
         return Vec::new();
     }
@@ -721,17 +687,7 @@ pub fn set_security_headers_enabled(enabled: bool) {
 }
 
 pub fn security_headers_enabled() -> bool {
-    // Use the cached headers to check — if cache is valid and empty, headers are disabled
-    let current_version = SECURITY_HEADERS_VERSION.load(Ordering::Acquire);
-    CACHED_SECURITY_HEADERS.with(|cache| {
-        let cached = cache.borrow();
-        if cached.0 == current_version {
-            return !cached.1.is_empty();
-        }
-        drop(cached);
-        // Fall back to the shared value
-        SECURITY_HEADERS_ENABLED.read(|enabled| *enabled)
-    })
+    SECURITY_HEADERS_ENABLED.read(|enabled| *enabled)
 }
 
 #[cfg(test)]
@@ -750,14 +706,24 @@ mod tests {
         invalidate_security_headers_cache();
     }
 
-    /// Regression: the thread-local cache must not start out looking valid.
-    /// It seeded `(0, vec![])` while the global version counter also starts at
-    /// 0, so a fresh worker thread compared equal, returned the empty vector,
-    /// and every default-configured production response shipped without the
-    /// SEC-056 baseline headers. Goes through `get_security_headers()` (the
-    /// function `serve` actually calls) on a thread that has never touched the
-    /// cache — the other tests call `build_security_headers_vec()` directly and
-    /// so never exercised this path.
+    /// Every change gives the configuration another number: that is all that
+    /// tells a thread its copy of the headers is out of date.
+    #[test]
+    fn each_change_has_a_number_of_its_own() {
+        let _g = TEST_LOCK.lock().unwrap();
+        reset();
+        let mut seen = vec![security_headers_version()];
+        for enabled in [false, true] {
+            set_security_headers_enabled(enabled);
+            assert_eq!(security_headers_enabled(), enabled);
+            seen.push(security_headers_version());
+        }
+        assert!(seen.windows(2).all(|pair| pair[0] < pair[1]), "{seen:?}");
+    }
+
+    /// Regression: a fresh thread has the baseline. What each thread kept once
+    /// started out looking valid, and empty: every default-configured
+    /// production response shipped without the SEC-056 headers.
     #[test]
     fn get_security_headers_emits_baseline_on_a_fresh_thread() {
         let _g = TEST_LOCK.lock().unwrap();
@@ -783,8 +749,6 @@ mod tests {
                 .any(|(k, v)| k == "Referrer-Policy" && v == "strict-origin-when-cross-origin"),
             "fresh thread got no Referrer-Policy: {headers:?}"
         );
-        // And the same thread must keep returning them once cached.
-        assert!(!get_security_headers().is_empty());
     }
 
     #[test]
@@ -795,7 +759,7 @@ mod tests {
         let _g = TEST_LOCK.lock().unwrap();
         reset();
 
-        let headers = build_security_headers_vec();
+        let headers = get_security_headers();
         let xfo = headers.iter().find(|(k, _)| k == "X-Frame-Options");
         assert_eq!(xfo, Some(&("X-Frame-Options".into(), "SAMEORIGIN".into())));
         let xcto = headers.iter().find(|(k, _)| k == "X-Content-Type-Options");
@@ -830,7 +794,7 @@ mod tests {
             invalidate_security_headers_cache();
         }
 
-        let headers = build_security_headers_vec();
+        let headers = get_security_headers();
         let hsts = headers
             .iter()
             .find(|(k, _)| k == "Strict-Transport-Security")
@@ -851,7 +815,7 @@ mod tests {
 
         set_security_headers_enabled(false);
         assert!(
-            build_security_headers_vec().is_empty(),
+            get_security_headers().is_empty(),
             "disabled state must emit zero headers"
         );
 

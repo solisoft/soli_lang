@@ -134,7 +134,7 @@ src/tree_log.rs RUNNING
 # Caches and memos
 crates/soli-stdlib/src/env.rs GETENV_CACHE
 src/interpreter/builtins/i18n/mod.rs TABLE_CACHE
-crates/soli-stdlib/src/security_headers.rs CACHED_SECURITY_HEADERS
+src/serve/shared_headers.rs SECURITY
 src/interpreter/builtins/template.rs FILE_MTIME_CACHE
 src/interpreter/builtins/template.rs PUBLIC_URL_CACHE
 crates/soli-core/src/interpreter/value.rs METHOD_EPOCH
@@ -147,6 +147,7 @@ src/serve/static_files.rs STATIC_MISSES
 src/serve/static_files.rs CANONICAL
 src/serve/static_files.rs MISSING
 crates/soli-ctx/src/tenant.rs TENANT_VALUE_SLOTS
+crates/soli-ctx/src/tenant.rs TENANT_VALUE_COPIES
 src/template/mod.rs INCLUDES
 src/template/response_cache.rs RESPONSE_CACHE
 src/template/response_cache.rs UNCACHEABLE
@@ -255,6 +256,9 @@ src/vm/global_cache.rs NEXT_EPOCH
 # Optional builtin modules registered on first use: builtins, not request state
 src/interpreter/builtins/lazy.rs LOADED
 src/interpreter/builtins/lazy.rs INDEXING
+
+# The number this thread drew, for what is split between threads.
+crates/soli-ctx/src/own_lines.rs NUMBER
 
 # Weak handles from the last HTTP completion, rechecked by the next on this worker.
 src/serve/retention.rs PREVIOUS

@@ -20,6 +20,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use hyper::header::{self, HeaderName};
+
 use crate::interpreter::builtins::server::{set_raw_body, set_raw_query, RawBody};
 use crate::interpreter::value::{HashKey, HashPairs};
 use crate::interpreter::{Interpreter, Value};
@@ -77,7 +79,7 @@ pub(super) fn build(
     let parsed_body = if data.method == "GET" || data.method == "HEAD" {
         ParsedBody::default()
     } else {
-        let content_type = header_str(&data.headers, "content-type");
+        let content_type = header_str(&data.headers, header::CONTENT_TYPE);
         parse_request_body(
             &data.body,
             content_type,
@@ -94,10 +96,13 @@ pub(super) fn build(
     // `headers` is moved into `RequestData`. Its response lands in the live
     // DOM, where the page-level dev bar already exists — injecting a second
     // one into the fragment produces stacked bars.
+    static HX_REQUEST: HeaderName = HeaderName::from_static("hx-request");
+    static X_REQUESTED_WITH: HeaderName = HeaderName::from_static("x-requested-with");
+    static SEC_FETCH_DEST: HeaderName = HeaderName::from_static("sec-fetch-dest");
     let bar_target = dev_bar::bar_target(
-        header_str(&data.headers, "hx-request"),
-        header_str(&data.headers, "x-requested-with"),
-        header_str(&data.headers, "sec-fetch-dest"),
+        header_str(&data.headers, &HX_REQUEST),
+        header_str(&data.headers, &X_REQUESTED_WITH),
+        header_str(&data.headers, &SEC_FETCH_DEST),
     );
 
     // Take ownership of headers and query to avoid cloning individual keys/values.
@@ -135,14 +140,14 @@ pub(super) fn build(
     // below doesn't re-probe the hash by string key.
     let (request_hash, all_params) = build_request_hash_with_parsed(
         &data.method,
-        &data.path,
+        data.path.clone(),
         params,
         query,
         headers,
         cookies_value.clone(),
         data.body.clone(),
         parsed_body,
-        &data.peer_ip,
+        data.peer.text.clone(),
     );
 
     // Expose params and cookies as globals so middleware, handlers, and views
@@ -229,10 +234,10 @@ fn publish_request_host(data: &RequestData, scheme: &Scheme) {
     let req_host = if scheme.trust_proxy {
         header_str(&data.headers, "x-forwarded-host")
             .map(|v| first_forwarded_token(v).to_string())
-            .or_else(|| header_str(&data.headers, "host").map(|v| v.to_string()))
+            .or_else(|| header_str(&data.headers, header::HOST).map(|v| v.to_string()))
             .unwrap_or_default()
     } else {
-        header_str(&data.headers, "host")
+        header_str(&data.headers, header::HOST)
             .map(|v| v.to_string())
             .unwrap_or_default()
     };

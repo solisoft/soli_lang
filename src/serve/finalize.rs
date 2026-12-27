@@ -25,7 +25,7 @@ use crate::interpreter::builtins::session::{
 
 use super::{
     dev_bar, dev_store, log_timestamp, middleware_log, otel, phase_log, prod_log, route_log,
-    span_log, template_warnings, view_log, ResponseData,
+    shared_headers, span_log, template_warnings, view_log, ResponseData,
 };
 
 /// Everything the tail of a request needs, gathered rather than captured.
@@ -126,7 +126,7 @@ fn cookies(f: &Finalizer, resp: &mut ResponseData) {
 
 /// Add security headers if enabled
 fn security_headers(resp: &mut ResponseData) {
-    crate::interpreter::builtins::security_headers::append_security_headers(&mut resp.headers);
+    resp.shared = shared_headers::security();
 }
 
 /// W3C Trace Context: always echo a traceparent when OTEL is on so

@@ -59,6 +59,8 @@ Three helpers, so a singleton keeps its shape and changes only what it is. Each 
 | `Mutex<Option<T>>`, `OnceLock<T>` | `TenantCell<T>` | `get` / `set` / `set_once` / `get_or_init` / `clear` |
 | `lazy_static! { RwLock<T> }` | `TenantValue<T>` | `read(\|v\| …)` / `write(\|v\| …)` — the constructor is part of the declaration, so it replaces `lazy_static!` outright and stays `const`. **One lock per tenant**: a closure that blocks under `write` (the database JWT login does, for its network timeout) stalls that tenant alone |
 
+**What every request reads** is declared with `TenantValue::read_mostly`: the configuration and the registries that only loading writes. Taking a read lock writes to the lock, so the cores wait for one another to read it. With `read_mostly` each thread reads a copy that all of them share, and checks a version number that a write changes; the next read sees the write, as under the lock. A write costs a copy of the value, so what a request writes stays a plain `TenantValue::new`. For a counter that every request adds to, `soli_ctx::own_lines::Tally` gives each thread cache lines of its own.
+
 `read`/`write` take a closure rather than returning a guard: the value lives inside a map inside the lock, and stable Rust has no way to hand out a guard borrowed into it (`parking_lot`'s mapped guards would, but it is not a direct dependency). In exchange the lock is always released. Anything `Rc`-based stays in a plain `thread_local!`: a bound worker thread already is per application.
 
 ### Done, and left

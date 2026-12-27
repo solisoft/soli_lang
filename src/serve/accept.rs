@@ -12,8 +12,12 @@
 //! holds one for as long as it lives, and [`dispatch`] answers one request on
 //! it.
 
+use std::future::Future;
 use std::net::SocketAddr;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::task::{Context, Poll, Waker};
 use std::thread;
 use std::time::Duration;
 
@@ -24,13 +28,14 @@ use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::conn::auto;
 use tokio::net::TcpListener;
+use tokio::time::Sleep;
 use tokio_rustls::TlsAcceptor;
 
 use super::tls::{Tls, HANDSHAKE_TIMEOUT};
 use super::{
     add_header_checked, cors, full, handle_hyper_request, lanes, pipeline, server_constants,
-    shutdown, spawn_drain_on_signal, strict_port_requested, tenant, vhost, worker_io, ResponseBody,
-    TenantRuntime,
+    shutdown, spawn_drain_on_signal, strict_port_requested, tenant, vhost, worker_io, Peer,
+    ResponseBody, TenantRuntime,
 };
 
 /// Everything the listening thread needs, gathered rather than captured.
@@ -395,19 +400,27 @@ async fn serve_connection<S>(
     // last client has actually finished. Dropped on every exit
     // path, including error and panic.
     let _conn = shutdown::ConnectionGuard::new();
-    // Request accounting for the idle watchdog below: how many requests have
-    // started on this connection, and how many are still being answered.
-    let activity = Arc::new(ConnectionActivity::default());
-    let service_activity = activity.clone();
+    let activity = Arc::new(Connection {
+        router,
+        peer_addr,
+        peer: Peer::at(peer_addr.ip()),
+        over_tls,
+        started: AtomicU64::new(0),
+        in_flight: AtomicUsize::new(0),
+    });
+    let service_connection = activity.clone();
     let service = service_fn(move |req| {
-        let router = router.clone(); // Arc clone is cheap
-        let in_flight = InFlight::start(service_activity.clone());
+        let in_flight = InFlight::start(service_connection.clone());
+        // In a box: each `async fn` it goes through would copy it, and keep room
+        // for it beside what it hands on.
+        let req = Box::new(req);
         async move {
-            let _in_flight = in_flight;
+            let connection = &in_flight.0;
             let Some(common) = worker_io::answered_elsewhere(&req) else {
-                return dispatch(req, &router, peer_addr, over_tls).await;
+                return dispatch(req, connection).await;
             };
-            let answer = async move { dispatch(req, &router, peer_addr, over_tls).await };
+            let connection = connection.clone();
+            let answer = async move { dispatch(req, &connection).await };
             common.spawn(answer).await.unwrap_or_else(|e| {
                 eprintln!("[serve] a request ended without an answer: {e}");
                 Ok(pipeline::internal_error())
@@ -461,65 +474,88 @@ async fn serve_connection<S>(
     // period is shut down gracefully: h2 sends GOAWAY and lets open streams
     // (SSE included) finish; h1 finishes the current response first.
     let idle = Duration::from_secs(server_constants::connection_idle_timeout_secs());
+    let watch = tokio::time::sleep(idle);
+    tokio::pin!(watch);
+    let mut watched_by = None;
     let mut seen_requests = activity.started();
     let mut shutting_down = false;
-    loop {
-        tokio::select! {
-            _result = connection.as_mut() => {
-                // Connection errors are silently ignored, as before.
-                break;
-            }
-            _ = tokio::time::sleep(idle), if !shutting_down => {
-                let started = activity.started();
-                if started == seen_requests && activity.in_flight() == 0 {
-                    connection.as_mut().graceful_shutdown();
-                    shutting_down = true;
-                }
-                seen_requests = started;
-            }
+    std::future::poll_fn(|cx| loop {
+        // Connection errors are silently ignored, as before.
+        if connection.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(());
         }
+        if shutting_down || !rings(watch.as_mut(), &mut watched_by, cx) {
+            return Poll::Pending;
+        }
+        let started = activity.started();
+        if started == seen_requests && activity.in_flight() == 0 {
+            connection.as_mut().graceful_shutdown();
+            shutting_down = true;
+        }
+        seen_requests = started;
+        watch.as_mut().reset(tokio::time::Instant::now() + idle);
+        watched_by = None;
+    })
+    .await;
+}
+
+/// Whether `alarm` has gone off. `asked_by` is who it wakes, and `None` before
+/// it was first asked: it is asked again only for another waker, as a request
+/// polls its connection several times and each question has the alarm write down
+/// who asks.
+fn rings(alarm: Pin<&mut Sleep>, asked_by: &mut Option<Waker>, cx: &mut Context<'_>) -> bool {
+    let waits = |waker: &Waker| waker.will_wake(cx.waker());
+    if asked_by.as_ref().is_some_and(waits) && !alarm.is_elapsed() {
+        return false;
     }
+    *asked_by = Some(cx.waker().clone());
+    // Out of the task's budget: once that is spent, it answers "not yet"
+    // without writing anything down.
+    Pin::new(&mut tokio::task::coop::unconstrained(alarm))
+        .poll(cx)
+        .is_ready()
 }
 
-/// Per-connection request counters for the idle watchdog in
-/// [`serve_connection`]. Two relaxed atomics per request.
-#[derive(Default)]
-struct ConnectionActivity {
-    started: std::sync::atomic::AtomicU64,
-    in_flight: std::sync::atomic::AtomicUsize,
+/// What the requests of a connection share. They hold this and not the router
+/// itself: there is one for all the connections, and each core that took a
+/// reference to it would wait for the others.
+pub(super) struct Connection {
+    router: Arc<vhost::Router<TenantRuntime>>,
+    pub(super) peer_addr: SocketAddr,
+    pub(super) peer: Peer,
+    /// The connection is on this server's own HTTPS port.
+    pub(super) over_tls: bool,
+    /// How many requests have started, for the idle watchdog in
+    /// [`serve_connection`], and how many are still being answered.
+    started: AtomicU64,
+    in_flight: AtomicUsize,
 }
 
-impl ConnectionActivity {
+impl Connection {
     fn started(&self) -> u64 {
-        self.started.load(std::sync::atomic::Ordering::Relaxed)
+        self.started.load(Ordering::Relaxed)
     }
 
     fn in_flight(&self) -> usize {
-        self.in_flight.load(std::sync::atomic::Ordering::Relaxed)
+        self.in_flight.load(Ordering::Relaxed)
     }
 }
 
 /// One request being answered; dropped (on every path) when its handler
 /// future completes or is cancelled.
-struct InFlight(Arc<ConnectionActivity>);
+struct InFlight(Arc<Connection>);
 
 impl InFlight {
-    fn start(activity: Arc<ConnectionActivity>) -> Self {
-        activity
-            .started
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        activity
-            .in_flight
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        InFlight(activity)
+    fn start(connection: Arc<Connection>) -> Self {
+        connection.started.fetch_add(1, Ordering::Relaxed);
+        connection.in_flight.fetch_add(1, Ordering::Relaxed);
+        InFlight(connection)
     }
 }
 
 impl Drop for InFlight {
     fn drop(&mut self) {
-        self.0
-            .in_flight
-            .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        self.0.in_flight.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -528,10 +564,8 @@ impl Drop for InFlight {
 /// Three things happen around the handler and none of them is routing: the
 /// drain check, choosing which application serves this `Host`, and CORS.
 async fn dispatch(
-    mut req: Request<Incoming>,
-    router: &vhost::Router<TenantRuntime>,
-    peer_addr: SocketAddr,
-    over_tls: bool,
+    mut req: Box<Request<Incoming>>,
+    connection: &Connection,
 ) -> Result<Response<ResponseBody>, hyper::Error> {
     // Draining: refuse new work, but let the probes
     // through — `/_ready` answering 503 is precisely how
@@ -563,7 +597,7 @@ async fn dispatch(
         .or_else(|| req.uri().host());
     // Borrowed, not cloned: the bundle holds several channel senders whose
     // shared refcounts every request would otherwise bump and drop.
-    let Some(runtime) = router.resolve(host) else {
+    let Some(runtime) = connection.router.resolve(host) else {
         // No application claims this host and there is
         // no fallback. 421 is the answer that tells a
         // client it reached the wrong server, rather
@@ -603,7 +637,9 @@ async fn dispatch(
             // its own beyond the ones just added.
             return (preflight_response, None);
         }
-        let result = handle_hyper_request(req, runtime, peer_addr, over_tls).await;
+        // In a box: what surrounds it is moved several times on its way here,
+        // and would carry these kilobytes along each time.
+        let result = in_a_box(|| handle_hyper_request(req, runtime, connection)).await;
         // The decision leaves the scope with the result:
         // the allow headers are stamped on the response
         // below, outside it.
@@ -630,6 +666,14 @@ async fn dispatch(
         }
         (result, _) => result,
     }
+}
+
+/// The future `make` returns, written where it will stay: `Box::pin(make())`
+/// writes it on the stack and copies the whole of it, what it has not begun to
+/// use included.
+#[inline(always)]
+pub(super) fn in_a_box<F>(make: impl FnOnce() -> F) -> Pin<Box<F>> {
+    Box::into_pin(Box::write(Box::new_uninit(), make()))
 }
 
 /// Two headers HTTP/2 spells its own way, put as the rest of the server reads
@@ -679,6 +723,52 @@ fn stamp_noindex(response: &mut Response<ResponseBody>) {
         .headers_mut()
         .entry("x-robots-tag")
         .or_insert(hyper::header::HeaderValue::from_static("noindex, nofollow"));
+}
+
+#[cfg(test)]
+mod idle_watch_tests {
+    use super::*;
+    use tokio::task::coop;
+    use tokio::time::{interval, sleep, timeout, Instant};
+
+    const PERIOD: Duration = Duration::from_secs(60);
+
+    /// After how many seconds the alarm goes off for a task that does
+    /// `meanwhile` each time it is polled.
+    async fn rung_after(mut meanwhile: impl FnMut(&mut Context<'_>)) -> Option<u64> {
+        let asked = Instant::now();
+        let alarm = sleep(PERIOD);
+        tokio::pin!(alarm);
+        let mut asked_by = None;
+        let rung = std::future::poll_fn(|cx| {
+            meanwhile(cx);
+            if rings(alarm.as_mut(), &mut asked_by, cx) {
+                Poll::Ready(asked.elapsed().as_secs())
+            } else {
+                Poll::Pending
+            }
+        });
+        // ignored: it never went off, which the caller expects it to
+        timeout(PERIOD * 3, rung).await.ok()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_alarm_wakes_a_task_polled_many_times_meanwhile() {
+        let mut requests = interval(Duration::from_secs(7));
+        let rung = rung_after(|cx| while requests.poll_tick(cx).is_ready() {}).await;
+        assert_eq!(rung, Some(60), "and not at the request after");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_alarm_knows_a_task_whose_budget_is_spent() {
+        let spent = |cx: &mut Context<'_>| {
+            while coop::has_budget_remaining() {
+                let one = std::pin::pin!(coop::consume_budget());
+                assert!(one.poll(cx).is_ready());
+            }
+        };
+        assert_eq!(rung_after(spent).await, Some(60));
+    }
 }
 
 #[cfg(test)]

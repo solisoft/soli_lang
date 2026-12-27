@@ -21,9 +21,15 @@ crate::request_local! {
 
 /// Record the action name for the in-flight request on this worker thread.
 pub fn set_current_action(action: &str) {
-    CURRENT_ACTION.with(|cell| {
-        *cell.borrow_mut() = action.to_string();
-    });
+    CURRENT_ACTION.with(|cell| write_over(&mut cell.borrow_mut(), action));
+}
+
+/// `text` in the place of what `slot` holds, and in its memory: for what each
+/// request writes anew.
+#[inline]
+pub(crate) fn write_over(slot: &mut String, text: &str) {
+    slot.clear();
+    slot.push_str(text);
 }
 
 /// The action name recorded for the current request, or "" outside a request.

@@ -29,6 +29,8 @@ pub mod statsd;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, OnceLock};
+
+use soli_ctx::own_lines::Tally;
 use web_time::Duration;
 
 use registry::{Family, Histogram, Kind, Labels, Registry, SeriesValue};
@@ -90,7 +92,8 @@ pub struct FamilySnapshot {
 }
 
 pub struct Metrics {
-    pub http_requests_total: AtomicU64,
+    /// Every request adds to it, whatever answers.
+    pub http_requests_total: Tally,
     pub lexing: Histogram,
     pub parsing: Histogram,
     pub vm_execution: Histogram,
@@ -181,7 +184,7 @@ impl Metrics {
         let buckets = config::config().buckets.clone();
         let h = || Histogram::new(buckets.clone());
         Self {
-            http_requests_total: AtomicU64::new(0),
+            http_requests_total: Tally::new(),
             lexing: h(),
             parsing: h(),
             vm_execution: h(),
@@ -231,17 +234,15 @@ impl Metrics {
     /// Every family — built-in first, then the app's by name.
     pub fn families(&self) -> Vec<FamilySnapshot> {
         let counter =
-            |name: &str, prom_name: &str, help: &'static str, v: &AtomicU64| FamilySnapshot {
+            |name: &str, prom_name: &str, help: &'static str, total: u64| FamilySnapshot {
                 name: name.to_string(),
                 prom_name: prom_name.to_string(),
                 help: Some(help),
                 unit: None,
                 kind: Kind::Counter,
-                series: vec![(
-                    Vec::new(),
-                    SeriesValue::Number(v.load(Ordering::Relaxed) as f64),
-                )],
+                series: vec![(Vec::new(), SeriesValue::Number(total as f64))],
             };
+        let count = |v: &AtomicU64| v.load(Ordering::Relaxed);
         let histogram = |b: &Builtin, h: &Histogram| FamilySnapshot {
             name: b.name.to_string(),
             prom_name: b.prom_name.to_string(),
@@ -255,11 +256,11 @@ impl Metrics {
                 "soli.http.requests",
                 "soli_http_requests_total",
                 "Total number of HTTP requests handled.",
-                &self.http_requests_total,
+                self.http_requests_total.total(),
             ),
             histogram(&HTTP_QUEUE, &self.http_queue_duration),
-            counter("soli.http.queue.rejections", "soli_http_queue_rejections_total", "HTTP requests refused by the worker queue (503).", &self.http_queue_rejections_total),
-            counter("soli.http.worker.timeouts", "soli_http_worker_timeouts_total", "HTTP worker response timeouts (504).", &self.http_worker_timeouts_total),
+            counter("soli.http.queue.rejections", "soli_http_queue_rejections_total", "HTTP requests refused by the worker queue (503).", count(&self.http_queue_rejections_total)),
+            counter("soli.http.worker.timeouts", "soli_http_worker_timeouts_total", "HTTP worker response timeouts (504).", count(&self.http_worker_timeouts_total)),
             histogram(&LEXING, &self.lexing),
             histogram(&PARSING, &self.parsing),
             histogram(&VM_EXECUTION, &self.vm_execution),
@@ -294,19 +295,19 @@ impl Metrics {
                 "soli.vm.handler.demotions",
                 "soli_vm_handler_demotions_total",
                 "Handlers demoted from the bytecode VM to the tree-walking interpreter (cached per worker; non-zero means some handlers run on the slower engine).",
-                &self.vm_handler_demotions_total,
+                count(&self.vm_handler_demotions_total),
             ),
             counter(
                 "soli.vm.engine.divergences",
                 "soli_vm_engine_divergences_total",
                 "Handlers that failed on the bytecode VM and succeeded when re-run on the tree-walking interpreter (a VM bug; should stay at zero).",
-                &self.vm_engine_divergences_total,
+                count(&self.vm_engine_divergences_total),
             ),
             counter(
                 "soli.handler.panics",
                 "soli_handler_panics_total",
                 "Requests whose handler panicked and was contained by the worker (client received a 500; the worker stayed up).",
-                &self.handler_panics_total,
+                count(&self.handler_panics_total),
             ),
         ];
         let statsd_dropped = statsd::sink()
@@ -675,7 +676,7 @@ checkout_time_count{plan=\"pro \\\"x\\\"\\nline\\\\\"} 3\n";
     #[test]
     fn builtin_exposition_keeps_counter_names_and_adds_histograms() {
         let m = Metrics::new();
-        m.http_requests_total.fetch_add(2, Ordering::Relaxed);
+        m.http_requests_total.add(2);
         m.db_query.observe(0.003);
         m.http_request_duration
             .record(&request_labels("get", 404, Some("posts#show")), 0.02);

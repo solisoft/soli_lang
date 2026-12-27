@@ -112,5 +112,6 @@ fn json(body: String) -> ResponseData {
             "application/json; charset=utf-8".to_string(),
         )],
         body: body.into(),
+        shared: None,
     }
 }

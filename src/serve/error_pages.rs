@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use crate::interpreter::builtins::html::html_escape as escape_html;
+use crate::interpreter::value::SoliStr;
 use crate::interpreter::Interpreter;
 
 use super::RequestData;
@@ -187,8 +188,7 @@ pub(super) fn render_error_page(
     // can still evaluate snippets that touch `req.body`. The
     // trusted-peer check mirrors the REPL auth: same network shape is
     // treated as same trust boundary across both endpoints.
-    let peer_trusted =
-        super::dev_routes::is_local_dev_peer_str(&request_data.peer_ip, &request_data.headers);
+    let peer_trusted = super::dev_routes::is_local_dev(&request_data.peer, &request_data.headers);
     let request_data_json = build_redacted_request_data_json(
         request_data,
         super::dev_routes::dev_repl_allows_remote() && !peer_trusted,
@@ -972,7 +972,7 @@ fn param_should_redact(key: &str) -> bool {
 /// true. Values pass through serde_json so quotes / control chars get
 /// escaped properly (the previous `format!("{:?}", map)` rendering would
 /// silently break on values containing `"` or `\`).
-fn redact_map<F>(map: &[(String, String)], should_redact: F) -> serde_json::Value
+fn redact_map<F>(map: &[(SoliStr, SoliStr)], should_redact: F) -> serde_json::Value
 where
     F: Fn(&str) -> bool,
 {
@@ -981,9 +981,9 @@ where
         let value = if should_redact(k) {
             serde_json::Value::String("[REDACTED]".to_string())
         } else {
-            serde_json::Value::String(v.clone())
+            serde_json::Value::String(v.to_string())
         };
-        out.insert(k.clone(), value);
+        out.insert(k.to_string(), value);
     }
     serde_json::Value::Object(out)
 }
@@ -1521,16 +1521,16 @@ mod tests {
         headers.insert("user-agent", "tests/1.0".parse().unwrap());
 
         let query = vec![
-            ("page".to_string(), "2".to_string()),
-            ("password".to_string(), "p4ssw0rd".to_string()),
-            ("api_key".to_string(), "secret-key".to_string()),
-            ("csrf_token".to_string(), "abc123".to_string()),
+            ("page".into(), "2".into()),
+            ("password".into(), "p4ssw0rd".into()),
+            ("api_key".into(), "secret-key".into()),
+            ("csrf_token".into(), "abc123".into()),
         ];
 
         RequestData {
             method: std::borrow::Cow::Borrowed("POST"),
             body_reservation: None,
-            path: "/login".to_string(),
+            path: "/login".into(),
             query,
             headers,
             body: "password=hunter2&user=alice".into(),
@@ -1538,7 +1538,7 @@ mod tests {
             raw_body: None,
             multipart_form: None,
             multipart_files: None,
-            peer_ip: "127.0.0.1".to_string(),
+            peer: crate::serve::Peer::named("127.0.0.1"),
             over_tls: false,
             enqueued_at: None,
             replay: false,
@@ -1634,7 +1634,7 @@ mod tests {
         );
         let req = RequestData {
             method: std::borrow::Cow::Borrowed("GET"),
-            path: "/x".to_string(),
+            path: "/x".into(),
             query: Vec::new(),
             headers,
             body: r#"{"k":"v\\""}"#.into(),
@@ -1643,7 +1643,7 @@ mod tests {
             body_reservation: None,
             multipart_form: None,
             multipart_files: None,
-            peer_ip: "127.0.0.1".to_string(),
+            peer: crate::serve::Peer::named("127.0.0.1"),
             over_tls: false,
             enqueued_at: None,
             replay: false,

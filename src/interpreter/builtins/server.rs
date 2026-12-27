@@ -939,14 +939,20 @@ mod expand_wildcard_action_tests {
 /// allocations, per request, per worker — before the nester deduplicated them.
 /// Rack caps this the same way. `SOLI_MAX_PARAM_PAIRS` overrides it.
 pub(crate) fn max_param_pairs() -> usize {
-    crate::platform::env::var("SOLI_MAX_PARAM_PAIRS")
-        .ok()
-        .and_then(|v| v.trim().parse::<usize>().ok())
-        .filter(|n| *n > 0)
-        .unwrap_or(4096)
+    static PAIRS: OnceLock<usize> = OnceLock::new();
+    crate::serve::server_constants::read_once(&PAIRS, || {
+        crate::platform::env::var("SOLI_MAX_PARAM_PAIRS")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .filter(|n| *n > 0)
+            .unwrap_or(4096)
+    })
 }
 
-pub fn parse_query_pairs(query: &str) -> Vec<(String, String)> {
+pub fn parse_query_pairs<T>(query: &str) -> Vec<(T, T)>
+where
+    T: for<'a> From<&'a str>,
+{
     let mut result = Vec::new();
     if query.is_empty() {
         return result;
@@ -962,22 +968,25 @@ pub fn parse_query_pairs(query: &str) -> Vec<(String, String)> {
         if result.len() >= max_pairs {
             break;
         }
-        if let Some((key, value)) = pair.split_once('=') {
-            let decoded_key = urlencoding::decode(&key.replace('+', " "))
-                .unwrap_or_else(|_| key.into())
-                .into_owned();
-            let decoded_value = urlencoding::decode(&value.replace('+', " "))
-                .unwrap_or_else(|_| value.into())
-                .into_owned();
-            result.push((decoded_key, decoded_value));
-        } else {
-            let decoded = urlencoding::decode(&pair.replace('+', " "))
-                .unwrap_or_else(|_| pair.into())
-                .into_owned();
-            result.push((decoded, String::new()));
-        }
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        result.push((decode_param(key), decode_param(value)));
     }
     result
+}
+
+/// One side of a `key=value` pair with its `+` and `%XX` decoded, or as it was
+/// sent when they do not make text.
+fn decode_param<T>(raw: &str) -> T
+where
+    T: for<'a> From<&'a str>,
+{
+    if !raw.bytes().any(|byte| matches!(byte, b'+' | b'%')) {
+        return raw.into();
+    }
+    match urlencoding::decode(&raw.replace('+', " ")) {
+        Ok(text) => (*text).into(),
+        Err(_) => raw.into(),
+    }
 }
 
 /// Rack-style parameter nesting depth cap: a hostile key like `a[b][b][b]…`
@@ -988,7 +997,7 @@ const MAX_PARAM_DEPTH: usize = 32;
 /// converted to `Value` once at the end (mutating `Rc<RefCell<…>>` trees
 /// in place would fight the borrow checker for no gain).
 enum ParamNode {
-    Str(String),
+    Str(SoliStr),
     Map(indexmap::IndexMap<String, ParamNode>),
     List(Vec<ParamNode>),
 }
@@ -1034,7 +1043,7 @@ fn parse_bracket_key(key: &str) -> Option<Vec<ParamSeg>> {
 
 /// Insert one value at a segment path, Rack-style. On a type conflict
 /// (`a=1&a[b]=2`) the later assignment replaces the earlier value.
-fn insert_param(node: &mut ParamNode, segs: &[ParamSeg], value: String) {
+fn insert_param(node: &mut ParamNode, segs: &[ParamSeg], value: SoliStr) {
     let Some(seg) = segs.first() else {
         *node = ParamNode::Str(value);
         return;
@@ -1049,7 +1058,7 @@ fn insert_param(node: &mut ParamNode, segs: &[ParamSeg], value: String) {
             };
             let child = map
                 .entry(name.clone())
-                .or_insert_with(|| ParamNode::Str(String::new()));
+                .or_insert_with(|| ParamNode::Str(SoliStr::new()));
             insert_param(child, &segs[1..], value);
         }
         ParamSeg::Append => {
@@ -1085,7 +1094,7 @@ fn insert_param(node: &mut ParamNode, segs: &[ParamSeg], value: String) {
 
 fn param_node_to_value(node: ParamNode) -> Value {
     match node {
-        ParamNode::Str(s) => Value::String(s.into()),
+        ParamNode::Str(s) => Value::String(s),
         ParamNode::Map(map) => {
             let mut pairs = HashPairs::with_capacity(map.len());
             for (k, v) in map {
@@ -1104,21 +1113,30 @@ fn param_node_to_value(node: ParamNode) -> Value {
 /// Numeric segments are hash keys ("0", "1"), not array indices — arrays
 /// come only from `[]`. Keys without brackets (or with malformed /
 /// over-deep bracket syntax) stay flat literal keys.
-pub fn nest_query_pairs(pairs: Vec<(String, String)>) -> HashPairs {
+pub fn nest_query_pairs<T>(pairs: Vec<(T, T)>) -> HashPairs
+where
+    T: AsRef<str> + Into<SoliStr>,
+{
+    if !pairs.iter().any(|(key, _)| key.as_ref().contains('[')) {
+        let flat = pairs
+            .into_iter()
+            .map(|(key, value)| (HashKey::String(key.into()), Value::String(value.into())));
+        return flat.collect();
+    }
     let mut root: indexmap::IndexMap<String, ParamNode> = indexmap::IndexMap::new();
     for (key, value) in pairs {
-        match parse_bracket_key(&key) {
+        match parse_bracket_key(key.as_ref()) {
             Some(segs) => {
                 let ParamSeg::Key(base) = &segs[0] else {
                     unreachable!("parse_bracket_key guarantees a Key base");
                 };
                 let child = root
                     .entry(base.clone())
-                    .or_insert_with(|| ParamNode::Str(String::new()));
-                insert_param(child, &segs[1..], value);
+                    .or_insert_with(|| ParamNode::Str(SoliStr::new()));
+                insert_param(child, &segs[1..], value.into());
             }
             None => {
-                root.insert(key, ParamNode::Str(value));
+                root.insert(key.as_ref().to_string(), ParamNode::Str(value.into()));
             }
         }
     }
@@ -1141,20 +1159,8 @@ pub fn parse_query_string(query: &str) -> HashMap<String, String> {
         if result.len() >= max_pairs {
             break;
         }
-        if let Some((key, value)) = pair.split_once('=') {
-            let decoded_key = urlencoding::decode(&key.replace('+', " "))
-                .unwrap_or_else(|_| key.into())
-                .into_owned();
-            let decoded_value = urlencoding::decode(&value.replace('+', " "))
-                .unwrap_or_else(|_| value.into())
-                .into_owned();
-            result.insert(decoded_key, decoded_value);
-        } else {
-            let decoded = urlencoding::decode(&pair.replace('+', " "))
-                .unwrap_or_else(|_| pair.into())
-                .into_owned();
-            result.insert(decoded, String::new());
-        }
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        result.insert(decode_param(key), decode_param(value));
     }
 
     result
@@ -1243,10 +1249,19 @@ crate::request_local! {
     static RAW_BODY: RefCell<Option<RawBody>> = const { RefCell::new(None) };
 }
 
+/// `*slot = value`, without a write when it is nothing in place of nothing: a
+/// value moved right after it was made is read back before its bytes are there,
+/// which the processor waits for.
+fn put<T>(slot: &RefCell<Option<T>>, value: Option<T>) {
+    if value.is_some() || slot.borrow().is_some() {
+        *slot.borrow_mut() = value;
+    }
+}
+
 /// Set what `raw_body()` answers. `None` when there is no body to give: outside
 /// a request, or when it was read as files.
 pub fn set_raw_body(body: Option<RawBody>) {
-    RAW_BODY.with(|cell| *cell.borrow_mut() = body);
+    RAW_BODY.with(|cell| put(cell, body));
 }
 
 fn raw_body() -> Result<Value, String> {
@@ -1263,7 +1278,7 @@ crate::request_local! {
 
 /// Set what `raw_query()` answers. `None` when there is no query to give.
 pub fn set_raw_query(query: Option<String>) {
-    RAW_QUERY.with(|cell| *cell.borrow_mut() = query);
+    RAW_QUERY.with(|cell| put(cell, query));
 }
 
 fn raw_query() -> Value {
@@ -1297,7 +1312,7 @@ pub fn parse_form_urlencoded_body(body: &str) -> Option<Value> {
     if body.is_empty() {
         return None;
     }
-    let form_data = parse_query_pairs(body);
+    let form_data: Vec<(SoliStr, SoliStr)> = parse_query_pairs(body);
     if form_data.is_empty() {
         return None;
     }
@@ -1329,7 +1344,10 @@ pub fn build_request_hash(
         method,
         path,
         params,
-        query.into_iter().collect(),
+        query
+            .into_iter()
+            .map(|(key, value)| (key.into(), value.into()))
+            .collect(),
         header_pairs,
         cookies,
         body,
@@ -1359,16 +1377,16 @@ pub fn build_request_hash(
 #[allow(clippy::too_many_arguments)]
 pub fn build_request_hash_with_parsed(
     method: &str,
-    path: &str,
+    path: impl Into<SoliStr>,
     params: HashMap<String, String>,
-    query: Vec<(String, String)>,
+    query: Vec<(SoliStr, SoliStr)>,
     headers: HashPairs,
     cookies: Value,
     body: impl Into<SoliStr>,
     parsed: ParsedBody,
-    peer_ip: &str,
+    peer_ip: impl Into<SoliStr>,
 ) -> (Value, Value) {
-    let body = body.into();
+    let (path, body, peer_ip) = (path.into(), body.into(), peer_ip.into());
     let mut route_pairs = HashPairs::with_capacity(params.len());
     for (k, v) in params {
         route_pairs.insert(HashKey::String(k.into()), Value::String(v.into()));
@@ -1392,7 +1410,7 @@ pub fn build_request_hash_with_parsed(
 
     let all_value = unified_params_value(&route_params, &query_params, &parsed);
 
-    let request_pairs: HashPairs = {
+    let request_pairs = {
         let keys = request_keys();
         // Count how many fields we'll actually insert
         let capacity = 6 // method, path, params, query, all and cookies: always
@@ -1402,32 +1420,32 @@ pub fn build_request_hash_with_parsed(
             + if parsed.form.is_some() { 1 } else { 0 }
             + if parsed.files.is_some() { 1 } else { 0 }
             + if !peer_ip.is_empty() { 1 } else { 0 };
-        let mut map = HashPairs::with_capacity(capacity);
-        map.insert(keys.method.clone(), Value::String(method.into()));
-        map.insert(keys.path.clone(), Value::String(path.into()));
-        map.insert(keys.params.clone(), Value::Hash(route_params));
-        map.insert(keys.query.clone(), Value::Hash(query_params));
+        let mut pairs = Vec::with_capacity(capacity);
+        pairs.push((keys.method.clone(), Value::String(method.into())));
+        pairs.push((keys.path.clone(), Value::String(path)));
+        pairs.push((keys.params.clone(), Value::Hash(route_params)));
+        pairs.push((keys.query.clone(), Value::Hash(query_params)));
         if let Some(v) = header_value {
-            map.insert(keys.headers.clone(), v);
+            pairs.push((keys.headers.clone(), v));
         }
         if !body.is_empty() {
-            map.insert(keys.body.clone(), Value::String(body));
+            pairs.push((keys.body.clone(), Value::String(body)));
         }
         if let Some(json) = parsed.json {
-            map.insert(keys.json.clone(), json);
+            pairs.push((keys.json.clone(), json));
         }
         if let Some(form) = parsed.form {
-            map.insert(keys.form.clone(), form);
+            pairs.push((keys.form.clone(), form));
         }
         if let Some(files) = parsed.files {
-            map.insert(keys.files.clone(), files);
+            pairs.push((keys.files.clone(), files));
         }
-        map.insert(keys.all.clone(), all_value.clone());
+        pairs.push((keys.all.clone(), all_value.clone()));
         if !peer_ip.is_empty() {
-            map.insert(keys.remote_addr.clone(), Value::String(peer_ip.into()));
+            pairs.push((keys.remote_addr.clone(), Value::String(peer_ip)));
         }
-        map.insert(keys.cookies.clone(), cookies_value);
-        map
+        pairs.push((keys.cookies.clone(), cookies_value));
+        HashPairs::from_distinct_pairs(pairs)
     };
 
     (Value::Hash(Rc::new(RefCell::new(request_pairs))), all_value)
@@ -2333,9 +2351,8 @@ mod nested_param_tests {
     use super::*;
 
     fn nested(query: &str) -> Value {
-        Value::Hash(Rc::new(RefCell::new(nest_query_pairs(parse_query_pairs(
-            query,
-        )))))
+        let pairs = parse_query_pairs::<SoliStr>(query);
+        Value::Hash(Rc::new(RefCell::new(nest_query_pairs(pairs))))
     }
 
     fn get(value: &Value, key: &str) -> Value {
@@ -2360,6 +2377,31 @@ mod nested_param_tests {
         let v = nested("title=Hello&body=World");
         assert_eq!(as_str(&get(&v, "title")), "Hello");
         assert_eq!(as_str(&get(&v, "body")), "World");
+    }
+
+    /// Without a bracket in any key, the pairs skip the tree. They read as they
+    /// would through it, in the same order.
+    #[test]
+    fn flat_keys_read_the_same_without_the_tree() {
+        let query = "b=1&a=2&b=3&c&d=%2B+x&e=%ff+y&=f&%C3%A9=g";
+        let read = |query: &str| -> Vec<String> {
+            let nested = nest_query_pairs(parse_query_pairs::<SoliStr>(query));
+            let entries = nested.iter();
+            entries.map(|(k, v)| format!("{k:?} = {v:?}")).collect()
+        };
+        let flat = read(query);
+        assert_eq!(flat.len(), 7, "{flat:?}");
+        let mut through_the_tree = read(&format!("{query}&z[y]=1"));
+        assert_eq!(through_the_tree.len(), 8);
+        through_the_tree.pop();
+        assert_eq!(flat, through_the_tree);
+
+        let v = nested(query);
+        assert_eq!(as_str(&get(&v, "b")), "3", "the last one wins");
+        assert_eq!(as_str(&get(&v, "c")), "");
+        assert_eq!(as_str(&get(&v, "d")), "+ x");
+        assert_eq!(as_str(&get(&v, "e")), "%ff+y", "not text: as it was sent");
+        assert_eq!(as_str(&get(&v, "é")), "g");
     }
 
     #[test]

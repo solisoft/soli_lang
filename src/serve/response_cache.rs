@@ -44,7 +44,7 @@ use web_time::{Duration, Instant};
 
 use bytes::Bytes;
 
-use super::ResponseData;
+use super::{shared_headers::SharedHeaders, ResponseData};
 
 /// The response header an application sets to have a response kept.
 pub(crate) const HEADER: &str = "soli-response-cache";
@@ -81,6 +81,8 @@ pub(crate) struct Ticket {
 struct Entry {
     status: u16,
     headers: Arc<Vec<(String, String)>>,
+    /// The security headers the reply was made with: a hit has them too.
+    shared: Option<SharedHeaders>,
     body: Bytes,
     expires: Instant,
     size: usize,
@@ -224,6 +226,7 @@ impl Store {
                 status: entry.status,
                 headers: (*entry.headers).clone(),
                 body: entry.body.clone(),
+                shared: entry.shared.clone(),
             },
             entry.usage_slot,
         ))
@@ -269,6 +272,7 @@ impl Store {
             Entry {
                 status: response.status,
                 headers: Arc::new(response.headers.clone()),
+                shared: response.shared.clone(),
                 body: response.body.clone(),
                 expires: Instant::now() + ttl,
                 size,
@@ -460,6 +464,7 @@ mod tests {
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
             body: Bytes::from_static(b"<html>page</html>"),
+            shared: None,
         }
     }
 
@@ -591,15 +596,14 @@ mod tests {
 
         let first = ticket("k");
         assert!(store.get(&first).is_none());
-        store.put(
-            ticket("k"),
-            &reply(200, &[]),
-            Duration::from_secs(60),
-            Some(7),
-        );
+        let mut made = reply(200, &[]);
+        let deny = hyper::header::HeaderValue::from_static("DENY");
+        made.shared = Some([(hyper::header::X_FRAME_OPTIONS, deny)].into());
+        store.put(ticket("k"), &made, Duration::from_secs(60), Some(7));
         let (kept, slot) = store.get(&ticket("k")).unwrap();
         assert_eq!(&kept.body[..], b"<html>page</html>");
         assert_eq!(slot, Some(7), "a hit is counted under its worker's route");
+        assert_eq!(kept.shared, made.shared, "a hit has the security headers");
 
         // Another connection commits: the entry no longer answers.
         writer.execute("INSERT INTO t VALUES (1)", []).unwrap();

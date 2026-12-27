@@ -16,7 +16,8 @@ use std::borrow::Cow;
 
 use bytes::Bytes;
 use http_body_util::Full;
-use hyper::Response;
+use hyper::header::HeaderName;
+use hyper::{HeaderMap, Response};
 
 use crate::serve::inject::{self, Probe};
 
@@ -103,18 +104,17 @@ pub fn inject_prefetch_tag(html: impl Into<String>) -> String {
 /// True when the request headers indicate a browser-issued *speculative*
 /// prefetch rather than a real navigation. Chrome/Edge send
 /// `Sec-Purpose: prefetch` (sometimes `prefetch;prerender`), older Chrome
-/// `Purpose: prefetch`, Firefox `X-Moz: prefetch`. `get_header` is invoked
-/// with lowercased header names and returns the raw value if present.
-pub fn is_prefetch_request<'a, F>(get_header: F) -> bool
-where
-    F: Fn(&str) -> Option<&'a str>,
-{
-    let signals_prefetch = |name: &str| {
-        get_header(name)
-            .map(|v| v.to_ascii_lowercase().contains("prefetch"))
-            .unwrap_or(false)
-    };
-    signals_prefetch("sec-purpose") || signals_prefetch("purpose") || signals_prefetch("x-moz")
+/// `Purpose: prefetch`, Firefox `X-Moz: prefetch`.
+pub fn is_prefetch_request(headers: &HeaderMap) -> bool {
+    static SIGNALS: [HeaderName; 3] = [
+        HeaderName::from_static("sec-purpose"),
+        HeaderName::from_static("purpose"),
+        HeaderName::from_static("x-moz"),
+    ];
+    SIGNALS.iter().any(|name| {
+        super::header_str(headers, name)
+            .is_some_and(|v| v.to_ascii_lowercase().contains("prefetch"))
+    })
 }
 
 /// `Cache-Control` to emit for an HTML response to a *speculative prefetch*
@@ -327,34 +327,30 @@ mod tests {
 
     #[test]
     fn detects_prefetch_request_headers() {
-        // Chrome/Edge speculative prefetch.
-        let h = |n: &str| match n {
-            "sec-purpose" => Some("prefetch"),
-            _ => None,
+        use hyper::header::HeaderValue;
+        let sent = |headers: &[(&'static str, &'static str)]| {
+            let headers = headers.iter().map(|(name, value)| {
+                let name = HeaderName::from_static(name);
+                (name, HeaderValue::from_static(value))
+            });
+            is_prefetch_request(&headers.collect())
         };
-        assert!(is_prefetch_request(h));
+        // Chrome/Edge speculative prefetch.
+        assert!(sent(&[("sec-purpose", "prefetch")]));
 
         // `prefetch;prerender` compound value still matches.
-        let h = |n: &str| match n {
-            "sec-purpose" => Some("prefetch;prerender"),
-            _ => None,
-        };
-        assert!(is_prefetch_request(h));
+        assert!(sent(&[("sec-purpose", "prefetch;prerender")]));
 
         // Legacy Chrome + Firefox spellings.
-        assert!(is_prefetch_request(
-            |n| (n == "purpose").then_some("prefetch")
-        ));
-        assert!(is_prefetch_request(|n| (n == "x-moz").then_some("prefetch")));
+        assert!(sent(&[("purpose", "prefetch")]));
+        assert!(sent(&[("x-moz", "prefetch")]));
 
         // A real navigation carries none of these.
-        let h = |n: &str| match n {
-            "sec-purpose" => Some("prerender"),
-            "sec-fetch-mode" => Some("navigate"),
-            _ => None,
-        };
-        assert!(!is_prefetch_request(h));
-        assert!(!is_prefetch_request(|_| None));
+        assert!(!sent(&[
+            ("sec-purpose", "prerender"),
+            ("sec-fetch-mode", "navigate")
+        ]));
+        assert!(!sent(&[]));
     }
 
     #[test]

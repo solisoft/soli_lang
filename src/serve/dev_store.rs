@@ -12,8 +12,10 @@
 
 use std::collections::VecDeque;
 
+use crate::interpreter::value::SoliStr;
 use crate::serve::dev_bar::DevBarContext;
 use crate::serve::tenant::TenantValue;
+use crate::serve::Peer;
 
 /// Max snapshots retained. A page plus its handful of XHR/HTMx calls fits many
 /// times over; older requests age out.
@@ -73,13 +75,13 @@ pub(super) fn events() -> serde_json::Value {
 /// by the same request id) so the dev bar's "replay" button can reproduce a bug
 /// server-side. Dev-only; nothing captures this in production.
 #[derive(Clone)]
-pub struct RawRequest {
+pub(crate) struct RawRequest {
     pub method: String,
-    pub path: String,
-    pub query: Vec<(String, String)>,
+    pub path: SoliStr,
+    pub query: Vec<(SoliStr, SoliStr)>,
     pub headers: hyper::header::HeaderMap,
     pub body: String,
-    pub peer_ip: String,
+    pub peer: Peer,
 }
 
 /// Per application, like [`STORE`]: replaying a captured request re-dispatches
@@ -88,7 +90,7 @@ static RAW_STORE: TenantValue<VecDeque<(String, RawRequest)>> =
     TenantValue::new(|| VecDeque::with_capacity(CAP));
 
 /// Record a request's raw fields for later replay, evicting the oldest at capacity.
-pub fn put_raw(id: String, raw: RawRequest) {
+pub(crate) fn put_raw(id: String, raw: RawRequest) {
     RAW_STORE.write(|q| {
         if q.len() >= CAP {
             q.pop_front();
@@ -98,7 +100,7 @@ pub fn put_raw(id: String, raw: RawRequest) {
 }
 
 /// Fetch a captured raw request by id (clone; `None` if aged out / unknown).
-pub fn get_raw(id: &str) -> Option<RawRequest> {
+pub(crate) fn get_raw(id: &str) -> Option<RawRequest> {
     RAW_STORE.read(|q| {
         q.iter()
             .rev()
@@ -114,11 +116,11 @@ mod tests {
     fn sample_raw(path: &str) -> RawRequest {
         RawRequest {
             method: "POST".to_string(),
-            path: path.to_string(),
-            query: vec![("q".to_string(), "1".to_string())],
+            path: path.into(),
+            query: vec![("q".into(), "1".into())],
             headers: hyper::header::HeaderMap::new(),
             body: "hello".to_string(),
-            peer_ip: "127.0.0.1".to_string(),
+            peer: Peer::named("127.0.0.1"),
         }
     }
 
@@ -129,7 +131,7 @@ mod tests {
         assert_eq!(got.method, "POST");
         assert_eq!(got.path, "/posts");
         assert_eq!(got.body, "hello");
-        assert_eq!(got.query, vec![("q".to_string(), "1".to_string())]);
+        assert_eq!(got.query, vec![("q".into(), "1".into())]);
     }
 
     #[test]

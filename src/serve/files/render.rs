@@ -41,6 +41,7 @@ pub(crate) fn render(data: &RequestData, relative: &str) -> ResponseData {
                 "text/html; charset=utf-8".to_string(),
             )],
             body: body.into(),
+            shared: None,
         },
         Err(error) => failure(relative, &error),
     }
@@ -92,5 +93,6 @@ fn failure(relative: &str, error: &str) -> ResponseData {
             "text/html; charset=utf-8".to_string(),
         )],
         body: body.into(),
+        shared: None,
     }
 }

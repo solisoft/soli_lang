@@ -5,9 +5,10 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
 
 use crate::serve::tenant::{TenantCell, TenantValue};
-use std::path::Path;
 
 // Thread-local storage for the current locale (shared with mod.rs)
 //
@@ -105,8 +106,8 @@ pub fn negotiate(header: &str, available: &[String]) -> Option<String> {
 /// store serves every worker of the application — and only those: the store
 /// is on the render path, and a process-wide one would have `t()` in one
 /// application's views rendering another's strings.
-static TRANSLATIONS: TenantValue<Option<HashMap<String, serde_json::Value>>> =
-    TenantValue::new(|| None);
+static TRANSLATIONS: TenantValue<Option<Arc<HashMap<String, serde_json::Value>>>> =
+    TenantValue::read_mostly(|| None);
 
 /// Get the current locale — the default until a request installs one.
 pub fn get_locale() -> String {
@@ -120,7 +121,7 @@ pub fn get_locale() -> String {
 
 /// Set the current locale.
 pub fn set_locale(locale: &str) {
-    CURRENT_LOCALE.with(|l| *l.borrow_mut() = locale.to_string());
+    CURRENT_LOCALE.with(|l| crate::interpreter::builtins::write_over(&mut l.borrow_mut(), locale));
 }
 
 /// Load all `*.yml` / `*.yaml` files under `<config_dir>/locales/` into the
@@ -213,7 +214,7 @@ pub fn parse_locales_reporting(
 /// Make `store` the translations every lookup reads. Returns the locale count.
 pub fn install_locales(store: HashMap<String, serde_json::Value>) -> usize {
     let count = store.len();
-    TRANSLATIONS.write(|g| *g = Some(store));
+    TRANSLATIONS.write(|g| *g = Some(Arc::new(store)));
     count
 }
 

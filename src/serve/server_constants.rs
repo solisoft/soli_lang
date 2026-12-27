@@ -1,5 +1,6 @@
 /// Server configuration constants
 use std::path::Path;
+use std::sync::OnceLock;
 use std::time::SystemTime;
 
 /// Default number of worker threads if CPU parallelism cannot be detected
@@ -241,7 +242,8 @@ pub fn net_runtimes(workers: usize, one_by_default: bool) -> usize {
 /// and memory without ever sending a complete request. `SOLI_BODY_READ_TIMEOUT_SECS`
 /// overrides it; a slow uploader on a bad link still has a generous window.
 pub fn body_read_timeout_secs() -> u64 {
-    env_u64("SOLI_BODY_READ_TIMEOUT_SECS", 60)
+    static SECS: OnceLock<u64> = OnceLock::new();
+    read_once(&SECS, || env_u64("SOLI_BODY_READ_TIMEOUT_SECS", 60))
 }
 
 /// Interval between HTTP/2 keep-alive pings on an h2c connection. A peer that
@@ -269,7 +271,8 @@ pub fn connection_idle_timeout_secs() -> u64 {
 /// often than this; one that goes quiet for this long is dropped with a 408.
 /// `SOLI_BODY_IDLE_TIMEOUT_SECS` overrides it (minimum 1).
 pub fn body_idle_timeout_secs() -> u64 {
-    env_u64("SOLI_BODY_IDLE_TIMEOUT_SECS", 10).max(1)
+    static SECS: OnceLock<u64> = OnceLock::new();
+    read_once(&SECS, || env_u64("SOLI_BODY_IDLE_TIMEOUT_SECS", 10).max(1))
 }
 
 /// Stack size for threads that run Soli code (HTTP workers, job workers).
@@ -334,6 +337,16 @@ pub fn ws_max_messages_per_sec() -> u32 {
 /// `SOLI_WS_MESSAGE_BURST`.
 pub fn ws_message_burst() -> u32 {
     env_u32("SOLI_WS_MESSAGE_BURST", 200)
+}
+
+/// What `read` answers, read once: for a limit that every request asks for.
+/// Reading the environment takes a lock all the threads share, and walks it.
+/// A test reads each time, as it may have changed the variable since.
+pub(crate) fn read_once<T: Copy>(slot: &OnceLock<T>, read: impl FnOnce() -> T) -> T {
+    if cfg!(test) {
+        return read();
+    }
+    *slot.get_or_init(read)
 }
 
 fn env_u64(name: &str, default: u64) -> u64 {

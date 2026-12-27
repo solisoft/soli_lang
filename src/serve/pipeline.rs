@@ -12,13 +12,20 @@
 //! headers they come from are moved to the worker before the reply is built.
 
 use std::borrow::Cow;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
+use std::task::Poll;
 use web_time::{Duration, Instant};
 
 use bytes::Bytes;
 use futures_util::StreamExt;
 use http_body_util::{BodyExt, StreamBody};
 use hyper::body::Incoming;
+use hyper::header::{self, HeaderValue};
 use hyper::{Request, Response, StatusCode};
+use soli_ctx::own_lines::{thread_number, OwnLines};
 use tokio::sync::oneshot;
 
 use crate::interpreter::builtins::body_limit::BodyReservation;
@@ -28,9 +35,9 @@ use super::compression;
 use super::file_upload::parse_multipart_body;
 use super::worker_pool::QueuedRequest;
 use super::{
-    add_header_checked, apply_form_method_override, finish_response, full, header_str, live_reload,
-    parse_query_pairs, server_constants, RequestData, ResponseBody, UploadedFile, WorkerResponse,
-    WorkerSender, NO_INJECT_HEADER,
+    add_header_checked, append_header_checked, apply_form_method_override, finish_response, full,
+    header_str, live_reload, parse_query_pairs, server_constants, RequestData, ResponseBody,
+    UploadedFile, WorkerResponse, WorkerSender, NO_INJECT_HEADER,
 };
 
 /// The response to send instead of carrying on: a stage that cannot produce
@@ -54,7 +61,7 @@ pub(super) struct Intake {
     /// The verb the application sees. Not always the one on the wire: a form
     /// may have asked for another (see `apply_form_method_override`).
     pub method: Cow<'static, str>,
-    pub query: Vec<(String, String)>,
+    pub query: Vec<(SoliStr, SoliStr)>,
     pub headers: hyper::header::HeaderMap,
     pub body: SoliStr,
     /// See `RequestData::raw_body`.
@@ -78,7 +85,7 @@ pub(super) struct Intake {
 /// arriving. `peer_ip` is the TCP peer; see [`forwarded_client_ip`] for how it
 /// becomes the client the budget is charged to.
 pub(super) async fn intake(
-    req: Request<Incoming>,
+    mut req: Box<Request<Incoming>>,
     method: Cow<'static, str>,
     raw_query: Option<&str>,
     peer_ip: std::net::IpAddr,
@@ -87,12 +94,11 @@ pub(super) async fn intake(
     // arrays like tags[]=a&tags[]=b — the worker nests them Rack-style).
     let query = parse_query_pairs(raw_query.unwrap_or(""));
 
-    // Split the request: take ownership of the wire headers (moved into
-    // RequestData as-is — `HeaderMap` is Send) and the body stream. No
-    // per-header String copies happen here; the worker converts the map to
-    // Soli HashPairs exactly once when it builds `req["headers"]`.
-    let (parts, req_body) = req.into_parts();
-    let headers = parts.headers;
+    // Take ownership of the wire headers (moved into RequestData as-is —
+    // `HeaderMap` is Send). No per-header String copies happen here; the
+    // worker converts the map to Soli HashPairs exactly once when it builds
+    // `req["headers"]`.
+    let headers = std::mem::take(req.headers_mut());
 
     // Keep the conditional-GET validator around so `assemble` can
     // short-circuit to 304 when the controller's rendered ETag matches the
@@ -108,8 +114,7 @@ pub(super) async fn intake(
     // relaxes the HTML `Cache-Control` so the eventual click reuses the
     // prefetched bytes without a revalidation round-trip — see
     // `prefetch::prefetch_cache_control`. Read here for the same reason.
-    let is_prefetch =
-        crate::serve::prefetch::is_prefetch_request(|name| header_str(&headers, name));
+    let is_prefetch = crate::serve::prefetch::is_prefetch_request(&headers);
 
     // Whether `assemble` may gzip the reply. See `compression`.
     let accepts_gzip = method != "HEAD"
@@ -118,8 +123,8 @@ pub(super) async fn intake(
 
     // Content headers used by the body-reading block below.
     let declared_content_length =
-        header_str(&headers, "content-length").and_then(|v| v.parse::<usize>().ok());
-    let req_content_type = header_str(&headers, "content-type").map(|v| v.to_owned());
+        header_str(&headers, header::CONTENT_LENGTH).and_then(|v| v.parse::<usize>().ok());
+    let req_content_type = header_str(&headers, header::CONTENT_TYPE).map(|v| v.to_owned());
 
     // Read body - skip for GET/HEAD requests (usually empty). Cap the
     // read so a hostile client can't exhaust worker memory by streaming
@@ -168,7 +173,7 @@ pub(super) async fn intake(
             .as_mut()
             .expect("a reservation is taken for every body-bearing method");
         let body_bytes = match read_body(
-            req_body,
+            req.body_mut(),
             max_body,
             reservation,
             Duration::from_secs(server_constants::body_idle_timeout_secs()),
@@ -214,7 +219,9 @@ pub(super) async fn intake(
         // the body, under its own cap (`get_max_inflated_body_size`). Without
         // this the bytes reached `body` through a lossy UTF-8 conversion, and
         // a compressed upload arrived destroyed.
-        let body_bytes = if header_str(&headers, "content-encoding").is_some_and(is_gzip_coding) {
+        let body_bytes = if header_str(&headers, header::CONTENT_ENCODING)
+            .is_some_and(is_gzip_coding)
+        {
             // Decoding is CPU work, up to a second of it for the largest body:
             // off the async runtime, whose threads every connection shares.
             // The reservation goes with it, so the bytes stay charged even
@@ -272,7 +279,8 @@ pub(super) async fn intake(
                 // nothing in the tree ever read (the field was
                 // `#[allow(dead_code)]`), so every upload carried a second
                 // full copy of itself across the worker queue.
-                let (form_fields, files) = parse_multipart_body(body_bytes, ct).await;
+                let parsed = Box::pin(parse_multipart_body(body_bytes, ct));
+                let (form_fields, files) = parsed.await;
                 (SoliStr::new(), None, Some(form_fields), Some(files))
             } else if ct.split(';').next().is_some_and(|t| {
                 t.trim()
@@ -505,9 +513,15 @@ pub(super) fn decode_body(body: Bytes) -> (SoliStr, Option<Bytes>) {
 /// Buffer a request body, charging the in-flight budget for the bytes as they
 /// arrive rather than for the most they could be.
 ///
+/// The wait on a timer is in a box, as the others of this file: few requests
+/// come to one, and it would be the largest part of the future of them all, with
+/// an alignment no other part needs.
+///
 /// The reservation grows by doubling (capped at `max_body`), so a large upload
 /// takes a handful of budget updates, not one per frame. Every frame must
-/// arrive within `idle` of the previous one and the whole body within `total`.
+/// arrive within `idle` of the previous one and the whole body within `total`,
+/// counted from the first time there is one to wait for: most bodies are there
+/// with the headers, and need neither a timer nor the time.
 async fn read_body<B>(
     mut body: B,
     max_body: usize,
@@ -518,19 +532,29 @@ async fn read_body<B>(
 where
     B: hyper::body::Body<Data = Bytes> + Unpin,
 {
-    let deadline = tokio::time::Instant::now() + total;
+    let mut deadline = None;
     // A body that arrives as one frame (most JSON and form posts) is kept as
     // that frame's `Bytes`, with no copy; only a second frame starts a buffer.
     let mut first: Option<Bytes> = None;
     let mut buffer: Option<bytes::BytesMut> = None;
     let mut received: usize = 0;
     loop {
-        let frame_deadline = std::cmp::min(deadline, tokio::time::Instant::now() + idle);
-        let frame = match tokio::time::timeout_at(frame_deadline, body.frame()).await {
-            Err(_) => return Err(BodyReadError::TimedOut),
-            Ok(None) => break,
-            Ok(Some(Err(_))) => return Err(BodyReadError::Transport),
-            Ok(Some(Ok(frame))) => frame,
+        let mut next = body.frame();
+        let next = match futures_util::poll!(&mut next) {
+            Poll::Ready(frame) => frame,
+            Poll::Pending => {
+                let now = tokio::time::Instant::now();
+                let whole = *deadline.get_or_insert(now + total);
+                match Box::pin(tokio::time::timeout_at(whole.min(now + idle), next)).await {
+                    Ok(frame) => frame,
+                    Err(_) => return Err(BodyReadError::TimedOut),
+                }
+            }
+        };
+        let frame = match next {
+            None => break,
+            Some(Err(_)) => return Err(BodyReadError::Transport),
+            Some(Ok(frame)) => frame,
         };
         // Trailers carry no body bytes.
         let Ok(data) = frame.into_data() else {
@@ -648,24 +672,44 @@ fn queue_busy_response() -> EarlyResponse {
 /// of this loop under a comment saying it mirrored this one.
 pub(super) async fn enqueue(
     request_tx: &WorkerSender,
-    mut data: RequestData,
+    data: RequestData,
 ) -> Result<(), EarlyResponse> {
+    match offer(request_tx, data) {
+        Some(turn) => turn.await,
+        None => Ok(()),
+    }
+}
+
+/// The wait of a request for its turn, which ends with the 503 to send when it
+/// has none.
+type Turn<'a> = Pin<Box<dyn Future<Output = Result<(), EarlyResponse>> + Send + 'a>>;
+
+/// Hand a request to the worker pool: done when there is room, as there nearly
+/// always is, and else what is left to wait for. No `async fn`: a request it
+/// passed through would be a part of the future of every request.
+pub(super) fn offer(request_tx: &WorkerSender, mut data: RequestData) -> Option<Turn<'_>> {
     if crate::metrics::metrics_enabled() && data.path != "/up" {
         data.enqueued_at.get_or_insert_with(Instant::now);
     }
-    let Some(timeout) = request_tx.timeout else {
-        let Some(data) = request_tx.lanes.keep(data) else {
-            return Ok(());
-        };
-        return send_to_queue(
-            request_tx,
-            QueuedRequest {
-                data,
-                admission: None,
-            },
-        )
-        .await;
+    if let Some(timeout) = request_tx.timeout {
+        return Some(Box::pin(enqueue_within(request_tx, data, timeout)));
+    }
+    let queued = QueuedRequest {
+        data: request_tx.lanes.keep(data)?,
+        admission: None,
     };
+    match request_tx.try_send(queued) {
+        Ok(()) => None,
+        Err(refused) => Some(Box::pin(wait_for_room(request_tx, refused))),
+    }
+}
+
+/// With `SOLI_HTTP_QUEUE_TIMEOUT_MS`: a slot and a worker, within `timeout`.
+async fn enqueue_within(
+    request_tx: &WorkerSender,
+    data: RequestData,
+    timeout: Duration,
+) -> Result<(), EarlyResponse> {
     let deadline = tokio::time::Instant::now() + timeout;
     let (ack, mut accepted) = oneshot::channel();
     send_to_queue(
@@ -676,7 +720,7 @@ pub(super) async fn enqueue(
         },
     )
     .await?;
-    match tokio::time::timeout_at(deadline, &mut accepted).await {
+    match Box::pin(tokio::time::timeout_at(deadline, &mut accepted)).await {
         Ok(Ok(())) => Ok(()),
         Ok(Err(_)) => Err(queue_busy_response()),
         Err(_) => {
@@ -715,6 +759,17 @@ pub(super) async fn send_to_queue(
     request_tx: &WorkerSender,
     data: QueuedRequest,
 ) -> Result<(), EarlyResponse> {
+    match request_tx.try_send(data) {
+        Ok(()) => Ok(()),
+        Err(refused) => Box::pin(wait_for_room(request_tx, refused)).await,
+    }
+}
+
+/// Send again what the queue `refused`, once a worker has taken another off it.
+async fn wait_for_room(
+    request_tx: &WorkerSender,
+    refused: crossbeam_channel::TrySendError<QueuedRequest>,
+) -> Result<(), EarlyResponse> {
     // Non-blocking send: try_send, and await room when the queue is full.
     // Blocking send() here would deadlock under high concurrency because:
     // - Full queues block tokio worker threads on send()
@@ -725,10 +780,9 @@ pub(super) async fn send_to_queue(
     // overload every queued request woke a thousand times a second to find the
     // queue still full. It now parks on `QUEUE_SPACE`, which a worker signals
     // per dequeue (`queue_slot_freed`).
-    let mut data = match request_tx.try_send(data) {
-        Ok(()) => return Ok(()),
-        Err(crossbeam_channel::TrySendError::Full(returned)) => returned,
-        Err(crossbeam_channel::TrySendError::Disconnected(_)) => return Err(queue_busy_response()),
+    let mut data = match refused {
+        crossbeam_channel::TrySendError::Full(returned) => returned,
+        crossbeam_channel::TrySendError::Disconnected(_) => return Err(queue_busy_response()),
     };
 
     let deadline = data
@@ -773,68 +827,78 @@ pub(super) async fn send_to_queue(
             deadline,
             now + Duration::from_millis(server_constants::QUEUE_SPACE_RECHECK_MS),
         );
-        let _ = tokio::time::timeout_at(wake_by, notified).await;
+        let _ = Box::pin(tokio::time::timeout_at(wake_by, notified)).await;
     }
 }
 
-/// Number of independent 1-second deadline watch shards. Sharding keeps the
-/// per-request waiter registration off a single shared mutex (and completely
-/// off Tokio's global timer-wheel mutex, which showed ~5% CPU in `perf` on
-/// `/json` at 400k+ req/s).
-const DEADLINE_SHARDS: usize = 64;
-
-fn deadline_shard_rx() -> tokio::sync::watch::Receiver<u64> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::OnceLock;
-    use tokio::sync::watch;
-
-    static SHARDS: OnceLock<Vec<watch::Receiver<u64>>> = OnceLock::new();
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-
-    let shards = SHARDS.get_or_init(|| {
-        let mut txs = Vec::with_capacity(DEADLINE_SHARDS);
-        let mut rxs = Vec::with_capacity(DEADLINE_SHARDS);
-        for _ in 0..DEADLINE_SHARDS {
-            let (tx, rx) = watch::channel(0u64);
-            txs.push(tx);
-            rxs.push(rx);
-        }
-        let origin = Instant::now();
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(1));
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            interval.tick().await;
-            loop {
-                interval.tick().await;
-                let elapsed = origin.elapsed().as_secs();
-                for tx in &txs {
-                    tx.send_replace(elapsed);
-                }
-            }
-        });
-        rxs
-    });
-    let idx = NEXT.fetch_add(1, Ordering::Relaxed) % DEADLINE_SHARDS;
-    shards[idx].clone()
+/// A clock that ticks once a second, for a wait every request makes and next to
+/// none reaches the end of.
+///
+/// A timer of its own would have each request take the lock of tokio's timers
+/// (~5% CPU in `perf` on `/json` at 400k+ req/s) and read the time twice. Here
+/// the cores share one number, written once a second, and a waiter registers on
+/// the bell of its thread: no memory that another core writes meanwhile.
+struct TickClock {
+    seconds: OwnLines<AtomicU64>,
+    bells: [OwnLines<tokio::sync::Notify>; BELLS],
 }
 
-async fn wait_worker_deadline(timeout: Duration) {
-    let deadline = Instant::now() + timeout;
-    let mut rx = deadline_shard_rx();
-    // Only a tick after this one counts.
-    rx.mark_unchanged();
-    loop {
-        if Instant::now() >= deadline {
-            return;
+/// Threads beyond this many share a bell, which only costs them the odd wait
+/// for its lock.
+const BELLS: usize = 256;
+
+impl TickClock {
+    const fn new() -> Self {
+        TickClock {
+            seconds: OwnLines(AtomicU64::new(0)),
+            bells: [const { OwnLines(tokio::sync::Notify::const_new()) }; BELLS],
         }
-        if rx.changed().await.is_err() {
-            // Ticker runtime was dropped; sleep only the remaining duration.
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if !remaining.is_zero() {
-                tokio::time::sleep(remaining).await;
+    }
+
+    /// The clock of the process, or `None` when its thread did not start.
+    fn running() -> Option<&'static TickClock> {
+        static CLOCK: TickClock = TickClock::new();
+        static STARTED: OnceLock<bool> = OnceLock::new();
+        let started = *STARTED.get_or_init(|| {
+            std::thread::Builder::new()
+                .name("soli-seconds".to_string())
+                .spawn(|| loop {
+                    std::thread::sleep(Duration::from_secs(1));
+                    CLOCK.tick();
+                })
+                .is_ok()
+        });
+        started.then_some(&CLOCK)
+    }
+
+    fn tick(&self) {
+        self.seconds.0.fetch_add(1, Ordering::Release);
+        for bell in &self.bells {
+            bell.0.notify_waiters();
+        }
+    }
+
+    /// Done once `seconds` have passed, and up to one more.
+    async fn after(&self, seconds: u64) {
+        let now = || self.seconds.0.load(Ordering::Acquire);
+        // The second under way is not a whole one.
+        let due = now() + seconds + 1;
+        let bell = &self.bells[thread_number() % BELLS].0;
+        loop {
+            // Made before the clock is read, so a tick in between still rings.
+            let rung = bell.notified();
+            if now() >= due {
+                return;
             }
-            return;
+            rung.await;
         }
+    }
+}
+
+async fn wait_worker_deadline(seconds: u64) {
+    match TickClock::running() {
+        Some(clock) => clock.after(seconds).await,
+        None => Box::pin(tokio::time::sleep(Duration::from_secs(seconds))).await,
     }
 }
 
@@ -851,12 +915,11 @@ pub(super) async fn await_worker(
     response_rx: oneshot::Receiver<WorkerResponse>,
     method: &str,
     path: &str,
-    request_start: Instant,
 ) -> Result<WorkerResponse, EarlyResponse> {
     let waited = tokio::select! {
         biased;
         res = response_rx => Ok(res),
-        () = wait_worker_deadline(Duration::from_secs(server_constants::RESPONSE_WAIT_TIMEOUT_SECS)) => Err(()),
+        () = wait_worker_deadline(server_constants::RESPONSE_WAIT_TIMEOUT_SECS) => Err(()),
     };
     match waited {
         Ok(Ok(worker_response)) => Ok(worker_response),
@@ -865,12 +928,11 @@ pub(super) async fn await_worker(
                 .http_worker_timeouts_total
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             eprintln!(
-                "[WARN] layer=lang_serve method={} path={} timeout_secs={} elapsed_ms={} \
+                "[WARN] layer=lang_serve method={} path={} timeout_secs={} \
                  worker response timed out; returning 504",
                 method,
                 path,
                 server_constants::RESPONSE_WAIT_TIMEOUT_SECS,
-                request_start.elapsed().as_millis(),
             );
             Err(Box::new(
                 Response::builder()
@@ -1049,10 +1111,6 @@ pub(super) fn assemble(
         }
     }
 
-    let mut builder = Response::builder()
-        .status(StatusCode::from_u16(resp_data.status).unwrap_or(StatusCode::OK))
-        .header("Server", "soliMVC");
-
     // For a speculative prefetch of an HTML page, swap the page's
     // `private, no-cache` for a short `private, max-age=N` so the click
     // serves the prefetched bytes straight from the browser cache — no
@@ -1117,23 +1175,27 @@ pub(super) fn assemble(
         _ => (body, false),
     };
 
+    let mut response = Response::new(full(body));
+    *response.status_mut() = StatusCode::from_u16(resp_data.status).unwrap_or(StatusCode::OK);
+    let headers = response.headers_mut();
+    // `Server` first, and the two that compression may add.
+    let shared = resp_data.shared.as_deref().unwrap_or_default();
+    headers.reserve(resp_data.headers.len().min(64) + shared.len() + 3);
+    headers.insert(header::SERVER, HeaderValue::from_static("soliMVC"));
     let mut varies = compression.is_none();
-    for (key, value) in &resp_data.headers {
+    for (key, mut value) in resp_data.headers {
         if key.eq_ignore_ascii_case(NO_INJECT_HEADER) {
             continue;
         }
         if let Some(ref cache_control) = prefetch_cache_control {
             if key.eq_ignore_ascii_case("cache-control") {
-                builder = add_header_checked(builder, key.as_str(), cache_control.as_str());
-                continue;
+                value = cache_control.clone();
             }
         }
         if compression.is_some() && !varies && key.eq_ignore_ascii_case("vary") {
             varies = true;
-            if !compression::varies_on_encoding(value) {
-                let merged = format!("{value}, Accept-Encoding");
-                builder = add_header_checked(builder, key.as_str(), merged.as_str());
-                continue;
+            if !compression::varies_on_encoding(&value) {
+                value.push_str(", Accept-Encoding");
             }
         }
         if gzipped {
@@ -1143,21 +1205,23 @@ pub(super) fn assemble(
             }
             // Another representation: a strong validator becomes weak.
             if key.eq_ignore_ascii_case("etag") && !value.starts_with("W/") {
-                let weak = format!("W/{value}");
-                builder = add_header_checked(builder, key.as_str(), weak.as_str());
-                continue;
+                value.insert_str(0, "W/");
             }
         }
-        builder = add_header_checked(builder, key.as_str(), value.as_str());
+        append_header_checked(headers, &key, value);
+    }
+    // ignored: past thirty-two thousand headers, the rest are not sent
+    let mut add = |name, value| drop(headers.try_append(name, value));
+    for (name, value) in shared {
+        add(name.clone(), value.clone());
     }
     if !varies {
-        builder = builder.header("Vary", "Accept-Encoding");
+        add(header::VARY, HeaderValue::from_static("Accept-Encoding"));
     }
     if gzipped {
-        builder = builder.header("Content-Encoding", "gzip");
+        add(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
     }
-
-    finish_response(builder, body)
+    response
 }
 
 #[cfg(test)]
@@ -1367,7 +1431,7 @@ mod enqueue_tests {
         let (response_tx, _rx) = oneshot::channel();
         RequestData {
             method: Cow::Borrowed("POST"),
-            path: "/queued".to_string(),
+            path: "/queued".into(),
             query: Vec::new(),
             headers: hyper::HeaderMap::new(),
             body: SoliStr::new(),
@@ -1376,7 +1440,7 @@ mod enqueue_tests {
             body_reservation: None,
             multipart_form: None,
             multipart_files: None,
-            peer_ip: "127.0.0.1".to_string(),
+            peer: crate::serve::Peer::named("127.0.0.1"),
             over_tls: false,
             enqueued_at: None,
             replay: false,
@@ -1545,6 +1609,124 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_tick_clock_ends_a_wait_after_that_many_whole_seconds() {
+        static CLOCK: TickClock = TickClock::new();
+        let mut wait = Box::pin(CLOCK.after(2));
+        // The first tick ends the second that was under way.
+        for _ in 0..3 {
+            assert!((&mut wait).now_or_never().is_none());
+            CLOCK.tick();
+        }
+        assert!(wait.now_or_never().is_some());
+    }
+
+    #[test]
+    fn a_tick_rings_the_bell_of_every_thread() {
+        static CLOCK: TickClock = TickClock::new();
+        let waits: Vec<_> = (0..4)
+            .map(|_| {
+                std::thread::spawn(|| {
+                    let mut wait = Box::pin(CLOCK.after(0));
+                    assert!((&mut wait).now_or_never().is_none());
+                    wait
+                })
+                .join()
+            })
+            .collect();
+        CLOCK.tick();
+        for wait in waits {
+            assert!(wait.is_ok_and(|wait| wait.now_or_never().is_some()));
+        }
+    }
+
+    #[tokio::test]
+    async fn the_clock_of_the_process_ticks() {
+        assert!(TickClock::running().is_some());
+        let asked = Instant::now();
+        wait_worker_deadline(0).await;
+        assert!(asked.elapsed() < Duration::from_secs(30));
+    }
+
+    #[test]
+    fn a_reply_keeps_its_headers_in_order_and_drops_what_is_not_one() {
+        let sent = [
+            ("Set-Cookie", "a=1"),
+            ("X-Of-The-App", "one"),
+            ("not a name", "x"),
+            ("X-Split", "one\r\ntwo: 2"),
+            ("set-cookie", "b=2"),
+            ("Server", "of the app"),
+        ];
+        let response = assemble(
+            buffered(299, &sent, "body"),
+            None,
+            false,
+            false,
+            false,
+            false,
+        );
+        assert_eq!(response.status(), 299);
+        let headers: Vec<_> = response
+            .headers()
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_bytes()))
+            .collect();
+        assert_eq!(
+            headers,
+            [
+                ("server", &b"soliMVC"[..]),
+                ("server", b"of the app"),
+                ("set-cookie", b"a=1"),
+                ("set-cookie", b"b=2"),
+                ("x-of-the-app", b"one"),
+            ]
+        );
+    }
+
+    /// What the application sets itself goes first, as when the security
+    /// headers were appended to its own; the encoding's two go last.
+    #[test]
+    fn the_shared_headers_follow_the_applications_own() {
+        compression_on();
+        let mut reply = buffered(
+            200,
+            &[
+                ("Content-Type", "text/html"),
+                ("X-Frame-Options", "SAMEORIGIN"),
+            ],
+            &"<p>campfire</p>".repeat(40),
+        );
+        if let WorkerResponse::Buffered(data) = &mut reply {
+            let value = HeaderValue::from_static;
+            data.shared = Some(
+                [
+                    (header::X_FRAME_OPTIONS, value("DENY")),
+                    (header::REFERRER_POLICY, value("no-referrer")),
+                ]
+                .into(),
+            );
+        }
+        let response = assemble(reply, None, false, false, false, true);
+        let headers: Vec<_> = response
+            .headers()
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_bytes()))
+            .collect();
+        assert_eq!(
+            headers,
+            [
+                ("server", &b"soliMVC"[..]),
+                ("content-type", b"text/html"),
+                ("x-frame-options", b"SAMEORIGIN"),
+                ("x-frame-options", b"DENY"),
+                ("referrer-policy", b"no-referrer"),
+                ("vary", b"Accept-Encoding"),
+                ("content-encoding", b"gzip"),
+            ]
+        );
+    }
+
+    #[test]
     fn text_body_preserves_utf8_and_replaces_invalid_sequences() {
         let (text, raw) = decode_body(Bytes::from_static("é!".as_bytes()));
         assert_eq!((text.as_str(), raw), ("é!", None));
@@ -1552,6 +1734,7 @@ mod tests {
         let (text, raw) = decode_body(sent.clone());
         assert_eq!((text.as_str(), raw), ("é�!", Some(sent)));
     }
+    use futures_util::FutureExt;
     use http_body_util::BodyExt;
 
     fn buffered(status: u16, headers: &[(&str, &str)], body: &str) -> WorkerResponse {
@@ -1562,6 +1745,7 @@ mod tests {
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
             body: Bytes::copy_from_slice(body.as_bytes()),
+            shared: None,
         })
     }
 

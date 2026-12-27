@@ -128,11 +128,8 @@ pub(super) fn release_bindings(
         }
     }
     if let Some(vm) = vm {
-        let globals = vm.globals.as_map_mut();
         for name in GLOBAL_NAMES {
-            if let Some(slot) = globals.get_mut(name) {
-                *slot = crate::interpreter::Value::Null;
-            }
+            vm.globals.release(name);
         }
     }
     template::clear_current_request();
@@ -182,7 +179,7 @@ pub(super) fn install(data: &RequestData) -> Scope {
     // Record the TCP peer for the trust-proxy gate: with SOLI_TRUSTED_PROXIES
     // set, `X-Forwarded-*` is only honoured for requests that actually arrived
     // from a listed hop.
-    crate::interpreter::builtins::trust_proxy::set_current_peer_ip(data.peer_ip.parse().ok());
+    crate::interpreter::builtins::trust_proxy::set_current_peer_ip(data.peer.ip);
 
     // Drop the previous request's taint marks before this one records its own.
     crate::interpreter::taint::clear_request_values();
@@ -192,7 +189,8 @@ pub(super) fn install(data: &RequestData) -> Scope {
     crate::db::tenancy::clear();
     // Reads go to a replica only on a `GET`/`HEAD` from a client that has not
     // just written (`db::roles`); the previous request's role goes either way.
-    crate::db::roles::begin_request(data.method.as_ref(), header_str(&data.headers, "cookie"));
+    let cookies = header_str(&data.headers, hyper::header::COOKIE);
+    crate::db::roles::begin_request(data.method.as_ref(), cookies);
     // Nor events or `after_commit` blocks a previous request left waiting on a
     // commit that never came.
     crate::interpreter::events::discard_pending();
@@ -200,15 +198,12 @@ pub(super) fn install(data: &RequestData) -> Scope {
     // Parse the Cookie header ONCE: the same parse feeds both the session-ID
     // resolution here and `req["cookies"]` in the request hash below (the
     // header used to be scanned twice per request).
-    let cookie_pairs = parse_cookie_pairs(header_str(&data.headers, "cookie"));
+    let cookie_pairs = parse_cookie_pairs(cookies);
 
     // Hand the raw header to the cookie jar so `read_cookie` can verify/open
     // sealed values on demand. Installing `None` doubles as the per-request
     // clear, alongside the session-state clears below.
-    crate::interpreter::builtins::cookie_jar::install_request_cookie_header(header_str(
-        &data.headers,
-        "cookie",
-    ));
+    crate::interpreter::builtins::cookie_jar::install_request_cookie_header(cookies);
 
     // Drop any cookie-driver session state a previous request left on this
     // worker thread. Must happen before `ensure_session` installs this
@@ -307,9 +302,7 @@ mod tests {
             assert_eq!(vm.globals.get(name), Some(&Value::Null));
         }
         assert_eq!(vm.globals.get("app_setting"), Some(&Value::Int(42)));
-        let epoch = vm.globals.epoch();
         vm.globals.define_or_update("req", Value::Int(1));
-        assert_ne!(vm.globals.epoch(), epoch);
         assert_eq!(vm.globals.get("req"), Some(&Value::Int(1)));
     }
 

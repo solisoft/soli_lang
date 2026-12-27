@@ -155,6 +155,7 @@ mod route_match;
 mod router;
 pub mod sensors;
 pub mod server_constants;
+mod shared_headers;
 pub mod shutdown;
 pub use soli_metrics::span_log;
 mod static_files;
@@ -446,7 +447,7 @@ use crate::interpreter::builtins::controller::controller::ControllerInfo;
 use crate::interpreter::builtins::controller::CONTROLLER_REGISTRY;
 use crate::interpreter::builtins::session::set_current_session_id;
 use crate::interpreter::builtins::template::{clear_template_cache, init_templates};
-use crate::interpreter::value::{copied_str, HashKey, HashPairs, StrKey};
+use crate::interpreter::value::{copied_str, HashKey, HashPairs, SoliStr, StrKey};
 use crate::interpreter::value_json::{
     json_ref_to_value_or_null as json_to_value, value_to_json_or_null as value_to_json,
 };
@@ -474,8 +475,10 @@ use worker_pool::{HotReloadVersions, WorkerQueues, WorkerSender};
 /// Request data sent to interpreter thread
 pub(crate) struct RequestData {
     pub(crate) method: Cow<'static, str>,
-    pub(crate) path: String,
-    pub(crate) query: Vec<(String, String)>,
+    /// `SoliStr`, as the text in `query` and the peer's: what is short, as they
+    /// mostly are, takes no allocation, and `req` has them as they are.
+    pub(crate) path: SoliStr,
+    pub(crate) query: Vec<(SoliStr, SoliStr)>,
     /// The query string `query` was read from. What `raw_query()` answers.
     pub(crate) raw_query: Option<String>,
     /// The wire headers, moved straight out of hyper (names are lowercase).
@@ -483,7 +486,7 @@ pub(crate) struct RequestData {
     /// async side; the worker converts to Soli `HashPairs` exactly once when
     /// it builds `req["headers"]`.
     pub(crate) headers: hyper::header::HeaderMap,
-    pub(crate) body: crate::interpreter::value::SoliStr,
+    pub(crate) body: SoliStr,
     /// The bytes `body` was made from, when they are not UTF-8 and `body` only
     /// approximates them. What `raw_body()` answers.
     pub(crate) raw_body: Option<bytes::Bytes>,
@@ -503,7 +506,7 @@ pub(crate) struct RequestData {
     /// when `enable_trust_proxy()` is off — without this, an attacker
     /// rotating `X-Forwarded-For` per request would mint a fresh
     /// rate-limit bucket each time and bypass the limiter entirely.
-    pub(crate) peer_ip: String,
+    pub(crate) peer: Peer,
     /// The connection is on this server's own HTTPS port.
     pub(crate) over_tls: bool,
     /// Start of queue wait, captured for request logs or duration metrics.
@@ -519,6 +522,34 @@ pub(crate) struct RequestData {
     /// instead of matching a route — there is no route table to match against.
     pub(crate) file_template: Option<String>,
     pub(crate) response_tx: oneshot::Sender<WorkerResponse>,
+}
+
+/// The other end of a connection, and how its address is written: made once
+/// for all the requests that come on it.
+#[derive(Clone, Debug)]
+pub(crate) struct Peer {
+    /// `None` when `text` is not an address, which only a request handed over
+    /// by something else than a connection can have.
+    pub(crate) ip: Option<std::net::IpAddr>,
+    pub(crate) text: SoliStr,
+}
+
+impl Peer {
+    pub(crate) fn at(ip: std::net::IpAddr) -> Self {
+        Peer {
+            ip: Some(ip),
+            text: ip.to_string().into(),
+        }
+    }
+
+    pub(crate) fn named(text: impl Into<SoliStr>) -> Self {
+        let text = text.into();
+        Peer {
+            // ignored: what is not an address is nobody's
+            ip: text.parse().ok(),
+            text,
+        }
+    }
 }
 
 impl RequestData {
@@ -544,17 +575,22 @@ impl RequestData {
 /// header is stripped on the way out and never reaches the client.
 pub(crate) const NO_INJECT_HEADER: &str = "x-soli-no-inject";
 
-/// Borrow a header value from the wire `HeaderMap` by its lowercase name.
+/// Borrow a header value from the wire `HeaderMap` by its name: a `HeaderName`
+/// for what every request is asked, as text is read letter by letter, and
+/// lower-cased, before it is looked up.
 /// Non-UTF-8 header values read as absent (same as the previous
 /// `HashMap<String, String>` extraction, which skipped them).
 #[inline]
-pub(crate) fn header_str<'a>(headers: &'a hyper::header::HeaderMap, name: &str) -> Option<&'a str> {
+pub(crate) fn header_str(
+    headers: &hyper::header::HeaderMap,
+    name: impl header::AsHeaderName,
+) -> Option<&str> {
     headers.get(name).and_then(|v| v.to_str().ok())
 }
 
 /// List-valued headers may arrive in several fields. Borrow the common
 /// single-line case, joining only when there are additional values.
-fn header_list<'a>(headers: &'a hyper::HeaderMap, name: &'static str) -> Option<Cow<'a, str>> {
+fn header_list(headers: &hyper::HeaderMap, name: header::HeaderName) -> Option<Cow<'_, str>> {
     let mut fields = headers.get_all(name).iter().filter_map(|v| v.to_str().ok());
     let mut value = Cow::Borrowed(fields.next()?);
     for field in fields {
@@ -565,11 +601,11 @@ fn header_list<'a>(headers: &'a hyper::HeaderMap, name: &'static str) -> Option<
 }
 
 fn if_none_match_list(headers: &hyper::HeaderMap) -> Option<Cow<'_, str>> {
-    header_list(headers, "if-none-match")
+    header_list(headers, header::IF_NONE_MATCH)
 }
 
 fn client_accepts_gzip(headers: &hyper::HeaderMap) -> bool {
-    header_list(headers, "accept-encoding")
+    header_list(headers, header::ACCEPT_ENCODING)
         .as_deref()
         .is_some_and(compression::accepts_gzip)
 }
@@ -579,6 +615,8 @@ fn client_accepts_gzip(headers: &hyper::HeaderMap) -> bool {
 pub(crate) struct ResponseData {
     pub(crate) status: u16,
     pub(crate) headers: Vec<(String, String)>,
+    /// The headers this reply has in common with others, which go after its own.
+    pub(crate) shared: Option<shared_headers::SharedHeaders>,
     /// `Bytes` so a body that already lives in a reference-counted string
     /// (a cached page) reaches hyper without being copied.
     pub(crate) body: Bytes,
@@ -655,24 +693,32 @@ pub(crate) fn box_full(resp: Response<Full<Bytes>>) -> Response<ResponseBody> {
     resp.map(|b| b.map_err(|never| match never {}).boxed())
 }
 
-/// Non-standard response header names absent from `http`'s built-in table;
-/// `HeaderName::try_from` would otherwise allocate on every response.
+/// The response header names most replies have, and the usual ones absent from
+/// `http`'s built-in table. `HeaderName::try_from` reads a name letter by
+/// letter into a copy of it, and allocates one it does not know, at each reply.
 #[inline]
-fn static_header_name(key: &str) -> Option<hyper::header::HeaderName> {
-    use hyper::header::HeaderName;
+fn static_header_name(key: &str) -> Option<header::HeaderName> {
+    use header::HeaderName;
     const X_REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
     const X_ROBOTS_TAG: HeaderName = HeaderName::from_static("x-robots-tag");
     const PERMISSIONS_POLICY: HeaderName = HeaderName::from_static("permissions-policy");
     const COOP: HeaderName = HeaderName::from_static("cross-origin-opener-policy");
     const CORP: HeaderName = HeaderName::from_static("cross-origin-resource-policy");
-    match key.len() {
-        12 if key.eq_ignore_ascii_case("x-request-id") => Some(X_REQUEST_ID),
-        12 if key.eq_ignore_ascii_case("x-robots-tag") => Some(X_ROBOTS_TAG),
-        18 if key.eq_ignore_ascii_case("permissions-policy") => Some(PERMISSIONS_POLICY),
-        26 if key.eq_ignore_ascii_case("cross-origin-opener-policy") => Some(COOP),
-        28 if key.eq_ignore_ascii_case("cross-origin-resource-policy") => Some(CORP),
-        _ => None,
-    }
+    let name = match key.len() {
+        4 if key.eq_ignore_ascii_case("etag") => header::ETAG,
+        4 if key.eq_ignore_ascii_case("vary") => header::VARY,
+        8 if key.eq_ignore_ascii_case("location") => header::LOCATION,
+        10 if key.eq_ignore_ascii_case("set-cookie") => header::SET_COOKIE,
+        12 if key.eq_ignore_ascii_case("content-type") => header::CONTENT_TYPE,
+        12 if key.eq_ignore_ascii_case("x-request-id") => X_REQUEST_ID,
+        12 if key.eq_ignore_ascii_case("x-robots-tag") => X_ROBOTS_TAG,
+        13 if key.eq_ignore_ascii_case("cache-control") => header::CACHE_CONTROL,
+        18 if key.eq_ignore_ascii_case("permissions-policy") => PERMISSIONS_POLICY,
+        26 if key.eq_ignore_ascii_case("cross-origin-opener-policy") => COOP,
+        28 if key.eq_ignore_ascii_case("cross-origin-resource-policy") => CORP,
+        _ => return None,
+    };
+    Some(name)
 }
 
 /// Add a response header only if its name and value are valid per HTTP rules.
@@ -690,13 +736,26 @@ fn add_header_checked(
     key: &str,
     value: &str,
 ) -> hyper::http::response::Builder {
-    let name = match static_header_name(key) {
-        Some(n) => Ok(n),
-        None => hyper::header::HeaderName::try_from(key),
-    };
-    match (name, hyper::header::HeaderValue::try_from(value)) {
-        (Ok(name), Ok(val)) => builder.header(name, val),
+    match (header_name(key), header::HeaderValue::try_from(value)) {
+        (Some(name), Ok(val)) => builder.header(name, val),
         _ => builder,
+    }
+}
+
+/// The name of a response header, or `None` when it is not one.
+#[inline]
+fn header_name(key: &str) -> Option<header::HeaderName> {
+    // ignored: a name that is not valid is a header that is not sent
+    static_header_name(key).or_else(|| header::HeaderName::try_from(key).ok())
+}
+
+/// [`add_header_checked`] to a response already there. A builder is moved out
+/// and back in at each header, and copies the value given to it.
+#[inline]
+fn append_header_checked(headers: &mut header::HeaderMap, key: &str, value: String) {
+    if let (Some(name), Ok(value)) = (header_name(key), header::HeaderValue::try_from(value)) {
+        // ignored: past thirty-two thousand headers, the rest are not sent
+        let _ = headers.try_append(name, value);
     }
 }
 
@@ -2765,11 +2824,17 @@ struct TenantRuntime {
 
 #[cfg(not(target_arch = "wasm32"))]
 async fn handle_hyper_request(
-    mut req: Request<Incoming>,
+    mut req: Box<Request<Incoming>>,
     runtime: &TenantRuntime,
-    peer_addr: SocketAddr,
-    over_tls: bool,
+    connection: &accept::Connection,
 ) -> Result<Response<ResponseBody>, hyper::Error> {
+    let accept::Connection {
+        peer_addr,
+        peer,
+        over_tls,
+        ..
+    } = connection;
+    let (peer_addr, over_tls) = (*peer_addr, *over_tls);
     // Destructured rather than accessed through `runtime.` throughout: the body
     // below is long, and every one of these names already meant exactly this.
     let TenantRuntime {
@@ -2798,18 +2863,15 @@ async fn handle_hyper_request(
         // on a proxy or a firewall in front. It matches no route.
         _ => Cow::Owned(req.method().to_string()),
     };
-    let path = req.uri().path().to_string();
+    let path = SoliStr::from(req.uri().path());
     // Owned so no borrow of `req` outlives this line: the blocks below hand
     // `req` itself to their handlers, and a live `req.uri()` borrow would stop
     // them. The native bridge's stream route also needs the raw query string
     // to verify its channel token.
     let raw_query = req.uri().query().map(|q| q.to_string());
-    let request_start = web_time::Instant::now();
 
     // Increment total request counter before any routing decisions
-    crate::metrics::Metrics::global()
-        .http_requests_total
-        .fetch_add(1, Ordering::Relaxed);
+    crate::metrics::Metrics::global().http_requests_total.add(1);
 
     // Desktop launch gate. Loopback keeps the network out but not the machine:
     // every process running as this user can reach the port. Runs before any
@@ -2836,10 +2898,13 @@ async fn handle_hyper_request(
 
     // The built-in LiveView client. Before the same-origin gate, where it has
     // always been. See `framework_assets`.
-    if let Some(response) =
-        framework_assets::live_client(&path, &method, if_none_match_list(req.headers()).as_deref())
-    {
-        return Ok(response);
+    if path == crate::live::LIVE_CLIENT_PATH {
+        let if_none_match = if_none_match_list(req.headers());
+        if let Some(response) =
+            framework_assets::live_client(&path, &method, if_none_match.as_deref())
+        {
+            return Ok(response);
+        }
     }
 
     // SEC-014: same-origin gate for state-changing requests. Runs before
@@ -2882,10 +2947,10 @@ async fn handle_hyper_request(
     // its own `websocket_origin_allowed`. See `upgrade`.
     if hyper_tungstenite::is_upgrade_request(&req) {
         if path == "/__soli/debugger/socket" {
-            return Ok(dev_debugger::upgrade(req, peer_addr.ip(), dev_mode));
+            return Ok(dev_debugger::upgrade(*req, peer_addr.ip(), dev_mode));
         }
         return Box::pin(upgrade::handle(
-            req,
+            *req,
             &path,
             raw_query.as_deref(),
             peer_addr,
@@ -2910,19 +2975,6 @@ async fn handle_hyper_request(
         return Ok(response);
     }
 
-    // Everything the binary serves from itself: the nav and prefetch scripts,
-    // the native bridge and its helpers, the generated directory pages' own
-    // assets. After the same-origin gate, where these blocks stood. See
-    // `framework_assets`.
-    if let Some(response) = framework_assets::bundled(
-        &path,
-        &method,
-        if_none_match_list(req.headers()).as_deref(),
-        raw_query.as_deref(),
-    ) {
-        return Ok(response);
-    }
-
     // The live-reload long-poll, and the SEC-043 origin check in front of it.
     // See `live_reload`.
     if path == "/__livereload" {
@@ -2933,72 +2985,12 @@ async fn handle_hyper_request(
         }
     }
 
-    // The overview at `/__soli/`: what needs attention across the pages
-    // below, and app usage. Opens for anyone who may open one of them, and
-    // shows each source only to who may open its page. See `overview`.
-    if let Some(resp) = overview::dispatch(
-        &method,
-        &path,
-        req.uri().query(),
-        req.headers(),
-        dev_mode,
-        peer_addr.ip(),
-    ) {
-        return Ok(resp);
-    }
-
-    // Job dashboard: open in --dev to a local request (loopback peer, local
-    // host name); otherwise, and in production, only when credentials
-    // are configured (Basic and/or Bearer). Unconfigured production 404s
-    // so the route does not advertise itself.
-    if let Some(resp) = dev_jobs::dispatch(
-        &method,
-        &path,
-        req.uri().query(),
-        req.headers(),
-        dev_mode,
-        peer_addr.ip(),
-    ) {
-        return Ok(resp);
-    }
-
-    // Error dashboard: the failures `error_tracker` grouped, behind the same
-    // gate as the jobs page. See `dev_errors`.
-    if let Some(resp) = dev_errors::dispatch(
-        &method,
-        &path,
-        req.uri().query(),
-        req.headers(),
-        dev_mode,
-        peer_addr.ip(),
-    ) {
-        return Ok(resp);
-    }
-
-    // Slow-query dashboard: the queries `slow_queries` grouped, behind the
-    // same gate. See `dev_slow_queries`.
-    if let Some(resp) = dev_slow_queries::dispatch(
-        &method,
-        &path,
-        req.uri().query(),
-        req.headers(),
-        dev_mode,
-        peer_addr.ip(),
-    ) {
-        return Ok(resp);
-    }
-
-    // Spam dashboard: the posts `spam_check(req)` refused and accepted, and
-    // the model it scores with, behind the same gate. See `dev_spam`.
-    if let Some(resp) = dev_spam::dispatch(
-        &method,
-        &path,
-        req.uri().query(),
-        req.headers(),
-        dev_mode,
-        peer_addr.ip(),
-    ) {
-        return Ok(resp);
+    // Asked once about the application's own paths, not once by each page.
+    if path.starts_with("/__") {
+        let page = framework_page(&req, &method, &path, peer_addr.ip(), dev_mode);
+        if let Some(response) = page {
+            return Ok(response);
+        }
     }
 
     // The framework's own pages that read a body or wait for something. They
@@ -3007,12 +2999,12 @@ async fn handle_hyper_request(
     // of the future of every request, which is moved more than once.
     if dev_mode || path.starts_with("/__") {
         req = match Box::pin(framework_pages(
-            req, &method, &path, peer_addr, request_tx, dev_mode, over_tls,
+            *req, &method, &path, peer_addr, request_tx, dev_mode, over_tls,
         ))
         .await
         {
             Ok(response) => return Ok(response),
-            Err(req) => req,
+            Err(req) => Box::new(req),
         };
     }
 
@@ -3067,14 +3059,17 @@ async fn handle_hyper_request(
     } else {
         response_cache::begin(&method, &path, raw_query.as_deref(), req.headers())
     };
+    // Timed from here, as only what may be kept needs it: it took a few
+    // microseconds to come this far.
+    let asked = cache_ticket.is_some().then(web_time::Instant::now);
     if let Some((kept, usage_slot)) = cache_ticket.as_ref().and_then(response_cache::lookup) {
         // Counted like the worker counted the reply it keeps.
-        if let Some(slot) = usage_slot {
-            usage::record_cache_hit(request_start, slot, kept.status);
+        if let (Some(asked), Some(slot)) = (asked, usage_slot) {
+            usage::record_cache_hit(asked, slot, kept.status);
         }
         let headers = req.headers();
         let if_none_match = if_none_match_list(headers);
-        let is_prefetch = prefetch::is_prefetch_request(|name| header_str(headers, name));
+        let is_prefetch = prefetch::is_prefetch_request(headers);
         let accepts_gzip = compression::settings().is_some() && client_accepts_gzip(headers);
         return Ok(pipeline::assemble(
             WorkerResponse::Buffered(kept),
@@ -3109,7 +3104,7 @@ async fn handle_hyper_request(
     let (response_tx, response_rx) = oneshot::channel();
 
     // Keep copies for the response-timeout log below (both fields are moved
-    // into RequestData). `method` is a Cow and `path` a String — cheap clones.
+    // into RequestData). `method` is a Cow and `path` is shared — cheap clones.
     let log_method = method.clone();
     let log_path = path.clone();
 
@@ -3125,7 +3120,7 @@ async fn handle_hyper_request(
         body_reservation,
         multipart_form,
         multipart_files,
-        peer_ip: peer_addr.ip().to_string(),
+        peer: peer.clone(),
         over_tls,
         enqueued_at: prod_log::channels().any().then(web_time::Instant::now),
         replay: false,
@@ -3133,12 +3128,14 @@ async fn handle_hyper_request(
         response_tx,
     };
 
-    if let Err(busy) = pipeline::enqueue(request_tx, request_data).await {
-        return Ok(*busy);
+    if let Some(turn) = pipeline::offer(request_tx, request_data) {
+        if let Err(busy) = turn.await {
+            return Ok(*busy);
+        }
     }
 
     let mut worker_response =
-        match pipeline::await_worker(response_rx, &log_method, &log_path, request_start).await {
+        match pipeline::await_worker(response_rx, &log_method, &log_path).await {
             Ok(worker_response) => worker_response,
             Err(response) => return Ok(*response),
         };
@@ -3174,6 +3171,42 @@ async fn handle_hyper_request(
             }
         };
     Ok(later.await)
+}
+
+/// What the framework serves at a path of its own, all of them under `/__`,
+/// without reading a body or waiting for anything.
+#[cfg(not(target_arch = "wasm32"))]
+fn framework_page(
+    req: &Request<Incoming>,
+    method: &str,
+    path: &str,
+    peer_ip: std::net::IpAddr,
+    dev_mode: bool,
+) -> Option<Response<ResponseBody>> {
+    let (query, headers) = (req.uri().query(), req.headers());
+    // Everything the binary serves from itself: the nav and prefetch scripts,
+    // the native bridge and its helpers, the generated directory pages' own
+    // assets. After the same-origin gate, where these blocks stood. See
+    // `framework_assets`.
+    framework_assets::bundled(path, method, if_none_match_list(headers).as_deref(), query)
+        // The overview at `/__soli/`: what needs attention across the pages
+        // below, and app usage. Opens for anyone who may open one of them, and
+        // shows each source only to who may open its page. See `overview`.
+        .or_else(|| overview::dispatch(method, path, query, headers, dev_mode, peer_ip))
+        // Job dashboard: open in --dev to a local request (loopback peer, local
+        // host name); otherwise, and in production, only when credentials
+        // are configured (Basic and/or Bearer). Unconfigured production 404s
+        // so the route does not advertise itself.
+        .or_else(|| dev_jobs::dispatch(method, path, query, headers, dev_mode, peer_ip))
+        // Error dashboard: the failures `error_tracker` grouped, behind the same
+        // gate as the jobs page. See `dev_errors`.
+        .or_else(|| dev_errors::dispatch(method, path, query, headers, dev_mode, peer_ip))
+        // Slow-query dashboard: the queries `slow_queries` grouped, behind the
+        // same gate. See `dev_slow_queries`.
+        .or_else(|| dev_slow_queries::dispatch(method, path, query, headers, dev_mode, peer_ip))
+        // Spam dashboard: the posts `spam_check(req)` refused and accepted, and
+        // the model it scores with, behind the same gate. See `dev_spam`.
+        .or_else(|| dev_spam::dispatch(method, path, query, headers, dev_mode, peer_ip))
 }
 
 /// The operator push endpoints, the native builds, the `--dev` diagnostics
@@ -3349,15 +3382,8 @@ fn resolve_request_locale(
     // Then what the browser asks for, but only among locales we actually
     // have — negotiating to a locale with no translations would just fall
     // back on every key.
-    let available = helpers::available_locales();
-    if !available.is_empty() {
-        if let Some(header) = header_str(headers, "accept-language") {
-            if let Some(hit) = helpers::negotiate(header, &available) {
-                return Some(hit);
-            }
-        }
-    }
-    None
+    let header = header_str(headers, header::ACCEPT_LANGUAGE)?;
+    helpers::negotiate(header, &helpers::available_locales())
 }
 
 /// Build a Soli hash from `(name, value)` pairs.
@@ -3821,6 +3847,7 @@ fn handle_live_upload(data: &RequestData) -> ResponseData {
             status: 400,
             headers: vec![("Content-Type".to_string(), "application/json".to_string())],
             body: Bytes::from_static(br#"{"error":"no file"}"#),
+            shared: None,
         };
     }
     let chunk_id = header_str(&data.headers, "x-soli-upload-id").map(|s| s.to_string());
@@ -3859,6 +3886,7 @@ fn handle_live_upload(data: &RequestData) -> ResponseData {
                     status: 413,
                     headers: vec![("Content-Type".to_string(), "application/json".to_string())],
                     body: serde_json::json!({ "error": e }).to_string().into(),
+                    shared: None,
                 };
             }
         }
@@ -3872,6 +3900,7 @@ fn handle_live_upload(data: &RequestData) -> ResponseData {
         status: 200,
         headers: vec![("Content-Type".to_string(), "application/json".to_string())],
         body: payload.to_string().into(),
+        shared: None,
     }
 }
 
@@ -3895,6 +3924,7 @@ fn handle_live_upload_status(data: &RequestData) -> ResponseData {
             ("Cache-Control".to_string(), "no-store".to_string()),
         ],
         body: status.to_string().into(),
+        shared: None,
     }
 }
 
@@ -4996,6 +5026,7 @@ fn panic_response() -> ResponseData {
             "text/plain; charset=utf-8".to_string(),
         )],
         body: Bytes::from_static(b"Internal Server Error"),
+        shared: None,
     }
 }
 
@@ -5129,7 +5160,7 @@ fn respond_to_http_request(
     // one starts with a fresh budget.
     let _handler_budget = crate::interpreter::deadline::enter_default();
 
-    let method = data.method.to_string();
+    let method = data.method.clone();
     let path = data.path.clone();
     // Usage for the overview: a clock read here, the route slot noted by the
     // route match, a counter bump at the end. See `usage`.
@@ -5158,10 +5189,13 @@ fn respond_to_http_request(
     // that came out of the action is still the one it was built for.
     if let Some(spec) = blob_stream::claim(blob_stream::take_pending(), &mut resp_data.headers) {
         crate::interpreter::builtins::streaming::clear_pending_stream();
-        let _ = data.response_tx.send(WorkerResponse::Blob {
-            headers: resp_data.headers,
-            spec,
-        });
+        let mut headers = resp_data.headers;
+        if let Some(shared) = &resp_data.shared {
+            headers.extend(shared_headers::as_text(shared));
+        }
+        let _ = data
+            .response_tx
+            .send(WorkerResponse::Blob { headers, spec });
         return;
     }
 
@@ -5405,6 +5439,7 @@ fn call_handler(
                 status,
                 headers,
                 body,
+                shared: None,
             };
         }
         Err(err) => err,
@@ -5619,6 +5654,7 @@ fn call_oop_controller_action(
                 status,
                 headers: resp_headers,
                 body,
+                shared: None,
             }
         }
         Err(e) => {
@@ -5986,6 +6022,7 @@ fn halt_response(err: &RuntimeError) -> Option<ResponseData> {
             "text/plain; charset=utf-8".to_string(),
         )],
         body: message.into(),
+        shared: None,
     })
 }
 
@@ -6104,6 +6141,7 @@ fn check_for_response(value: &Value) -> Option<ResponseData> {
             status: status as u16,
             headers,
             body: body.into(),
+            shared: None,
         });
     }
     None
@@ -6245,14 +6283,14 @@ fn setup_controller_context(
 // Thread-local cache for PascalCase controller names to avoid per-request string allocation.
 thread_local! {
     #[allow(clippy::missing_const_for_thread_local)]
-    static PASCAL_CASE_CACHE: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
+    static PASCAL_CASE_CACHE: RefCell<HashMap<String, Rc<str>>> = RefCell::new(HashMap::new());
 }
 
 /// Convert a controller key (e.g., "posts", "user_profiles", "admin/merchants")
 /// to PascalCase class name (e.g., "PostsController", "UserProfilesController",
 /// "AdminMerchantsController"). Both `_` and `/` act as word separators.
 /// Uses thread-local cache to avoid per-request string allocation.
-fn to_pascal_case_controller(controller_key: &str) -> String {
+fn to_pascal_case_controller(controller_key: &str) -> Rc<str> {
     PASCAL_CASE_CACHE.with(|cache| {
         let cache_ref = cache.borrow();
         if let Some(cached) = cache_ref.get(controller_key) {
@@ -6275,6 +6313,7 @@ fn to_pascal_case_controller(controller_key: &str) -> String {
         }
 
         result.push_str("Controller");
+        let result: Rc<str> = result.into();
         cache
             .borrow_mut()
             .insert(controller_key.to_string(), result.clone());
@@ -6361,7 +6400,7 @@ fn handle_request(
             query: data.query.clone(),
             headers: data.headers.clone(),
             body: data.body.to_string(),
-            peer_ip: data.peer_ip.clone(),
+            peer: data.peer.clone(),
         })
     } else {
         None
@@ -6415,7 +6454,10 @@ fn handle_request(
     let trace_ctx = otel::begin_request(
         data.method.as_ref(),
         data.path.as_str(),
-        header_str(&data.headers, "traceparent"),
+        // Looked for once there is a trace to start: next to no request has one.
+        otel::enabled()
+            .then(|| header_str(&data.headers, "traceparent"))
+            .flatten(),
     );
     // Outgoing `HTTP.*` calls carry this trace on (`otel_propagation`).
     if trace_ctx.is_some() {
@@ -6776,22 +6818,23 @@ pub(crate) fn html_ok(html: String) -> Response<ResponseBody> {
 mod tests {
     use super::*;
 
-    /// A `GET` may leave its worker reading a replica; the socket frame that
-    /// runs there next must not.
-    /// The future of a request is built, then moved into the tenant's scope
-    /// and into the connection's: every byte is copied for every request. A
-    /// rare branch that waits for something goes in a `Box`.
+    /// Every request allocates its future, and past a kilobyte the allocator
+    /// takes a longer way. A rare branch that waits for something goes in a
+    /// `Box`, and what a request is made of is handed on outside of an
+    /// `async fn`, which keeps room for each value it is given.
     #[test]
     fn the_future_of_a_request_is_small() {
         fn size<'a, F>(
-            _: impl Fn(Request<Incoming>, &'a TenantRuntime, SocketAddr, bool) -> F,
+            _: impl Fn(Box<Request<Incoming>>, &'a TenantRuntime, &'a accept::Connection) -> F,
         ) -> usize {
             std::mem::size_of::<F>()
         }
         let size = size(handle_hyper_request);
-        assert!(size <= 3072, "{size} bytes");
+        assert!(size <= 1024, "{size} bytes");
     }
 
+    /// A `GET` may leave its worker reading a replica; the socket frame that
+    /// runs there next must not.
     #[test]
     fn a_liveview_frame_does_not_inherit_the_reading_role() {
         use crate::db::roles::{current, scoped, Role};
@@ -6850,6 +6893,7 @@ mod tests {
                         status: 200,
                         headers: vec![],
                         body: format!("ok {}", i).into(),
+                        shared: None,
                     }
                 },
                 "GET",
@@ -7525,7 +7569,7 @@ end
         RequestData {
             method: Cow::Borrowed("POST"),
             body_reservation: None,
-            path: "/posts".to_string(),
+            path: "/posts".into(),
             query: Vec::new(),
             headers: make_headers(headers),
             body: body.into(),
@@ -7533,7 +7577,7 @@ end
             raw_query: None,
             multipart_form,
             multipart_files: None,
-            peer_ip: "127.0.0.1".to_string(),
+            peer: Peer::named("127.0.0.1"),
             over_tls: false,
             enqueued_at: None,
             replay: false,

@@ -14,7 +14,7 @@ use std::rc::Rc;
 use super::controller::{AfterAction, BeforeAction, ControllerAction, ControllerInfo, LayoutRule};
 use super::static_config;
 use crate::interpreter::builtins::template as template_module;
-use crate::interpreter::value::{Function, Instance, Value};
+use crate::interpreter::value::{Function, Instance, SoliStr, Value};
 use crate::interpreter::Interpreter;
 use crate::serve::tenant::TenantValue;
 
@@ -26,14 +26,14 @@ use crate::serve::tenant::TenantValue;
 /// would otherwise answer another's layout lookups and before/after-action
 /// resolution, and `scan_controllers` in one would overwrite the other.
 pub static CONTROLLER_REGISTRY: TenantValue<ControllerRegistry> =
-    TenantValue::new(ControllerRegistry::new);
+    TenantValue::read_mostly(ControllerRegistry::new);
 
 // Thread-local controller instances for current request.
 crate::request_local! {
     static CURRENT_CONTROLLER: RefCell<Option<Value>> = const { RefCell::new(None) };
     /// The view directory of the running action's controller (`posts` for
     /// `posts#create`), so `render("new")` can mean `posts/new`.
-    static CURRENT_VIEW_DIR: RefCell<Option<String>> = const { RefCell::new(None) };
+    static CURRENT_VIEW_DIR: RefCell<Option<SoliStr>> = const { RefCell::new(None) };
 }
 
 // Thread-local cache of hooks in the form the VM runs (see `hook_function`),
@@ -491,11 +491,11 @@ pub fn set_current_controller(controller: Value) {
 /// Record the running action's controller key as the directory a bare
 /// `render("new")` resolves under.
 pub fn set_current_view_dir(dir: &str) {
-    CURRENT_VIEW_DIR.with(|c| *c.borrow_mut() = Some(dir.to_string()));
+    CURRENT_VIEW_DIR.with(|c| *c.borrow_mut() = Some(dir.into()));
 }
 
 /// The running action's view directory, if an action is running.
-pub fn get_current_view_dir() -> Option<String> {
+pub fn get_current_view_dir() -> Option<SoliStr> {
     CURRENT_VIEW_DIR.with(|c| c.borrow().clone())
 }
 
@@ -716,15 +716,16 @@ pub fn setup_controller_context(
     cookies: &Value,
 ) {
     if let Value::Instance(inst_rc) = controller {
-        let mut inst = inst_rc.borrow_mut();
-        inst.fields.insert("req".into(), req.clone());
-        inst.fields.insert("params".into(), params.clone());
-        inst.fields.insert("session".into(), session.clone());
-        inst.fields.insert("headers".into(), headers.clone());
+        inst_rc.borrow_mut().fields.insert_in_turn([
+            ("req", req.clone()),
+            ("params", params.clone()),
+            ("session", session.clone()),
+            ("headers", headers.clone()),
+            ("cookies", cookies.clone()),
+        ]);
         // The same headers where a free function can reach them: `eui?` asks
         // what the caller will accept, and it is not a method on anything.
         template_module::set_current_headers(headers.clone());
-        inst.fields.insert("cookies".into(), cookies.clone());
     }
 
     // Also set the current request context for view rendering

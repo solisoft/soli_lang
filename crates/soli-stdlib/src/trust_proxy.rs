@@ -24,7 +24,7 @@ use soli_ctx::tenant::TenantValue;
 /// Seeded from `SOLI_TRUST_PROXY` on first use, so a deployment can flip the
 /// startup default without editing app code; `enable_trust_proxy()` /
 /// `disable_trust_proxy()` override it at runtime.
-pub static TRUST_PROXY_ENABLED: TenantValue<bool> = TenantValue::new(trust_proxy_from_env);
+pub static TRUST_PROXY_ENABLED: TenantValue<bool> = TenantValue::read_mostly(trust_proxy_from_env);
 
 fn trust_proxy_from_env() -> bool {
     parse_trust_proxy_env(soli_platform::env::var("SOLI_TRUST_PROXY").ok().as_deref())
@@ -144,7 +144,7 @@ fn parse_trusted_proxy_entry(raw: &str) -> Option<TrustedProxyEntry> {
 /// behind none — must not inherit the list, or it would honour forwarded
 /// headers from a client that reached it directly.
 static TRUSTED_PROXIES: TenantValue<Vec<TrustedProxyEntry>> =
-    TenantValue::new(read_trusted_proxies);
+    TenantValue::read_mostly(read_trusted_proxies);
 
 fn read_trusted_proxies() -> Vec<TrustedProxyEntry> {
     soli_platform::env::var("SOLI_TRUSTED_PROXIES")

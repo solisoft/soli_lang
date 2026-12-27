@@ -13,6 +13,7 @@ use std::sync::Once;
 
 use soli_core::interpreter::environment::Environment;
 use soli_core::interpreter::value::{NativeFunction, Value};
+use soli_ctx::own_lines::OwnLines;
 
 /// 8 MiB. Big enough for typical JSON/form posts; small enough that an
 /// abusive client cannot trivially blow out worker memory. Apps that
@@ -40,7 +41,9 @@ pub fn get_max_body_size() -> usize {
 /// (128 MiB by default) leaves ordinary small-payload apps untouched.
 const DEFAULT_INFLIGHT_MULTIPLE: usize = 16;
 
-static INFLIGHT_BYTES: AtomicUsize = AtomicUsize::new(0);
+/// On lines of its own: every request with a body writes it, and whatever it
+/// was laid next to is read by all of them.
+static INFLIGHT_BYTES: OwnLines<AtomicUsize> = OwnLines(AtomicUsize::new(0));
 
 /// Ceiling on request-body bytes reserved at once. `SOLI_MAX_INFLIGHT_BODY_BYTES`
 /// overrides; `0` disables the budget entirely.
@@ -68,7 +71,7 @@ fn one_request_bytes() -> usize {
 
 /// Bytes currently reserved. Exposed for tests and diagnostics.
 pub fn inflight_body_bytes() -> usize {
-    INFLIGHT_BYTES.load(Ordering::Relaxed)
+    INFLIGHT_BYTES.0.load(Ordering::Relaxed)
 }
 
 // ---------------------------------------------------------------------------
@@ -209,13 +212,13 @@ fn release_client(key: std::net::IpAddr, bytes: usize) {
 /// Charge `extra` bytes to the aggregate counter, or refuse (charging nothing)
 /// when that would take it past `cap`.
 fn charge_global(extra: usize, cap: usize) -> bool {
-    let mut current = INFLIGHT_BYTES.load(Ordering::Relaxed);
+    let mut current = INFLIGHT_BYTES.0.load(Ordering::Relaxed);
     loop {
         let next = current.saturating_add(extra);
         if next > cap {
             return false;
         }
-        match INFLIGHT_BYTES.compare_exchange_weak(
+        match INFLIGHT_BYTES.0.compare_exchange_weak(
             current,
             next,
             Ordering::AcqRel,
@@ -306,7 +309,7 @@ impl BodyReservation {
             return;
         };
         if self.global {
-            INFLIGHT_BYTES.fetch_sub(extra, Ordering::AcqRel);
+            INFLIGHT_BYTES.0.fetch_sub(extra, Ordering::AcqRel);
         }
         if let Some(key) = self.client {
             release_client(key, extra);
@@ -354,7 +357,7 @@ impl Drop for BodyReservation {
             return;
         }
         if self.global {
-            INFLIGHT_BYTES.fetch_sub(self.held, Ordering::AcqRel);
+            INFLIGHT_BYTES.0.fetch_sub(self.held, Ordering::AcqRel);
         }
         if let Some(key) = self.client {
             release_client(key, self.held);
@@ -505,6 +508,28 @@ pub mod tests {
             assert_eq!(inflight_body_bytes(), before + 4096);
         }
         assert_eq!(inflight_body_bytes(), before);
+    }
+
+    /// A buffer that is gone no longer counts, on either ledger.
+    #[test]
+    fn a_reservation_gives_back_what_it_shrinks_by() {
+        let _serial = BUDGET_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let client = test_ip("198.51.100.15");
+        let before = inflight_body_bytes();
+        let Some(mut held) = BodyReservation::try_acquire_for(4096, Some(client)) else {
+            panic!("4 KiB fit in the budget");
+        };
+        for (asked, left) in [(1024, 1024), (2048, 1024)] {
+            held.shrink_to(asked);
+            assert_eq!(held.bytes(), left);
+            assert_eq!(inflight_body_bytes(), before + left);
+            if max_body_budget_per_ip() > 0 {
+                assert_eq!(inflight_body_bytes_for(client), left);
+            }
+        }
+        drop(held);
+        assert_eq!(inflight_body_bytes(), before);
+        assert_eq!(inflight_body_bytes_for(client), 0);
     }
 
     #[test]

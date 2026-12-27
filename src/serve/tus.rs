@@ -80,7 +80,7 @@ impl Default for Config {
 }
 
 /// Per application, so one app's opt-in never opens another's endpoint.
-static CONFIG: TenantValue<Option<Config>> = TenantValue::new(|| None);
+static CONFIG: TenantValue<Option<Config>> = TenantValue::read_mostly(|| None);
 
 /// Uploads with a `PATCH` in flight. A second concurrent writer to the same
 /// upload gets `423 Locked` instead of interleaving bytes.
@@ -221,6 +221,7 @@ fn response(status: u16, headers: Vec<(&str, String)>) -> ResponseData {
         status,
         headers: all,
         body: Bytes::new(),
+        shared: None,
     }
 }
 
@@ -236,8 +237,12 @@ fn error(status: u16, message: &str) -> ResponseData {
 /// Answer a tus request, or `None` when it is not one (the feature is off, or
 /// the path is not under the prefix).
 pub(crate) fn handle(data: &RequestData) -> Option<ResponseData> {
-    let config = config()?;
     let path = data.path.as_str();
+    // Asked of every request, and next to none is for here.
+    let config = CONFIG.read(|slot| {
+        let config = slot.as_ref()?;
+        path.starts_with(&config.prefix).then(|| config.clone())
+    })?;
     let rest = path.strip_prefix(config.prefix.as_str())?;
     let id = match rest {
         "" | "/" => None,
@@ -736,6 +741,31 @@ mod tests {
         assert!(!valid_id("../../etc/passwd"));
         assert!(!valid_id("abc"));
         assert!(!valid_id(&"g".repeat(36)));
+    }
+
+    /// Every request is asked, before any route: those under the prefix are for
+    /// here, once the application has opted in.
+    #[test]
+    fn only_requests_under_the_prefix_are_answered() {
+        let status = |path: &str| {
+            let mut data = crate::serve::tests::make_request_data(&[], "", None);
+            (data.method, data.path) = ("OPTIONS".into(), path.into());
+            handle(&data).map(|reply| reply.status)
+        };
+        let application = crate::serve::tenant::register(std::env::temp_dir());
+        crate::serve::tenant::scoped(application, || {
+            assert_eq!(status("/files"), None, "not opted in");
+            enable(Config {
+                prefix: "/files".to_string(),
+                ..scratch_config()
+            });
+            for path in ["/files", "/files/", "/files/abc"] {
+                assert_eq!(status(path), Some(204), "{path}");
+            }
+            for path in ["/", "/filesystem", "/a/files", "/tus"] {
+                assert_eq!(status(path), None, "{path}");
+            }
+        });
     }
 
     fn scratch_config() -> Config {

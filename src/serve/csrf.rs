@@ -24,7 +24,7 @@ use super::{cors, header_str, websocket_request_authority, RequestData};
 /// Per application: `skip_csrf("/webhooks/*")` in one app must not disable the
 /// CSRF barrier on another's `/webhooks/*`.
 static CSRF_SKIP_PATTERNS: crate::serve::tenant::TenantValue<Vec<String>> =
-    crate::serve::tenant::TenantValue::new(Vec::new);
+    crate::serve::tenant::TenantValue::read_mostly(Vec::new);
 
 pub fn register_csrf_skip_pattern(pattern: String) {
     CSRF_SKIP_PATTERNS.write(|patterns| {
@@ -406,8 +406,9 @@ pub(crate) fn verify_csrf_token(
         return Ok(());
     }
 
-    let content_type = header_str(&data.headers, "content-type").unwrap_or("");
-    let supplied = header_str(&data.headers, "x-csrf-token")
+    static X_CSRF_TOKEN: header::HeaderName = header::HeaderName::from_static("x-csrf-token");
+    let content_type = header_str(&data.headers, header::CONTENT_TYPE).unwrap_or("");
+    let supplied = header_str(&data.headers, &X_CSRF_TOKEN)
         .map(str::trim)
         .filter(|t| !t.is_empty())
         .map(str::to_string)

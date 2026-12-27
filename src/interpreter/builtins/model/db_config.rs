@@ -51,6 +51,7 @@ pub fn with_base_database<R>(f: impl FnOnce() -> R) -> R {
 }
 
 /// Cached database configuration to avoid repeated env::var() lookups.
+#[derive(Clone)]
 pub struct DbConfig {
     /// Scheme to use when building DB URLs. SEC-027: preserved from
     /// `SOLIDB_HOST` if explicit; otherwise defaults to `https://` for
@@ -188,8 +189,9 @@ const JWT_LOGIN_BACKOFF_SECS: u64 = 30;
 /// first application to boot would have frozen them for every application after
 /// it — silently, with no error, each one reading and writing the first one's
 /// data.
-static CACHED_DB_CONFIG: TenantValue<CachedDbConfig> = TenantValue::new(db_config_from_env);
+static CACHED_DB_CONFIG: TenantValue<CachedDbConfig> = TenantValue::read_mostly(db_config_from_env);
 
+#[derive(Clone)]
 struct CachedDbConfig {
     cursor_url: String,
     database: String,
@@ -202,7 +204,7 @@ struct CachedDbConfig {
 /// Per application for the same reason as `CACHED_DB_CONFIG`: it is read from
 /// that application's environment, and every request signed with it goes to the
 /// host it names.
-static DB_CONFIG: TenantValue<DbConfig> = TenantValue::new(DbConfig::from_env);
+static DB_CONFIG: TenantValue<DbConfig> = TenantValue::read_mostly(DbConfig::from_env);
 
 /// Read this application's database configuration.
 ///

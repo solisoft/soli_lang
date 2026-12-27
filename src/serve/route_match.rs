@@ -201,5 +201,6 @@ fn eui_browser_fallback(method: &str, data: &RequestData) -> Option<ResponseData
             (NO_INJECT_HEADER.to_string(), "1".to_string()),
         ],
         body: body.into(),
+        shared: None,
     })
 }

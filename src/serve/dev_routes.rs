@@ -40,7 +40,8 @@ use super::pipeline;
 use super::repl_session::REPL_STORE;
 use super::{
     add_header_checked, dev_agent_api, dev_bar, dev_inbox, dev_store, dev_tests, full, load_models,
-    prod_log, server_constants, RequestData, ResponseBody, WorkerResponse, WorkerSender,
+    prod_log, server_constants, shared_headers, RequestData, ResponseBody, WorkerResponse,
+    WorkerSender,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -549,7 +550,7 @@ async fn handle_replay(id: &str, request_tx: &WorkerSender) -> Response<Response
         // carries the raw body but no pre-parsed fields/files.
         multipart_form: None,
         multipart_files: None,
-        peer_ip: raw.peer_ip,
+        peer: raw.peer,
         over_tls: false,
         enqueued_at: prod_log::channels().any().then(std::time::Instant::now),
         replay: true,
@@ -588,7 +589,11 @@ async fn handle_replay(id: &str, request_tx: &WorkerSender) -> Response<Response
     // Materialize the response (streaming replays are collected — dev-only and
     // small) and tag it so the dev bar can show a replay badge.
     let (status, headers, body) = match worker_response {
-        WorkerResponse::Buffered(rd) => (rd.status, rd.headers, rd.body),
+        WorkerResponse::Buffered(rd) => {
+            let mut headers = rd.headers;
+            headers.extend(rd.shared.iter().flat_map(shared_headers::as_text));
+            (rd.status, headers, rd.body)
+        }
         // A blob is relayed as it would be live; only the replay badge is added.
         WorkerResponse::Blob { headers, spec } => {
             let mut response = super::blob_stream::respond(headers, spec).await;
@@ -888,13 +893,10 @@ fn is_loopback_hop(hop: &str) -> bool {
         .is_ok_and(is_trusted_dev_peer)
 }
 
-/// String-keyed variant so callers that only hold `RequestData::peer_ip`
-/// (which is a pre-stringified IP, no port) don't need to re-parse a
-/// SocketAddr. A malformed string is treated as untrusted.
-pub(super) fn is_local_dev_peer_str(peer_ip: &str, headers: &hyper::HeaderMap) -> bool {
-    peer_ip
-        .parse::<std::net::IpAddr>()
-        .is_ok_and(|ip| is_local_dev_peer(ip, headers))
+/// Variant for callers that hold a `RequestData::peer`. One that is not an
+/// address is untrusted.
+pub(super) fn is_local_dev(peer: &super::Peer, headers: &hyper::HeaderMap) -> bool {
+    peer.ip.is_some_and(|ip| is_local_dev_peer(ip, headers))
 }
 
 fn is_authorized_dev_repl_request(headers: &hyper::HeaderMap, peer_addr: SocketAddr) -> bool {
@@ -958,6 +960,7 @@ pub(super) fn dev_repl_secret_set() -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Peer;
     use super::*;
     // Shared with `serve::tests`: both suites drive `SOLI_DEV_REPL_*`, so one
     // lock has to cover them both.
@@ -1043,7 +1046,7 @@ mod tests {
             let headers = sent(name, value)?;
             assert!(!is_local_dev_peer(loopback, &headers), "{name}: {value}");
             assert!(
-                !is_local_dev_peer_str("127.0.0.1", &headers),
+                !is_local_dev(&Peer::named("127.0.0.1"), &headers),
                 "{name}: {value}"
             );
             assert!(
@@ -1073,7 +1076,7 @@ mod tests {
     fn is_trusted_dev_peer_classifies_known_ranges() {
         use std::net::IpAddr;
         let is_trusted_dev_peer_str =
-            |ip: &str| is_local_dev_peer_str(ip, &hyper::HeaderMap::new());
+            |ip: &str| is_local_dev(&Peer::named(ip), &hyper::HeaderMap::new());
         // SEC-051: only loopback is trusted. Private/LAN ranges are NOT
         // trusted — a dev server on a shared network must not hand the REPL
         // execution credential to every peer (LAN-RCE). LAN access requires
