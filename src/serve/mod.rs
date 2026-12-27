@@ -1725,6 +1725,9 @@ fn run_hyper_server_worker_pool(
             println!("Development mode - hot reload enabled, no caching");
             println!("  Edit models/controllers/middleware/views to see changes");
             println!("  Browsers will auto-refresh on changes");
+            if crate::interpreter::builtins::trust_proxy::has_dev_clients() {
+                println!("  /__soli/* pages also open to SOLI_DEV_TRUSTED_CLIENTS");
+            }
         } else {
             println!("Production mode - caching enabled, no hot reload");
         }

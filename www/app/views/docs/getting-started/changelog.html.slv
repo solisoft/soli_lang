@@ -18,7 +18,11 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-400 text-sm leading-relaxed mb-8">No unreleased changes.</p>
+        <p class="text-gray-300 leading-relaxed mb-6">The <code>/__soli/*</code> pages of a dev server can be opened from another machine again, one you list.</p>
+        <h3 id="unreleased-developer-tools" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Developer tools</h3>
+        <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">The dev pages open to the machines you list.</strong> Since 3.8.0, a browser on another machine gets a <code>404</code> from <code>/__soli/*</code>, even through a proxy on the server. <code>SOLI_DEV_TRUSTED_CLIENTS=192.168.1.50,100.64.0.0/10</code> opens these pages and the dev bar to those addresses, under <code>--dev</code> only. The REPL and the debugger stay closed to them. <a href="/docs/development-tools/debugging#dev-pages-from-another-machine" class="text-amber-400 hover:underline">From another machine</a></li>
+        </ul>
     </section>
 
     <section id="v3-13-1" class="mb-16 scroll-mt-24">

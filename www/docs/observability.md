@@ -468,7 +468,7 @@ SOLI_ADMIN_USER=ops
 SOLI_ADMIN_PASSWORD=<long random string>
 ```
 
-In `--dev` it is open to this machine (and linked from the dev bar's tools panel); in production with nothing configured `/__soli/` answers `404`. A tracker that is switched off (`SOLI_ERRORS=off`, …) is not read. The page is sent with `Cache-Control: no-store` and `X-Frame-Options: SAMEORIGIN`.
+In `--dev` it is open to this machine and to those [`SOLI_DEV_TRUSTED_CLIENTS`](debugging.md) lists (and linked from the dev bar's tools panel); in production with nothing configured `/__soli/` answers `404`. A tracker that is switched off (`SOLI_ERRORS=off`, …) is not read. The page is sent with `Cache-Control: no-store` and `X-Frame-Options: SAMEORIGIN`.
 
 **Wrong credentials.** Twenty from one address in five minutes close every operator page to that address until the five minutes are over, right credentials included. Behind a reverse proxy, call [`enable_trust_proxy()`](builtins.md#enable_trust_proxy) (with `SOLI_TRUSTED_PROXIES`) so that the address is the visitor's: otherwise it is the proxy's, and one visitor's guesses close the pages to everyone.
 
@@ -490,7 +490,7 @@ Every request that ends in a 500 is recorded, grouped, and shown at `/__soli/err
 
 **Cost.** Recording never slows the request: the sample is handed to a background writer over a bounded queue and written in one-second batches, one update per group. If errors arrive faster than they can be written, the extra samples are dropped and the page says how many. The page reports each recording fault separately: samples dropped because the queue was full, samples whose write to the database failed, and restarts of the writer — a panic inside one write is caught and counted as a failed write, and a writer that stopped anyway is started again on the next error.
 
-**Access.** Same gate as `/__soli/jobs`. In `--dev` the page is open to the machine it runs on (loopback, local host name) and linked from the dev bar's tools panel. Anyone else — every request in production — needs credentials, and with none configured the path answers `404`:
+**Access.** Same gate as `/__soli/jobs`. In `--dev` the page is open to the machine it runs on (loopback, local host name) and to those [`SOLI_DEV_TRUSTED_CLIENTS`](debugging.md) lists, and linked from the dev bar's tools panel. Anyone else — every request in production — needs credentials, and with none configured the path answers `404`:
 
 ```bash
 SOLI_ERRORS_USER=ops

@@ -92,7 +92,13 @@ fn serve(args: &[&str], env: &[(&str, &str)]) -> Result<Server, Box<dyn std::err
         .env("SOLIDB_HOST", "http://127.0.0.1:1")
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    for name in ["APP_ENV", "SOLI_APP_HOSTS", "SOLI_TRUST_PROXY"] {
+    for name in [
+        "APP_ENV",
+        "SOLI_APP_HOSTS",
+        "SOLI_TRUST_PROXY",
+        "SOLI_DEV_TRUSTED_CLIENTS",
+        "SOLI_DEV_REPL_ALLOW_REMOTE",
+    ] {
         command.env_remove(name);
     }
     let server = Server {
@@ -210,6 +216,114 @@ fn a_relayed_visitor_of_a_dev_server_gets_neither_the_token_nor_the_repl() -> Ou
         for page in ["/__soli/inbox", "/__soli/errors", "/__solidev/requests"] {
             let (status, _) = server.ask("GET", page, &via, "")?;
             assert_eq!(status, 404, "{via:?}: {page}");
+        }
+    }
+    Ok(())
+}
+
+/// The developer's laptop, whose `*.test` names point at this machine, reads
+/// the pages. What runs code stays closed to it, and to everyone else both do.
+#[test]
+fn a_listed_client_opens_the_dev_pages_and_never_the_repl() -> Outcome {
+    let token = "operator-test-repl-token";
+    let server = serve(
+        &["--dev"],
+        &[
+            ("SOLI_DEV_REPL_SECRET", token),
+            ("SOLI_DEV_TRUSTED_CLIENTS", "203.0.113.0/24, 2001:db8::7"),
+            ("SOLI_APP_HOSTS", "shop.test"),
+        ],
+    )?;
+    let pages = [
+        "/__soli/",
+        "/__soli/inbox",
+        "/__soli/mailers",
+        "/__soli/zeus",
+        "/__solidev/requests",
+    ];
+    for via in [
+        ("X-Forwarded-For", "203.0.113.9"),
+        ("X-Forwarded-For", "2001:db8::7"),
+        ("X-Forwarded-For", "127.0.0.1, 203.0.113.9"),
+        ("Forwarded", "for=203.0.113.9;proto=https"),
+    ] {
+        let headers = [("Host", "shop.test"), via];
+        for page in pages {
+            let (status, _) = server.ask("GET", page, &headers, "")?;
+            assert_eq!(status, 200, "{via:?}: {page}");
+        }
+        let (status, _) = server.ask("GET", "/__soli/errors", &headers, "")?;
+        assert!(let_in(status), "{via:?}: {status}");
+
+        let (status, page) = server.ask("GET", "/boom", &headers, "")?;
+        assert_eq!(status, 500, "{via:?}");
+        assert!(!page.contains(token), "{via:?}: the token was handed out");
+        let (status, answer) = server.ask(
+            "POST",
+            "/__dev/repl",
+            &[
+                ("Host", "shop.test"),
+                via,
+                ("X-Soli-Dev-Token", token),
+                ("Content-Type", "application/json"),
+            ],
+            r#"{"code": "1 + 41"}"#,
+        )?;
+        assert_eq!(status, 403, "{via:?}: {answer}");
+    }
+
+    for headers in [
+        // Another machine, and one that claims to be the laptop: the proxy
+        // appends the address it saw.
+        [("Host", "shop.test"), ("X-Forwarded-For", "198.51.100.9")],
+        [
+            ("Host", "shop.test"),
+            ("X-Forwarded-For", "203.0.113.9, 198.51.100.9"),
+        ],
+        // A page that re-points its own name here, read from the laptop.
+        [
+            ("Host", "rebind.example"),
+            ("X-Forwarded-For", "203.0.113.9"),
+        ],
+    ] {
+        for page in pages.into_iter().chain(["/__soli/errors"]) {
+            let (status, _) = server.ask("GET", page, &headers, "")?;
+            assert_eq!(status, 404, "{headers:?}: {page}");
+        }
+    }
+    // Its forms are held to the same origin, as the developer's are.
+    let clear = |origin| {
+        server.ask(
+            "POST",
+            "/__soli/inbox/clear",
+            &[
+                ("Host", "shop.test"),
+                ("X-Forwarded-For", "203.0.113.9"),
+                ("Origin", origin),
+            ],
+            "",
+        )
+    };
+    assert_eq!(clear("http://evil.example")?.0, 403);
+    assert_ne!(clear("http://shop.test")?.0, 403);
+    Ok(())
+}
+
+/// A list that cannot be read, or that lists everyone, opens nothing; nor does
+/// a good one on a server that is not in `--dev`.
+#[test]
+fn a_client_list_opens_nothing_when_it_is_wrong_or_outside_dev() -> Outcome {
+    let laptop = [("X-Forwarded-For", "203.0.113.9")];
+    for (args, list) in [
+        (&["--dev"][..], "203.0.113.0/24, my-laptop"),
+        (&["--dev"][..], "0.0.0.0/0"),
+        (&["--dev"][..], ""),
+        (&[][..], "203.0.113.0/24"),
+    ] {
+        let server = serve(args, &[("SOLI_DEV_TRUSTED_CLIENTS", list)])?;
+        for page in ["/__soli/inbox", "/__soli/errors", "/__solidev/requests"] {
+            let (status, _) = server.ask("GET", page, &laptop, "")?;
+            assert_eq!(status, 404, "{args:?} {list:?}: {page}");
         }
     }
     Ok(())
