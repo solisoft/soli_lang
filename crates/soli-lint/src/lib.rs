@@ -1,4 +1,5 @@
 pub mod api_docs;
+pub mod app_index;
 pub mod app_layout;
 pub mod expressions;
 pub mod ignore;
@@ -39,7 +40,7 @@ pub struct Linter {
     /// classes, interfaces, and imported symbols). Used by scope-sensitive
     /// rules to distinguish "truly undefined" from "defined elsewhere in
     /// this file". Populated at the start of `lint()`.
-    pub(crate) program_names: std::collections::HashSet<String>,
+    pub(crate) program_names: app_index::Names,
     /// `true` while linting code whose `this` is the class itself rather than
     /// an instance: a `static { … }` block, a `static def`, and class-level
     /// statements. A closure stored there (`this.before_action = fn(req) {…}`)
@@ -57,6 +58,9 @@ pub struct Linter {
     /// caller that already has them (the language server's project index).
     /// When set, `lint()` does not walk `app/` on disk for them.
     known_names: Option<std::collections::HashSet<String>>,
+    /// What the application's other files declare, shared by every file of a
+    /// run.
+    app_index: std::rc::Rc<app_index::AppIndex>,
 }
 
 impl Linter {
@@ -66,11 +70,12 @@ impl Linter {
             file_path: None,
             diagnostics: Vec::new(),
             depth: 0,
-            program_names: std::collections::HashSet::new(),
+            program_names: Default::default(),
             class_level_this: false,
             instance_scope: Default::default(),
             test_file: false,
             known_names: None,
+            app_index: Default::default(),
         }
     }
 
@@ -87,6 +92,13 @@ impl Linter {
         self
     }
 
+    /// Read the application's other files through `index`, which keeps them for
+    /// the next file: `soli lint` gives the same one to every file.
+    pub fn with_app_index(mut self, index: std::rc::Rc<app_index::AppIndex>) -> Self {
+        self.app_index = index;
+        self
+    }
+
     pub fn lint(mut self, program: &Program) -> Vec<LintDiagnostic> {
         self.test_file = self.is_test_file();
         if !self.test_file {
@@ -100,18 +112,21 @@ impl Linter {
             &mut self.diagnostics,
         );
         rules::props::check_component_props(&program.statements, &mut self.diagnostics);
-        rules::scope::collect_program_names(&program.statements, &mut self.program_names);
+        rules::scope::collect_program_names(&program.statements, self.program_names.own_mut());
         // The language server hands the neighbours' names in and must not walk
         // the disk on each keystroke: then only the file's own models count
         // for `security/tenant-scope`.
-        let walk_app = self.known_names.is_none();
-        self.collect_sibling_definitions();
-        let app_root = self.app_root().filter(|_| walk_app);
-        let tenant_models = rules::tenant::tenant_models(
-            program,
-            app_root.as_deref(),
-            self.file_path.as_deref().map(std::path::Path::new),
-        );
+        let tenant_models = if let Some(known) = self.known_names.take() {
+            self.program_names.share(known.into());
+            rules::tenant::declared_models(program)
+        } else if let Some(root) = self.app_root() {
+            let app = self.app_index.app(&root);
+            self.program_names.share(app.names.clone());
+            let path = self.file_path.as_deref().map(std::path::Path::new);
+            app.tenant_models(program, path)
+        } else {
+            rules::tenant::declared_models(program)
+        };
         rules::tenant::check_tenant_scope(
             program,
             &tenant_models,
@@ -146,28 +161,10 @@ impl Linter {
     /// file, top-level definitions from all of those directories are in scope
     /// too. Helpers are counted for every file: a name the linter cannot see
     /// is a false `smell/undefined-local`, and one it sees too generously only
-    /// misses a rare mistake. We find the nearest `app/` ancestor and scan
-    /// those directories under its parent, unless the caller already handed
-    /// the names in ([`Linter::with_known_names`]).
-    fn collect_sibling_definitions(&mut self) {
-        if let Some(known) = self.known_names.take() {
-            self.program_names.extend(known);
-            return;
-        }
-        let Some(root) = self.app_root() else {
-            return;
-        };
-        let path = self.file_path.as_deref().map(std::path::Path::new);
-
-        let dirs: Vec<&str> = crate::app_layout::APP_GLOBAL_DIRS
-            .iter()
-            .chain(crate::app_layout::HELPER_DIRS)
-            .copied()
-            .collect();
-        let names = crate::app_layout::top_level_names(&root, &dirs, path);
-        self.program_names.extend(names);
-    }
-
+    /// misses a rare mistake. We find the nearest `app/` ancestor and read
+    /// those directories under its parent ([`app_index::AppIndex`]), unless the
+    /// caller already handed the names in ([`Linter::with_known_names`]).
+    ///
     /// The parent of the nearest ancestor of the file named `app/`. `None`
     /// for a file outside any `app/` tree (a standalone script), so its
     /// neighbours' names are not pulled in.
@@ -194,7 +191,7 @@ impl Linter {
 pub(crate) fn check_scope(
     params: &[soli_syntax::ast::stmt::Parameter],
     body: &[soli_syntax::ast::Stmt],
-    visible_names: &std::collections::HashSet<String>,
+    visible_names: &app_index::Names,
     test_file: bool,
     diagnostics: &mut Vec<LintDiagnostic>,
 ) {

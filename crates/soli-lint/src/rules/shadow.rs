@@ -22,6 +22,7 @@
 
 use std::collections::HashSet;
 
+use crate::app_index::Names;
 use crate::{LintDiagnostic, Severity};
 use soli_syntax::ast::expr::{Expr, ExprKind};
 use soli_syntax::ast::stmt::{Parameter, Stmt, StmtKind};
@@ -37,7 +38,7 @@ const RULE: &str = "smell/shadowed-builtin";
 pub fn check_shadowed_builtins(
     params: &[Parameter],
     body: &[Stmt],
-    declared: &HashSet<String>,
+    declared: &Names,
     test_file: bool,
     diagnostics: &mut Vec<LintDiagnostic>,
 ) {
@@ -48,7 +49,7 @@ pub fn check_shadowed_builtins(
 /// the declarations, whose bodies are scopes of their own.
 pub fn check_top_level(
     stmts: &[Stmt],
-    declared: &HashSet<String>,
+    declared: &Names,
     test_file: bool,
     diagnostics: &mut Vec<LintDiagnostic>,
 ) {
@@ -78,11 +79,8 @@ pub fn check_top_level(
             &mut own_declarations,
         );
     }
-    let declared: HashSet<String> = declared
-        .iter()
-        .filter(|name| !assigned_here.contains(*name) || own_declarations.contains(*name))
-        .cloned()
-        .collect();
+    assigned_here.retain(|name| !own_declarations.contains(name));
+    let declared = declared.without(assigned_here);
     let scope = stmts.iter().filter(|stmt| !is_declaration(stmt));
     check_scope(&[], scope, &declared, test_file, diagnostics);
 }
@@ -90,7 +88,7 @@ pub fn check_top_level(
 fn check_scope<'a>(
     params: &[Parameter],
     body: impl Iterator<Item = &'a Stmt>,
-    declared: &HashSet<String>,
+    declared: &Names,
     test_file: bool,
     diagnostics: &mut Vec<LintDiagnostic>,
 ) {

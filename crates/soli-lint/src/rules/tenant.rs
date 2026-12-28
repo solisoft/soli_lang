@@ -24,7 +24,6 @@
 //! `across_tenants("reason") do … end`.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 
 use crate::{LintDiagnostic, Severity};
 use soli_syntax::ast::expr::{Argument, Expr, ExprKind};
@@ -34,7 +33,7 @@ use soli_syntax::span::Span;
 const RULE: &str = "security/tenant-scope";
 
 /// Where the models and their concerns live, under the application root.
-const MODEL_DIR: &str = "app/models";
+pub(crate) const MODEL_DIR: &str = "app/models";
 
 /// The tenant-ownership facts one file declares, before includes and
 /// superclasses are resolved.
@@ -88,11 +87,16 @@ impl TenantFacts {
     }
 
     /// Add what another file declared; its names replace these.
-    fn merge(&mut self, other: &TenantFacts) {
+    pub(crate) fn merge(&mut self, other: &TenantFacts) {
         self.modules
             .extend(other.modules.iter().map(|(k, v)| (k.clone(), v.clone())));
         self.classes
             .extend(other.classes.iter().map(|(k, v)| (k.clone(), v.clone())));
+    }
+
+    /// Whether nothing here can change which model is tenant-owned.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.modules.is_empty() && self.classes.is_empty()
     }
 
     /// Every tenant-owned class, with its tenant field.
@@ -143,76 +147,12 @@ fn tenant_field(statements: &[Stmt]) -> Option<String> {
     })
 }
 
-/// The tenant-owned models visible from `file_path`: those declared under
-/// `app/models` of `root` (the file itself left out, its declarations come
-/// from `program`), resolved together with the ones `program` declares.
-pub fn tenant_models(
-    program: &Program,
-    root: Option<&Path>,
-    file_path: Option<&Path>,
-) -> HashMap<String, String> {
+/// The tenant-owned models `program` declares, with nothing known of the
+/// application around it (see `AppFacts::tenant_models`).
+pub fn declared_models(program: &Program) -> std::rc::Rc<HashMap<String, String>> {
     let mut facts = TenantFacts::default();
-    if let Some(root) = root {
-        for path in crate::app_layout::files_with_extension(&root.join(MODEL_DIR), "sl") {
-            if file_path.is_some_and(|file| same_file(file, &path)) {
-                continue;
-            }
-            if let Some(file_facts) = file_facts(&path) {
-                facts.merge(&file_facts);
-            }
-        }
-    }
     facts.collect(&program.statements);
-    facts.resolve()
-}
-
-/// A model file's facts, with the modification time they were read at.
-type CachedFacts = (Option<std::time::SystemTime>, std::rc::Rc<TenantFacts>);
-
-thread_local! {
-    /// What each model file declares, by path and modification time: `soli
-    /// lint` checks every file of an app against the same `app/models`, which
-    /// is parsed once per run rather than once per linted file.
-    static FILE_FACTS: std::cell::RefCell<HashMap<std::path::PathBuf, CachedFacts>> =
-        std::cell::RefCell::new(HashMap::new());
-}
-
-/// The facts `path` declares; `None` when it cannot be read or parsed.
-fn file_facts(path: &Path) -> Option<std::rc::Rc<TenantFacts>> {
-    let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok();
-    if let Some(cached) = FILE_FACTS.with(|cache| {
-        cache
-            .borrow()
-            .get(path)
-            .filter(|(at, _)| modified.is_some() && *at == modified)
-            .map(|(_, facts)| facts.clone())
-    }) {
-        return Some(cached);
-    }
-    let source = std::fs::read_to_string(path).ok()?;
-    let mut facts = TenantFacts::default();
-    // A file that never names `tenant_owned` still says what it includes and
-    // extends, which a declaring concern or parent needs: parse it all.
-    let tokens = soli_syntax::lexer::Scanner::new(&source)
-        .scan_tokens()
-        .ok()?;
-    let parsed = soli_syntax::parser::Parser::new(tokens).parse().ok()?;
-    facts.collect(&parsed.statements);
-    let facts = std::rc::Rc::new(facts);
-    FILE_FACTS.with(|cache| {
-        cache
-            .borrow_mut()
-            .insert(path.to_path_buf(), (modified, facts.clone()))
-    });
-    Some(facts)
-}
-
-fn same_file(a: &Path, b: &Path) -> bool {
-    a == b
-        || match (a.canonicalize(), b.canonicalize()) {
-            (Ok(a), Ok(b)) => a == b,
-            _ => false,
-        }
+    std::rc::Rc::new(facts.resolve())
 }
 
 /// Run both parts of the rule over `program`. `models` maps each tenant-owned

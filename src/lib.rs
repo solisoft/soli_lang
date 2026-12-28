@@ -1209,6 +1209,10 @@ pub struct CheckScope<'a> {
     pub level: Option<check::Level>,
     /// A view's code, checked as one (`TypeChecker::check_as_view`).
     pub view: bool,
+    /// `job_classes` and `declarations` already declared, with the project's
+    /// names (`check::Project::base`): the two are not read then, and
+    /// `ambient` holds only the names this file has on top.
+    pub base: Option<&'a types::checker::ProjectBase>,
 }
 
 /// [`type_check_report`], against a whole [`CheckScope`].
@@ -1253,16 +1257,21 @@ fn type_check_program(
     install_runtime_hooks();
     let program = parse_and_resolve(source, source_path)?;
 
-    let mut checker = types::TypeChecker::new();
-    checker.declare_job_classes(
-        scope
-            .job_classes
-            .iter()
-            .cloned()
-            .chain(source_path.and_then(job_class_of)),
-    );
-    checker.declare_ambient(scope.ambient);
-    checker.declare_project(scope.declarations);
+    let mut checker = match scope.base {
+        Some(base) => {
+            let mut checker = types::TypeChecker::from_base(base);
+            checker.declare_missing(scope.ambient);
+            checker
+        }
+        None => {
+            let own_job = source_path.and_then(job_class_of);
+            declare_scope(
+                scope.job_classes.iter().cloned().chain(own_job),
+                scope.ambient,
+                scope.declarations,
+            )
+        }
+    };
     if source_path.is_some_and(is_test_path) {
         checker.declare_test_dsl();
     }
@@ -1288,6 +1297,19 @@ fn type_check_program(
             .collect(),
     };
     Ok((program, warnings, errors))
+}
+
+/// A checker that knows a project: its jobs, its names and its declarations.
+fn declare_scope(
+    job_classes: impl IntoIterator<Item = String>,
+    ambient: &[String],
+    declarations: &[ast::Stmt],
+) -> types::TypeChecker {
+    let mut checker = types::TypeChecker::new();
+    checker.declare_job_classes(job_classes);
+    checker.declare_ambient(ambient);
+    checker.declare_project(declarations);
+    checker
 }
 
 /// Whether a path belongs to an application rather than to a loose script.
@@ -2609,13 +2631,28 @@ pub fn lint_file_with_names(
     path: &str,
     known_names: Option<&std::collections::HashSet<String>>,
 ) -> Result<Vec<lint::LintDiagnostic>, SolilangError> {
-    let linter = |code: &str| {
-        let linter = lint::Linter::new(code).with_file_path(path);
-        match known_names {
-            Some(names) => linter.with_known_names(names.clone()),
-            None => linter,
-        }
-    };
+    lint_file_with(source, path, |linter| match known_names {
+        Some(names) => linter.with_known_names(names.clone()),
+        None => linter,
+    })
+}
+
+/// [`lint_file`] for one file of a run: `index` keeps what the application's
+/// other files declare, so they are read once and not once per linted file.
+pub fn lint_file_in_run(
+    source: &str,
+    path: &str,
+    index: &std::rc::Rc<lint::app_index::AppIndex>,
+) -> Result<Vec<lint::LintDiagnostic>, SolilangError> {
+    lint_file_with(source, path, |linter| linter.with_app_index(index.clone()))
+}
+
+fn lint_file_with(
+    source: &str,
+    path: &str,
+    configure: impl Fn(lint::Linter) -> lint::Linter,
+) -> Result<Vec<lint::LintDiagnostic>, SolilangError> {
+    let linter = |code: &str| configure(lint::Linter::new(code).with_file_path(path));
     if !path.ends_with(".slv") {
         let tokens = lexer::Scanner::new(source).scan_tokens()?;
         let program = parser::Parser::new(tokens).parse()?;

@@ -244,7 +244,7 @@ impl Linter {
         // Inside an instance method a bare name may be a method of the class
         // (`total` reads like `@total`), so those names are not undefined locals.
         let mut instance_scope_names = self.program_names.clone();
-        instance_scope_names.extend(
+        instance_scope_names.own_mut().extend(
             decl.methods
                 .iter()
                 .filter(|m| !m.is_static)

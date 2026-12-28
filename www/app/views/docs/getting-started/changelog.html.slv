@@ -18,7 +18,7 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-300 leading-relaxed mb-6">Five places where Soli gave a wrong value without an error now give the right one, and a script&rsquo;s loops over arrays and the methods of its classes can run as machine code: a Sudoku solver written as a class goes from 47.7 s to 0.56 s.</p>
+        <p class="text-gray-300 leading-relaxed mb-6">Five places where Soli gave a wrong value without an error now give the right one, <code>soli lint</code> and <code>soli check</code> read an application once instead of once per file, and a script&rsquo;s loops over arrays and the methods of its classes can run as machine code.</p>
         <h3 id="unreleased-fixes" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Fixes</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">A block used as a value gives its last expression.</strong> <code>x = { let a = 2; a * 3 }</code> gave <code>2</code>, its first variable, and so did a <code>match</code> arm written as a block. It now gives <code>6</code>. <code>return</code> and <code>next</code> work inside such a block, and <code>soli check</code> knows the type of its last line. <a href="/docs/language/pattern-matching#arm-blocks" class="text-cyan-400 hover:underline">Blocks in match arms</a></li>
@@ -33,6 +33,10 @@
             <li><strong class="text-white">Compiled functions read and write arrays.</strong> Parameters, return values and fields can be <code>Int[]</code>, <code>Float[]</code> or <code>Bool[]</code>: <code>xs[i]</code>, <code>xs[i] = v</code>, <code>xs.length</code>, <code>xs.index_of(v)</code>, <code>xs.includes?(v)</code>. The caller&rsquo;s array is changed in place, as before. A function that builds an array or changes its length still runs on the VM. <a href="/docs/language/native-kernels#arrays" class="text-cyan-400 hover:underline">Arrays</a></li>
             <li><strong class="text-white">Compiled functions use <code>for</code>, <code>next</code> and the usual blocks.</strong> <code>for i in 0...n</code>, <code>for x in xs</code>, and <code>each</code>, <code>each_with_index</code>, <code>times</code>, <code>any?</code> and <code>all?</code> with a block become plain loops. One of them no longer keeps a whole function off machine code. <a href="/docs/language/native-kernels#blocks" class="text-cyan-400 hover:underline">Blocks</a></li>
             <li><strong class="text-white">A local variable may have the name of a builtin.</strong> <code>column = cell % 9</code> kept its function from being compiled, because <code>column</code> is also a builtin. <code>SOLI_NATIVE_LOG=1</code> still says why a function is not compiled. <a href="/docs/language/native-kernels#section-eligibility" class="text-cyan-400 hover:underline">Which functions qualify</a></li>
+        </ul>
+        <h3 id="unreleased-developer-tools" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Developer tools</h3>
+        <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white"><code>soli lint</code> and <code>soli check</code> answer in about a second on a large application.</strong> Both read the whole application again for each of its files. They now read it once: on 1,892 files, <code>soli check</code> goes from 26 s to 0.8 s and <code>soli lint</code> from 160 s to 1.3 s. The reports are the same. The editor gets the faster check as well. <a href="/docs/development-tools/linting#section-usage" class="text-cyan-400 hover:underline">Linting</a></li>
         </ul>
     </section>
 

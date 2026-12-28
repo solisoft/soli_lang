@@ -10,6 +10,7 @@ pub mod checker;
 pub mod environment;
 pub mod generics;
 pub mod hooks;
+pub mod layered;
 pub mod type_repr;
 pub mod xml_classes;
 

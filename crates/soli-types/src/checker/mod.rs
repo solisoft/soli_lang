@@ -7,10 +7,15 @@ mod statements;
 use crate::ast::*;
 use crate::environment::TypeEnvironment;
 use crate::error::TypeError;
+use crate::layered::Layered;
 use crate::span::Span;
 use crate::type_repr::{ClassType, Type};
 
 pub(crate) type TypeResult<T> = Result<T, TypeError>;
+
+/// The fewest and most arguments a `def` takes, the signature it was declared
+/// with, and where, when that is in the file being checked.
+pub(crate) type Arity = (usize, usize, Type, Option<Span>);
 
 #[derive(Clone)]
 pub(crate) struct ParamSlot {
@@ -43,18 +48,16 @@ pub struct TypeChecker {
     /// `abstract class` name → its `abstract def`s, which a concrete
     /// subclass must define. Kept here, not on `ClassType`: that one is
     /// inline in every `Type::Class`.
-    pub(crate) abstract_methods: std::collections::HashMap<String, Vec<String>>,
+    pub(crate) abstract_methods: Layered<Vec<String>>,
     /// For each class declared from source (not a builtin or framework
     /// class), its instance methods' required-argument counts. An override
     /// is held to the signature it overrides only when the parent is here.
-    pub(crate) source_methods:
-        std::collections::HashMap<String, std::collections::HashMap<String, usize>>,
+    pub(crate) source_methods: Layered<std::collections::HashMap<String, usize>>,
     /// For each `def` of the file or the project: the fewest and most
     /// arguments it takes, and the signature it was declared with (a call
     /// reaching another binding of the name is not checked against it).
-    pub(crate) slots: std::collections::HashMap<String, Vec<ParamSlot>>,
-    pub(crate) function_arities:
-        std::collections::HashMap<String, (usize, usize, Type, Option<crate::span::Span>)>,
+    pub(crate) slots: Layered<Vec<ParamSlot>>,
+    pub(crate) function_arities: Layered<Arity>,
     /// Set while the project's declarations are declared: their spans belong
     /// to other files, so no frame label may point at them.
     pub(crate) declaring_project: bool,
@@ -81,21 +84,83 @@ pub struct TypeChecker {
     pub(crate) view_callee: bool,
 }
 
+/// What a checker knows once a project is declared, to start the check of each
+/// of its files from (see [`TypeChecker::into_base`]).
+#[derive(Clone)]
+pub struct ProjectBase {
+    env: TypeEnvironment,
+    abstract_methods: Layered<Vec<String>>,
+    source_methods: Layered<std::collections::HashMap<String, usize>>,
+    slots: Layered<Vec<ParamSlot>>,
+    function_arities: Layered<Arity>,
+    job_classes: std::collections::HashSet<String>,
+}
+
+impl std::fmt::Debug for ProjectBase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ProjectBase")
+    }
+}
+
 impl TypeChecker {
+    /// Keep what `declare_job_classes`, `declare_ambient` and
+    /// `declare_project` declared, for [`TypeChecker::from_base`] to start
+    /// from. `None` when one of the declarations is itself an error, which
+    /// belongs to the report of every file.
+    pub fn into_base(mut self) -> Option<ProjectBase> {
+        if !self.errors.is_empty() || !self.warnings.is_empty() {
+            return None;
+        }
+        self.env.share_declarations();
+        self.abstract_methods.share();
+        self.source_methods.share();
+        self.slots.share();
+        self.function_arities.share();
+        Some(ProjectBase {
+            env: self.env,
+            abstract_methods: self.abstract_methods,
+            source_methods: self.source_methods,
+            slots: self.slots,
+            function_arities: self.function_arities,
+            job_classes: self.job_classes,
+        })
+    }
+
+    /// A checker that has declared `base`'s project, without declaring it
+    /// again.
+    pub fn from_base(base: &ProjectBase) -> Self {
+        let base = base.clone();
+        Self {
+            env: base.env,
+            abstract_methods: base.abstract_methods,
+            source_methods: base.source_methods,
+            slots: base.slots,
+            function_arities: base.function_arities,
+            job_classes: base.job_classes,
+            ..Self::empty()
+        }
+    }
+
     pub fn new() -> Self {
-        let mut env = TypeEnvironment::new();
+        let mut checker = Self::empty();
         // Register Model as a built-in class so subclasses can inherit from it.
         // Model's methods are native_static_methods resolved at runtime.
-        env.define_class(ClassType::new("Model".to_string()));
+        checker
+            .env
+            .define_class(ClassType::new("Model".to_string()));
+        checker
+    }
+
+    fn empty() -> Self {
         Self {
-            env,
+            env: TypeEnvironment::new(),
             errors: Vec::new(),
             warnings: Vec::new(),
             declared_functions: std::collections::HashSet::new(),
-            abstract_methods: std::collections::HashMap::new(),
-            source_methods: std::collections::HashMap::new(),
+            abstract_methods: Default::default(),
+            source_methods: Default::default(),
             slots: Default::default(),
-            function_arities: std::collections::HashMap::new(),
+            function_arities: Default::default(),
             declaring_project: false,
             job_classes: std::collections::HashSet::new(),
             strict: false,
@@ -132,6 +197,16 @@ impl TypeChecker {
         for name in names {
             self.env
                 .define_function(name.as_ref().to_string(), Type::Any);
+        }
+    }
+
+    /// [`TypeChecker::declare_ambient`] once the project is declared: a name
+    /// it has keeps its signature.
+    pub fn declare_missing(&mut self, names: &[String]) {
+        for name in names {
+            if !self.env.has_function(name) {
+                self.env.define_function(name.clone(), Type::Any);
+            }
         }
     }
 

@@ -1729,6 +1729,8 @@ pub fn run_lint(paths: &[String], format: OutputFormat, frames: bool) {
         }
     }
 
+    // The application's other files, read once for the whole run.
+    let index = std::rc::Rc::default();
     for file in &files {
         let source = match fs::read_to_string(file) {
             Ok(s) => s,
@@ -1750,7 +1752,8 @@ pub fn run_lint(paths: &[String], format: OutputFormat, frames: bool) {
             }
         };
 
-        let diagnostics = match solilang::lint_file(&source, &file.display().to_string()) {
+        let linted = solilang::lint_file_in_run(&source, &file.display().to_string(), &index);
+        let diagnostics = match linted {
             Ok(d) => d,
             Err(e) => {
                 // A file that does not parse is an issue, and the worst one:

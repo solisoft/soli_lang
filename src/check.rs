@@ -10,6 +10,8 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use crate::types::checker::ProjectBase;
+
 /// The `.sl` files `soli check` takes from `target`: the file itself, or every
 /// `.sl` file below a directory, hidden and `_`-prefixed directories skipped
 /// (the rule `soli lint` walks by). Sorted, so reports come out in a stable
@@ -67,6 +69,58 @@ pub struct Project {
     /// which a view does not call — a bare `docs_og` there is a local the
     /// action passed, not the action of that name.
     pub controller_functions: HashSet<String>,
+    /// The checkers that have declared all this, one per kind of file: see
+    /// [`Project::base`].
+    bases: [std::sync::OnceLock<Option<ProjectBase>>; 4],
+}
+
+/// Which of the project's declarations a file sees.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sees {
+    /// The auto-loaded files.
+    Application,
+    /// Those and the view helpers and components: a spec.
+    Everything,
+    /// The auto-loaded files and the view helpers: a component class.
+    Helpers,
+    /// `Everything` but the function-style actions: a view.
+    View,
+}
+
+impl Project {
+    /// What a file that sees `sees` is checked against.
+    fn declarations_for(&self, sees: Sees) -> Vec<crate::ast::Stmt> {
+        use crate::ast::stmt::StmtKind;
+        let own = self.declarations.iter().filter(|stmt| match &stmt.kind {
+            StmtKind::Function(decl) if sees == Sees::View => {
+                !self.controller_functions.contains(&decl.name)
+            }
+            _ => true,
+        });
+        let views = self.view_declarations.iter().filter(|stmt| match sees {
+            Sees::Application => false,
+            Sees::Helpers => matches!(stmt.kind, StmtKind::Function(_)),
+            Sees::Everything | Sees::View => true,
+        });
+        own.chain(views).cloned().collect()
+    }
+
+    /// The project declared once for every file that sees `sees`: declaring it
+    /// for each file made `soli check` quadratic. `None` when a declaration is
+    /// an error, which each file reports.
+    fn base(&self, sees: Sees) -> Option<&ProjectBase> {
+        self.bases[sees as usize]
+            .get_or_init(|| {
+                crate::install_runtime_hooks();
+                crate::declare_scope(
+                    self.job_classes.iter().cloned(),
+                    &self.names,
+                    &self.declarations_for(sees),
+                )
+                .into_base()
+            })
+            .as_ref()
+    }
 }
 
 /// How much `soli check` reports for a file.
@@ -276,6 +330,7 @@ pub fn project(targets: &[PathBuf]) -> Project {
         level,
         view_declarations,
         controller_functions,
+        bases: Default::default(),
     }
 }
 
@@ -303,19 +358,20 @@ pub fn ambient_names(targets: &[PathBuf]) -> Vec<String> {
 /// catalogue, but does not mention `eui_window` itself, so it read every
 /// `button(…)` as undefined.
 pub fn file_ambient(file: &Path, project: &[String]) -> Vec<String> {
-    #[cfg_attr(not(feature = "eui"), allow(unused_mut))]
     let mut names = project.to_vec();
-    #[cfg(not(feature = "eui"))]
-    let _ = file;
+    names.extend_from_slice(window_catalogue(file));
+    names
+}
+
+/// The EUI widget catalogue when a window script imports `file`, else nothing.
+fn window_catalogue(file: &Path) -> &'static [String] {
     #[cfg(feature = "eui")]
     if imported_by_a_window_script(file) {
-        names.extend(
-            crate::scaffold::templates::eui::catalogue_def_names()
-                .iter()
-                .cloned(),
-        );
+        return crate::scaffold::templates::eui::catalogue_def_names();
     }
-    names
+    #[cfg(not(feature = "eui"))]
+    let _ = file;
+    &[]
 }
 
 /// Read and check one file against `project` (see [`project`] and
@@ -343,44 +399,36 @@ pub fn check_source(
     extra_ambient: Option<&HashSet<String>>,
     level: Option<Level>,
 ) -> crate::CheckReport {
-    let mut ambient = match file {
-        Some(path) => file_ambient(path, &project.names),
-        None => project.names.clone(),
-    };
-    if let Some(extra) = extra_ambient {
-        let existing: HashSet<&str> = ambient.iter().map(String::as_str).collect();
-        let additions: Vec<String> = extra
-            .iter()
-            .filter(|name| !existing.contains(name.as_str()))
-            .cloned()
-            .collect();
-        ambient.extend(additions);
-    }
     // Component methods execute with the renderer's helper functions.
     // Keep ordinary application files (especially controllers) isolated.
     let component =
         file.is_some_and(|path| path.ancestors().any(|a| a.ends_with("app/components")));
     let spec = file.is_some_and(crate::is_test_path);
-    let with_helpers: Vec<crate::ast::Stmt>;
-    let declarations = if spec || component {
-        with_helpers = project
-            .declarations
-            .iter()
-            .chain(project.view_declarations.iter().filter(|stmt| {
-                spec || matches!(stmt.kind, crate::ast::stmt::StmtKind::Function(_))
-            }))
-            .cloned()
-            .collect();
-        &with_helpers
-    } else {
-        &project.declarations
+    let sees = match (spec, component) {
+        (true, _) => Sees::Everything,
+        (false, true) => Sees::Helpers,
+        (false, false) => Sees::Application,
     };
+    // A job file the project was not built with is not in the shared base.
+    let known_job = file
+        .and_then(crate::job_class_of)
+        .is_none_or(|class| project.job_classes.contains(&class));
+    let base = known_job.then(|| project.base(sees)).flatten();
+    let (mut ambient, declarations) = match base {
+        Some(_) => Default::default(),
+        None => (project.names.clone(), project.declarations_for(sees)),
+    };
+    if let Some(file) = file {
+        ambient.extend_from_slice(window_catalogue(file));
+    }
+    ambient.extend(extra_ambient.into_iter().flatten().cloned());
     let scope = crate::CheckScope {
         ambient: &ambient,
-        declarations,
+        declarations: &declarations,
         job_classes: &project.job_classes,
         level: level.or(project.level),
         view: false,
+        base,
     };
     crate::type_check_report_in_project(source, file, &scope)
 }
@@ -438,24 +486,18 @@ pub fn check_view(
             });
         }
     };
-    let mut declarations: Vec<crate::ast::Stmt> = project
-        .declarations
-        .iter()
-        .filter(|stmt| match &stmt.kind {
-            crate::ast::stmt::StmtKind::Function(decl) => {
-                !project.controller_functions.contains(&decl.name)
-            }
-            _ => true,
-        })
-        .cloned()
-        .collect();
-    declarations.extend(project.view_declarations.iter().cloned());
+    let base = project.base(Sees::View);
+    let declarations = match base {
+        Some(_) => Vec::new(),
+        None => project.declarations_for(Sees::View),
+    };
     let scope = crate::CheckScope {
         ambient: &project.names,
         declarations: &declarations,
         job_classes: &project.job_classes,
         level: level.or(project.level),
         view: true,
+        base,
     };
     Ok(crate::type_check_report_in_project(
         &code,
@@ -465,8 +507,11 @@ pub fn check_view(
 }
 
 fn parse_file(path: &Path) -> Option<crate::ast::Program> {
-    let source = std::fs::read_to_string(path).ok()?;
-    let tokens = crate::lexer::Scanner::new(&source).scan_tokens().ok()?;
+    parse_source(&std::fs::read_to_string(path).ok()?)
+}
+
+fn parse_source(source: &str) -> Option<crate::ast::Program> {
+    let tokens = crate::lexer::Scanner::new(source).scan_tokens().ok()?;
     crate::parser::Parser::new(tokens).parse().ok()
 }
 
@@ -553,4 +598,126 @@ fn relative_imports(program: &crate::ast::Program) -> Vec<String> {
             _ => None,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type Done = Result<(), Box<dyn std::error::Error>>;
+
+    const APP: &[(&str, &str)] = &[
+        ("soli.toml", ""),
+        ("config/routes.sl", "get(\"/\", \"posts#index\")\n"),
+        (
+            "app/models/post.sl",
+            "class Post < Model\n  def title_of(n: Int) -> String\n    \"p#{n}\"\n  end\nend\n",
+        ),
+        (
+            "app/services/pricing.sl",
+            "interface Priced\n  def total(n: Int) -> Int\nend\n\nabstract class Base\n  abstract def total(n: Int) -> Int\nend\n\nclass Pricing < Base\n  def total(n: Int) -> Int\n    n * 2\n  end\nend\n",
+        ),
+        (
+            "app/services/broken.sl",
+            "class Late < Base\nend\n\nPricing.new().total(\"x\")\nPricing.new().totl(1)\nshout(1, 2)\nnowhere_at_all()\n",
+        ),
+        (
+            "app/controllers/posts_controller.sl",
+            "def shout(text: String) -> String\n  text.upcase\nend\n\nclass PostsController < Controller\n  # GET /\n  def index\n    @label = shout(3)\n    @price = Pricing.new().total(1) + \"x\"\n    euros(1)\n  end\nend\n",
+        ),
+        (
+            "app/jobs/mail_job.sl",
+            "class MailJob\n  def perform(id: Int)\n    MailJob.perform_later(id)\n    MailJob.perform_never(id)\n  end\nend\n",
+        ),
+        (
+            "app/helpers/money.sl",
+            "def euros(n: Int) -> String\n  \"#{n} EUR\"\nend\n",
+        ),
+        (
+            "app/components/card_component.sl",
+            "class CardComponent\n  def price\n    euros(\"1\") + shout(2)\n  end\nend\n",
+        ),
+        (
+            "app/views/posts/index.html.slv",
+            "<%= euros(\"x\") %><%= shout(\"a\") %><%= Pricing.new().totl(1) %>\n",
+        ),
+        (
+            "tests/pricing_spec.sl",
+            "describe(\"p\") do\n  test(\"t\") do\n    assert_eq(Pricing.new().total(\"1\"), euros(2, 3))\n    CardComponent.new().prce\n  end\nend\n",
+        ),
+    ];
+
+    fn lines(report: &crate::CheckReport) -> Vec<String> {
+        let errors = report.errors.iter().map(|e| format!("error {e}"));
+        let warnings = report.warnings.iter().map(|w| format!("warning {w}"));
+        errors.chain(warnings).collect()
+    }
+
+    /// Every file of an application gets the report it had when the whole
+    /// project was declared again for it, whatever kind of file it is.
+    #[test]
+    fn a_shared_base_reports_what_declaring_the_project_again_does() -> Done {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().canonicalize()?;
+        for (rel, contents) in APP {
+            let path = root.join(rel);
+            std::fs::create_dir_all(path.parent().ok_or("no parent")?)?;
+            std::fs::write(path, contents)?;
+        }
+        let shared = project(std::slice::from_ref(&root));
+        let again = project(std::slice::from_ref(&root));
+        for base in &again.bases {
+            base.set(None).map_err(|_| "a base was already there")?;
+        }
+        // Names only an editor knows: a route helper, and one the project
+        // declares, whose signature must win.
+        let editor: HashSet<String> = ["nowhere_at_all", "shout", "Pricing"]
+            .map(String::from)
+            .into();
+        let mut reported = 0;
+        for (rel, _) in &APP[2..] {
+            let path = root.join(rel);
+            let check = |project: &Project, extra: Option<&HashSet<String>>| {
+                if rel.ends_with(".slv") {
+                    return check_view(&path, project, None).map(|report| lines(&report));
+                }
+                let source = std::fs::read_to_string(&path)?;
+                let report = check_source(&source, Some(&path), project, extra, None);
+                Ok(lines(&report))
+            };
+            for extra in [None, Some(&editor)] {
+                let expected = check(&again, extra)?;
+                assert_eq!(check(&shared, extra)?, expected, "{rel}");
+                // The first file's declarations must not reach the next one.
+                assert_eq!(check(&shared, extra)?, expected, "{rel}, once more");
+                reported += expected.len();
+            }
+        }
+        assert!(shared
+            .bases
+            .iter()
+            .all(|base| matches!(base.get(), Some(Some(_)))));
+        assert!(
+            reported >= 14,
+            "only {reported} findings: the files check nothing"
+        );
+        Ok(())
+    }
+
+    /// A declaration that is itself an error is in the report of every file:
+    /// no base is kept then.
+    #[test]
+    fn a_project_with_a_wrong_declaration_has_no_shared_base() -> Done {
+        let source = "struct Order\n  code: String(format: \"[\")\nend\n";
+        let program = parse_source(source).ok_or("the struct does not parse")?;
+        let project = Project {
+            declarations: program.statements,
+            ..Project::default()
+        };
+        assert!(project.base(Sees::Application).is_none());
+        assert!(!check_source("x = 1\n", None, &project, None, None)
+            .errors
+            .is_empty());
+        Ok(())
+    }
 }

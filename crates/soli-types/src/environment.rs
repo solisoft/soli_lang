@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
+use crate::layered::Layered;
 use crate::type_repr::{
     ClassType, EnumType, FieldInfo, InterfaceType, MethodInfo, MethodSignature, Type,
 };
@@ -32,18 +33,7 @@ static EMPTY_OVERLAY: OnceLock<RuntimeOverlay> = OnceLock::new();
 
 fn static_base() -> &'static BaseTypeEnv {
     STATIC_BASE.get_or_init(|| {
-        let mut env = TypeEnvironment {
-            scopes: vec![HashMap::new()],
-            annotated: vec![HashSet::new()],
-            function_aliases: vec![HashMap::new()],
-            collection_aliases: vec![HashMap::new()],
-            classes: HashMap::new(),
-            enums: HashMap::new(),
-            interfaces: HashMap::new(),
-            functions: HashMap::new(),
-            current_class: None,
-            current_function_return: None,
-        };
+        let mut env = TypeEnvironment::new();
 
         // Register built-in functions and modelled classes
         env.register_builtins();
@@ -92,8 +82,8 @@ fn static_base() -> &'static BaseTypeEnv {
 
         BaseTypeEnv {
             globals: env.scopes.pop().unwrap_or_default(),
-            classes: env.classes,
-            functions: env.functions,
+            classes: env.classes.into_own(),
+            functions: env.functions.into_own(),
         }
     })
 }
@@ -192,10 +182,10 @@ pub struct TypeEnvironment {
     // into an annotated binding. Keep them scoped like the variable names.
     function_aliases: Vec<HashMap<String, String>>,
     collection_aliases: Vec<HashMap<String, CollectionAlias>>,
-    classes: HashMap<String, ClassType>,
-    enums: HashMap<String, EnumType>,
-    interfaces: HashMap<String, InterfaceType>,
-    functions: HashMap<String, Type>,
+    classes: Layered<ClassType>,
+    enums: Layered<EnumType>,
+    interfaces: Layered<InterfaceType>,
+    functions: Layered<Type>,
     current_class: Option<String>,
     current_function_return: Option<Type>,
 }
@@ -207,10 +197,10 @@ impl TypeEnvironment {
             annotated: vec![HashSet::new()],
             function_aliases: vec![HashMap::new()],
             collection_aliases: vec![HashMap::new()],
-            classes: HashMap::new(),
-            enums: HashMap::new(),
-            interfaces: HashMap::new(),
-            functions: HashMap::new(),
+            classes: Layered::default(),
+            enums: Layered::default(),
+            interfaces: Layered::default(),
+            functions: Layered::default(),
             current_class: None,
             current_function_return: None,
         }
@@ -3812,6 +3802,14 @@ impl TypeEnvironment {
         out
     }
 
+    /// Share what is declared so far with every copy made from here on.
+    pub(crate) fn share_declarations(&mut self) {
+        self.classes.share();
+        self.enums.share();
+        self.interfaces.share();
+        self.functions.share();
+    }
+
     /// Define a class type.
     pub fn define_class(&mut self, class: ClassType) {
         self.classes.insert(class.name.clone(), class);
@@ -3904,6 +3902,11 @@ impl TypeEnvironment {
     /// Get an interface type.
     pub fn get_interface(&self, name: &str) -> Option<&InterfaceType> {
         self.interfaces.get(name)
+    }
+
+    /// Whether a function `name` was defined here, builtins left out.
+    pub(crate) fn has_function(&self, name: &str) -> bool {
+        self.functions.contains_key(name)
     }
 
     /// Define a function type.

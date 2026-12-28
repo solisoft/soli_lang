@@ -6,7 +6,6 @@
 //! subscribers. `soli check`, the duplicate-global check, the linter and the
 //! language server all read these now.
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// Directories a running server loads into the application's one global
@@ -118,30 +117,13 @@ fn collect_files(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The top-level names (classes, modules, `def`s, consts, top-level
-/// assignments…) declared by the `.sl` files under `dirs` of `root`, leaving
-/// out `except`. A file that does not lex or parse contributes nothing: it is
-/// its own error, reported when its turn comes.
-pub fn top_level_names(root: &Path, dirs: &[&str], except: Option<&Path>) -> HashSet<String> {
-    let mut names = HashSet::new();
-    for dir in dirs {
-        for path in files_with_extension(&root.join(dir), "sl") {
-            if except.is_some_and(|except| except == path) || is_slice_spec(&path) {
-                continue;
-            }
-            let Ok(source) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            let Ok(tokens) = soli_syntax::lexer::Scanner::new(&source).scan_tokens() else {
-                continue;
-            };
-            let Ok(program) = soli_syntax::parser::Parser::new(tokens).parse() else {
-                continue;
-            };
-            crate::rules::scope::collect_program_names(&program.statements, &mut names);
-        }
-    }
-    names
+/// The program in `path`; `None` when it cannot be read or does not parse.
+pub(crate) fn parse_file(path: &Path) -> Option<soli_syntax::ast::Program> {
+    let source = std::fs::read_to_string(path).ok()?;
+    let tokens = soli_syntax::lexer::Scanner::new(&source)
+        .scan_tokens()
+        .ok()?;
+    soli_syntax::parser::Parser::new(tokens).parse().ok()
 }
 
 /// A spec kept in a slice of `app/features/` beside the code it tests: found
@@ -207,39 +189,5 @@ mod tests {
         assert_eq!(app_root(&root.join("app")), Some(root.clone()));
         let loose = tempfile::tempdir().unwrap();
         assert_eq!(app_root(loose.path()), None);
-    }
-
-    #[test]
-    fn names_come_from_every_listed_directory_recursively() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        write(
-            root,
-            "app/jobs/mail/welcome.sl",
-            "def send_welcome\n  1\nend\n",
-        );
-        write(
-            root,
-            "app/subscribers/audit.sl",
-            "class AuditSubscriber\nend\n",
-        );
-        write(
-            root,
-            "app/policies/post_policy.sl",
-            "class PostPolicy\nend\n",
-        );
-        write(root, "app/models/broken.sl", "def broken(\n");
-        write(
-            root,
-            "app/models/node_modules/x.sl",
-            "def vendored\n  1\nend\n",
-        );
-        let names = top_level_names(root, APP_GLOBAL_DIRS, None);
-        for name in ["send_welcome", "AuditSubscriber", "PostPolicy"] {
-            assert!(names.contains(name), "{name}: {names:?}");
-        }
-        assert!(!names.contains("vendored"));
-        let except = root.join("app/policies/post_policy.sl");
-        assert!(!top_level_names(root, APP_GLOBAL_DIRS, Some(&except)).contains("PostPolicy"));
     }
 }

@@ -11,6 +11,7 @@
 
 use std::collections::HashSet;
 
+use crate::app_index::Names;
 use crate::{LintDiagnostic, Severity};
 use soli_syntax::ast::expr::{Argument, Expr, ExprKind, InterpolatedPart};
 use soli_syntax::ast::stmt::{ImportDecl, ImportSpecifier, Parameter, Stmt, StmtKind};
@@ -435,7 +436,7 @@ pub fn collect_program_names(stmts: &[Stmt], out: &mut HashSet<String>) {
 pub fn check_undefined_locals(
     params: &[Parameter],
     body: &[Stmt],
-    program_names: &HashSet<String>,
+    program_names: &Names,
     diagnostics: &mut Vec<LintDiagnostic>,
 ) {
     let mut defined: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
@@ -453,7 +454,7 @@ pub fn check_undefined_locals(
 pub fn reads_undeclared_name(
     expr: &Expr,
     defined: &HashSet<String>,
-    program_names: &HashSet<String>,
+    program_names: &Names,
 ) -> bool {
     let mut found = Vec::new();
     check_expr(
@@ -515,7 +516,7 @@ fn flag(
 fn check_stmt(
     stmt: &Stmt,
     defined: &HashSet<String>,
-    program: &HashSet<String>,
+    program: &Names,
     diagnostics: &mut Vec<LintDiagnostic>,
     reported: &mut HashSet<(String, u32, u32)>,
 ) {
@@ -610,7 +611,7 @@ fn check_stmt(
 fn check_expr(
     expr: &Expr,
     defined: &HashSet<String>,
-    program: &HashSet<String>,
+    program: &Names,
     diagnostics: &mut Vec<LintDiagnostic>,
     reported: &mut HashSet<(String, u32, u32)>,
 ) {
@@ -806,7 +807,7 @@ fn check_expr(
 fn check_args(
     arguments: &[Argument],
     defined: &HashSet<String>,
-    program: &HashSet<String>,
+    program: &Names,
     diagnostics: &mut Vec<LintDiagnostic>,
     reported: &mut HashSet<(String, u32, u32)>,
 ) {

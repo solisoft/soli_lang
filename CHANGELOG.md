@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-Five places where Soli gave a wrong value without an error now give the right one, and a script's loops over arrays and the methods of its classes can run as machine code: a Sudoku solver written as a class goes from 47.7 s to 0.56 s.
+Five places where Soli gave a wrong value without an error now give the right one, `soli lint` and `soli check` read an application once instead of once per file, and a script's loops over arrays and the methods of its classes can run as machine code.
 
 ### Fixes
 
@@ -18,6 +18,10 @@ Five places where Soli gave a wrong value without an error now give the right on
 - **Compiled functions read and write arrays.** Parameters, return values and fields can be `Int[]`, `Float[]` or `Bool[]`: `xs[i]`, `xs[i] = v`, `xs.length`, `xs.index_of(v)`, `xs.includes?(v)`. The caller's array is changed in place, as before. A function that builds an array or changes its length still runs on the VM. [Arrays](https://soli.solisoft.net/docs/language/native-kernels#arrays)
 - **Compiled functions use `for`, `next` and the usual blocks.** `for i in 0...n`, `for x in xs`, and `each`, `each_with_index`, `times`, `any?` and `all?` with a block become plain loops. One of them no longer keeps a whole function off machine code. [Blocks](https://soli.solisoft.net/docs/language/native-kernels#blocks)
 - **A local variable may have the name of a builtin.** `column = cell % 9` kept its function from being compiled, because `column` is also a builtin. `SOLI_NATIVE_LOG=1` still says why a function is not compiled. [Which functions qualify](https://soli.solisoft.net/docs/language/native-kernels#section-eligibility)
+
+### Developer tools
+
+- **`soli lint` and `soli check` answer in about a second on a large application.** Both read the whole application again for each of its files. They now read it once: on 1,892 files, `soli check` goes from 26 s to 0.8 s and `soli lint` from 160 s to 1.3 s. The reports are the same. The editor gets the faster check as well. [Linting](https://soli.solisoft.net/docs/development-tools/linting#section-usage)
 
 ## [3.11.3] - 2026-12-28
 

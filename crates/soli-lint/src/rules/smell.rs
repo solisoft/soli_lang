@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use crate::app_index::Names;
 use crate::{LintDiagnostic, Severity};
 use soli_syntax::ast::expr::{Expr, ExprKind};
 use soli_syntax::ast::stmt::{ClassDecl, Parameter, Stmt, StmtKind};
@@ -113,7 +114,7 @@ pub fn check_closure_cycle(
     value: &Expr,
     span: Span,
     scope: &InstanceScope,
-    program_names: &HashSet<String>,
+    program_names: &Names,
     diagnostics: &mut Vec<LintDiagnostic>,
 ) {
     if is_rooted_at_this(target) && holds_cyclic_closure(value, scope, program_names) {
@@ -129,11 +130,7 @@ pub fn check_closure_cycle(
     }
 }
 
-fn holds_cyclic_closure(
-    value: &Expr,
-    scope: &InstanceScope,
-    program_names: &HashSet<String>,
-) -> bool {
+fn holds_cyclic_closure(value: &Expr, scope: &InstanceScope, program_names: &Names) -> bool {
     let holds = |e: &Expr| holds_cyclic_closure(e, scope, program_names);
     match &value.kind {
         ExprKind::Grouping(inner) => holds(inner),
@@ -147,7 +144,7 @@ fn holds_cyclic_closure(
 /// Whether the VM gives `lambda` a reference to `this`: it names `this`
 /// (`@x` included) or `super`, or a bare name in it is a method of the
 /// instance (`log(x)` for `@log(x)`).
-fn captures_this(lambda: &Expr, scope: &InstanceScope, program_names: &HashSet<String>) -> bool {
+fn captures_this(lambda: &Expr, scope: &InstanceScope, program_names: &Names) -> bool {
     let mut names_this = false;
     let mut read: HashSet<String> = HashSet::new();
     let mut called: HashSet<String> = HashSet::new();
