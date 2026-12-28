@@ -60,7 +60,7 @@ DBPID=$(listener "$SDB_PORT")
 # the default cpu_grp branch counts all 17. Leave it there.
 # kemal takes the same default branch: its 16 processes and the start-bench.sh
 # that launched them share one process group (start.sh starts it under setsid).
-# So does gin, one Go process.
+# So do gin, one Go process, and emery, one Rust process.
 # octane needs a pattern for the opposite reason to fastapi: its processes live in
 # a container, so `ss -ltnp` cannot see the listener's pid as a normal user and
 # cpu_grp silently summed nothing — the column read 0us for every Octane cell.
@@ -96,7 +96,11 @@ cell() { # stack port method path [write]
     case "$stack" in soli) reset_sdb; before=$(sdb_count);; *) reset_pg; before=$(pg_count);; esac
   fi
   oha -z 8s -c 100 -m "$method" --no-tui --output-format quiet "http://localhost:$port$path" >/dev/null 2>&1
-  [ -n "$write" ] && { case "$stack" in soli) reset_sdb;; *) reset_pg;; esac; }
+  # oha drops its connections when the warm-up ends, but a server still runs the
+  # requests it had queued. Let them land before the reset: inserted after it, they
+  # hold ids the sequence hands out again, and each one was a 500 (duplicate key)
+  # in the measured run — php-fpm's 50, twice, until PostgreSQL's log named them.
+  [ -n "$write" ] && { sleep 2; case "$stack" in soli) reset_sdb;; *) reset_pg;; esac; }
   c0=$(srv_cpu "$stack" "$port"); d0=$(cpu_one "$DBPID")
   oha -z 30s -c 200 -m "$method" --no-tui --output-format json "http://localhost:$port$path" > "$OUT/$label.json" 2>/dev/null
   c1=$(srv_cpu "$stack" "$port"); d1=$(cpu_one "$DBPID")
@@ -128,7 +132,7 @@ print(f\"  {os.environ['S']:<8} {d['summary']['requestsPerSec']:>9,.0f} req/s  p
 # them share Mothership's session, which start.sh opened with setsid — sum that.
 STACKS="${STACKS:-soli rails express laravel django adonis fastapi phoenix}"
 
-declare -A PORT=([soli]=5080 [rails]=5096 [express]=5097 [laravel]=5098 [django]=5099 [adonis]=5102 [octane]=5100 [fastapi]=5103 [phoenix]=5104 [kemal]=5105 [shuttlebay]=5106 [lrust]=5107 [cairo]=5108 [cairofib]=5109 [gin]=5110)
+declare -A PORT=([soli]=5080 [rails]=5096 [express]=5097 [laravel]=5098 [django]=5099 [adonis]=5102 [octane]=5100 [fastapi]=5103 [phoenix]=5104 [kemal]=5105 [shuttlebay]=5106 [lrust]=5107 [cairo]=5108 [cairofib]=5109 [gin]=5110 [emery]=5111)
 # Express serves the ORM form of the DB routes; the others use their only form.
 url_for() { case "$1:$2" in express:/db) echo /db-orm;; express:/db-template) echo /db-template-orm;; *) echo "$2";; esac; }
 

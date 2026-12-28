@@ -19,7 +19,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License" />
   <img src="https://img.shields.io/badge/rust-stable-orange.svg" alt="Rust stable" />
-  <img src="https://img.shields.io/badge/JSON-573k%20req%2Fs-green.svg" alt="573k req/s on the JSON benchmark" />
+  <img src="https://img.shields.io/badge/JSON-680k%20req%2Fs-green.svg" alt="680k req/s on the JSON benchmark" />
 </p>
 
 ---
@@ -52,8 +52,8 @@ end
 
 ### Performance
 - **Bytecode VM in production** for controllers, middleware, models and views
-- **573k req/s** on a JSON response and **539k req/s** on a 50-row page answered from the response
-  cache, with 16 hardware threads — **13.2x Rails** on the JSON row, level with Kemal (compiled Crystal). Full
+- **680k req/s** on a JSON response and **643k req/s** on a 50-row page answered from the response
+  cache, with 16 hardware threads — **15.7x Rails** and 1.2x Kemal (compiled Crystal) on the JSON row. Full
   methodology, every stack and every caveat: [`www/docs/benchmarks.md`](www/docs/benchmarks.md)
 - **Response cache** for pages that depend only on what they render, and **`grouped`** to ship
   several database reads in one round trip

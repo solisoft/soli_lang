@@ -4,7 +4,7 @@
       "id": "soli",
       "name": "Soli",
       "detail": "with SoliDB",
-      "setup": "Soli 2.34.0, one process with 16 worker threads, on SoliDB 2.9.3, or 2.15.0 for the update test. The query cache and the response cache are on, as they are by default."
+      "setup": "Soli 3.11.3, one process with 16 worker threads, on SoliDB 3.11.3. The query cache and the response cache are on, as they are by default."
     },
     {
       "id": "soli_uncached",
@@ -17,6 +17,13 @@
       "name": "Kemal",
       "detail": "Crystal",
       "setup": "Kemal 1.14.0 on Crystal 1.21.1, 16 single-threaded processes, Jennifer 0.13.0 and ECR views. It has no sessions, CSRF protection or security headers in the request path."
+    },
+    {
+      "id": "emery",
+      "name": "Emery",
+      "detail": "Rust, unreleased",
+      "setup": "Emery is a language that is translated to Rust. The app uses Axum 0.8, SeaORM 2.0 and Askama 0.16 on Rust 1.98.1, one process on 16 threads: these libraries do the work, and the figures are theirs. It has no sessions, CSRF protection or security headers in the request path.",
+      "caveat": "Emery is not released yet. The code was translated by the compiler that runs on its home page, so this row has to be measured again when the language is out."
     },
     {
       "id": "express",
@@ -111,12 +118,12 @@
       "label": "JSON",
       "noun": "JSON responses",
       "title": "50 objects, 2,268 bytes, no database",
-      "note": "This is what each framework costs by itself. Soli and Kemal are level: they are 1.2% apart and were measured six weeks apart.",
+      "note": "This is what each framework costs by itself. Emery’s figure is a minimum: its 16 threads were about 70% busy, and so was the load generator.",
       "results": {
         "soli": {
-          "rps": 573411,
-          "p99": 0.87,
-          "cpu": 22
+          "rps": 679897,
+          "p99": 2.58,
+          "cpu": 20
         },
         "kemal": {
           "rps": 566686,
@@ -187,6 +194,11 @@
           "rps": 475822,
           "p99": 2.56,
           "cpu": 27
+        },
+        "emery": {
+          "rps": 806826,
+          "p99": 0.51,
+          "cpu": 14
         }
       }
     },
@@ -198,9 +210,9 @@
       "note": "Soli’s figure comes from its response cache, which returns the finished page when the data has not changed. It does not apply to requests with a session. Every other stack renders the page each time.",
       "results": {
         "soli": {
-          "rps": 538751,
-          "p99": 0.92,
-          "cpu": 24
+          "rps": 642631,
+          "p99": 2.73,
+          "cpu": 21
         },
         "kemal": {
           "rps": 513106,
@@ -271,6 +283,11 @@
           "rps": 79219,
           "p99": 27.97,
           "cpu": 186
+        },
+        "emery": {
+          "rps": 853731,
+          "p99": 0.76,
+          "cpu": 12
         }
       }
     },
@@ -279,19 +296,19 @@
       "label": "Database",
       "noun": "database reads",
       "title": "50 rows read by an ORM and returned as JSON, 2,268 bytes",
-      "note": "Soli runs on SoliDB, the others on PostgreSQL. SoliDB remembers the result of a repeated query, so use the row with the query cache off to compare databases.",
+      "note": "Soli runs on SoliDB, the others on PostgreSQL. SoliDB remembers the result of a repeated query, so use the row with the query cache off to compare databases. Emery waits for PostgreSQL, whose cores were 99% busy.",
       "results": {
         "soli": {
-          "rps": 298609,
-          "p99": 1.14,
-          "cpu": 36,
-          "cpu_with_db": 45
+          "rps": 330710,
+          "p99": 2.33,
+          "cpu": 39,
+          "cpu_with_db": 48
         },
         "soli_uncached": {
-          "rps": 241081,
-          "p99": 1.16,
-          "cpu": 37,
-          "cpu_with_db": 64
+          "rps": 299382,
+          "p99": 1.67,
+          "cpu": 42,
+          "cpu_with_db": 66
         },
         "kemal": {
           "rps": 193750,
@@ -362,6 +379,11 @@
           "rps": 127672,
           "p99": 4.75,
           "cpu": 107
+        },
+        "emery": {
+          "rps": 184995,
+          "p99": 1.41,
+          "cpu": 60
         }
       }
     },
@@ -373,15 +395,15 @@
       "note": "With the query cache off, Soli runs the query every time but can still reuse the finished page, because the rows are the same.",
       "results": {
         "soli": {
-          "rps": 278887,
-          "p99": 1.18,
-          "cpu": 39,
-          "cpu_with_db": 48
+          "rps": 317152,
+          "p99": 2.41,
+          "cpu": 41,
+          "cpu_with_db": 50
         },
         "soli_uncached": {
-          "rps": 228622,
-          "p99": 1.24,
-          "cpu": 41,
+          "rps": 298020,
+          "p99": 1.65,
+          "cpu": 44,
           "cpu_with_db": 67
         },
         "kemal": {
@@ -453,6 +475,11 @@
           "rps": 53834,
           "p99": 14.61,
           "cpu": 268
+        },
+        "emery": {
+          "rps": 187526,
+          "p99": 1.43,
+          "cpu": 57
         }
       }
     },
@@ -461,13 +488,13 @@
       "label": "Create",
       "noun": "inserts",
       "title": "One new row per request",
-      "note": "On both databases, a write survives a crash of the process but not a power cut. Gin and Soli are level here: their rows come from different days, and side by side on 24 December, with a newer SoliDB, Soli created 290,495 rows per second and Gin 278,124.",
+      "note": "On both databases, a write survives a crash of the process but not a power cut.",
       "results": {
         "soli": {
-          "rps": 265965,
-          "p99": 2.36,
-          "cpu": 27,
-          "cpu_with_db": 41
+          "rps": 382824,
+          "p99": 2.0,
+          "cpu": 30,
+          "cpu_with_db": 46
         },
         "phoenix": {
           "rps": 124305,
@@ -538,6 +565,11 @@
           "rps": 276384,
           "p99": 2.98,
           "cpu": 33
+        },
+        "emery": {
+          "rps": 182698,
+          "p99": 3.65,
+          "cpu": 27
         }
       }
     },
@@ -546,13 +578,13 @@
       "label": "Update",
       "noun": "updates",
       "title": "One random row per request, by primary key",
-      "note": "Laravel on PHP and Rails on Shuttlebay updated a table of 20 million rows, which is harder on PostgreSQL. The others updated one of 800,000. Soli, Gin and Laravel Rust were measured side by side on 24 December, with a newer SoliDB than for Soli’s other figures.",
+      "note": "Laravel on PHP and Rails on Shuttlebay updated a table of 20 million rows, which is harder on PostgreSQL. The others updated one of 800,000.",
       "results": {
         "soli": {
-          "rps": 293673,
-          "p99": 1.5,
-          "cpu": 27,
-          "cpu_with_db": 45
+          "rps": 337700,
+          "p99": 2.16,
+          "cpu": 34,
+          "cpu_with_db": 53
         },
         "phoenix": {
           "rps": 123792,
@@ -623,6 +655,11 @@
           "rps": 245649,
           "p99": 2.66,
           "cpu": 30
+        },
+        "emery": {
+          "rps": 160388,
+          "p99": 2.7,
+          "cpu": 26
         }
       }
     },
@@ -631,14 +668,14 @@
       "label": "Delete",
       "noun": "deletes",
       "title": "One random row per request, by primary key, from a table of 20 million",
-      "note": "Some requests ask for a row that is already gone. Counting only rows really removed, Soli deletes about 163,000 per second and Phoenix 77,000.",
+      "note": "Some requests ask for a row that is already gone. Counting only rows really removed, Soli deletes about 192,000 per second and Phoenix 77,000.",
       "results": {
         "soli": {
-          "rps": 187715,
-          "p99": 3.02,
-          "cpu": 30,
-          "cpu_with_db": 62,
-          "removed": 87
+          "rps": 226279,
+          "p99": 4.01,
+          "cpu": 49,
+          "cpu_with_db": 78,
+          "removed": 85
         },
         "laravel_rust": {
           "rps": 86485,
@@ -723,6 +760,12 @@
           "p99": 29.64,
           "cpu": 25,
           "removed": 94
+        },
+        "emery": {
+          "rps": 60095,
+          "p99": 43.33,
+          "cpu": 25,
+          "removed": 96
         }
       }
     }
@@ -750,8 +793,8 @@
     },
     "soli": {
       "processes": "1 × 16 threads",
-      "idle": 105,
-      "load": 135
+      "idle": 92,
+      "load": 345
     },
     "shuttlebay": {
       "processes": "18 (Mothership + fork + CoW)",
@@ -802,6 +845,11 @@
       "processes": "1 (GOMAXPROCS=16)",
       "idle": 22,
       "load": 51
+    },
+    "emery": {
+      "processes": "1 (16 Tokio threads)",
+      "idle": 4,
+      "load": 23
     }
   }
 }

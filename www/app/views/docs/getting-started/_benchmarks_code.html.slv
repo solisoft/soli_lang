@@ -297,3 +297,50 @@ r.GET(&quot;/db&quot;, func(c *gin.Context) {
 	}
 	c.HTML(http.StatusOK, &quot;layout.html&quot;, page{Title: &quot;Posts&quot;, Items: posts})
 })</code></pre></div>
+<div data-code="json" data-stack="emery" hidden><pre><code class="language-ruby">@derive(Serialize, FromQueryResult)
+class Row
+  id: i32
+  title: String
+  views: i32
+end
+
+def rows -&gt; Vec&lt;Row&gt;
+  (1..50).map { |i| Row.new(id: i, title: &quot;Post title #{i}&quot;, views: i * 7) }.collect
+end
+
+async def json -&gt; Json&lt;Vec&lt;Row&gt;&gt;
+  Json(rows())
+end</code></pre></div>
+<div data-code="template" data-stack="emery" hidden><pre><code class="language-ruby">@derive(Template)
+@template(path = &quot;list.html&quot;)
+class Page
+  title: &amp;&#x27;static str
+  items: Vec&lt;Row&gt;
+end
+
+def page(items: Vec&lt;Row&gt;) -&gt; Answer&lt;Html&lt;String&gt;&gt;
+  view = Page { title: &quot;Posts&quot;, items: items }
+  html = view.render().map_err(failure)?
+  Ok(Html(html))
+end
+
+async def template -&gt; Answer&lt;Html&lt;String&gt;&gt;
+  page(rows())
+end</code></pre></div>
+<div data-code="db" data-stack="emery" hidden><pre><code class="language-ruby"># SeaORM reads into the struct; the three columns are projected in the database.
+async def db_rows(db: &amp;DatabaseConnection) -&gt; Result&lt;Vec&lt;Row&gt;, DbErr&gt;
+  posts::Entity::find()
+    .select_only()
+    .columns([posts::Column::Id, posts::Column::Title, posts::Column::Views])
+    .into_model::&lt;Row&gt;()
+    .all(db).await
+end
+
+async def db_json(State(app): State&lt;App&gt;) -&gt; Answer&lt;Json&lt;Vec&lt;Row&gt;&gt;&gt;
+  found = db_rows(&amp;app.db).await.map_err(failure)?
+  Ok(Json(found))
+end</code></pre></div>
+<div data-code="db_template" data-stack="emery" hidden><pre><code class="language-ruby">async def db_template(State(app): State&lt;App&gt;) -&gt; Answer&lt;Html&lt;String&gt;&gt;
+  found = db_rows(&amp;app.db).await.map_err(failure)?
+  page(found)
+end</code></pre></div>

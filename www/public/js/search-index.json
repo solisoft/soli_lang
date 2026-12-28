@@ -17979,7 +17979,7 @@
       "category": "Getting Started",
       "path": "/docs/getting-started/benchmarks",
       "signature": "",
-      "description": "Compare any two web stacks on seven tests, run on one machine with 16 threads each: JSON, an HTML page, a database read, a database page, and one create, update and delete per request. Soli, Rails, Laravel, Laravel Rust, Django, FastAPI, Phoenix, AdonisJS, Express, Gin and Kemal, with their slowest 1%, their CPU, their memory and the code measured.",
+      "description": "Compare any two web stacks on seven tests, run on one machine with 16 threads each: JSON, an HTML page, a database read, a database page, and one create, update and delete per request. Soli, Rails, Laravel, Laravel Rust, Django, FastAPI, Phoenix, AdonisJS, Express, Gin, Kemal and Emery, with their slowest 1%, their CPU, their memory and the code measured.",
       "keywords": [
         "head to head",
         "the code being measured",

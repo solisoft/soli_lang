@@ -35,7 +35,7 @@ def double(n: Int) -> Int
 end
 
 def add_bonus(n: Int) -> Int
-  n + 78887
+  n + 117152
 end
 
 peak = 100000 |> double |> add_bonus
@@ -43,7 +43,7 @@ rel = Release.new("Soli Bytecode VM", peak)
 println(rel.summary)
 
 stacks = [
-  { "name": "Soli", "rps": 228622 },
+  { "name": "Soli", "rps": 298020 },
   { "name": "Phoenix", "rps": 72263 },
   { "name": "Rails 8", "rps": 25024 }
 ]

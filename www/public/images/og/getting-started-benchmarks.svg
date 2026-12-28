@@ -1,33 +1,36 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630" role="img" aria-label="While Soli serves a million JSON responses, Rails serves 75,633. Requests per second: Soli 573,411, Kemal 566,686, Gin 475,822, Express 306,503, Laravel Rust 191,717, Phoenix 106,584, Rails 43,369.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630" role="img" aria-label="While Soli serves a million JSON responses, Rails serves 63,788. Requests per second: Emery 806,826, Soli 679,897, Kemal 566,686, Gin 475,822, Express 306,503, Laravel Rust 191,717, Phoenix 106,584, Rails 43,369.">
   <rect width="1200" height="630" fill="#09090b"/>
   <g font-family="Adwaita Sans, Inter, Liberation Sans, sans-serif">
     <text x="64" y="86" font-size="26" fill="#a1a1aa">Soli benchmarks</text>
     <g font-size="62" font-weight="800" letter-spacing="-1.8" fill="#fafafa">
       <text x="62" y="172">While Soli serves a million</text>
-      <text x="62" y="252">JSON responses, Rails serves 75,633</text>
+      <text x="62" y="252">JSON responses, Rails serves 63,788</text>
     </g>
     <text x="64" y="294" font-size="20" fill="#a1a1aa">Requests per second, 16 threads each, on one machine</text>
-    <text x="64" y="337" font-size="21" font-weight="700" fill="#fafafa">Soli</text>
-    <path d="M230 322h696a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-696z" fill="#ea580c"/>
-    <text x="942" y="338" font-size="20" font-weight="700" fill="#d4d4d8">573,411</text>
-    <text x="64" y="373" font-size="21" font-weight="400" fill="#fafafa">Kemal</text>
-    <path d="M230 358h688a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-688z" fill="#5b5b64"/>
-    <text x="934" y="374" font-size="20" font-weight="400" fill="#d4d4d8">566,686</text>
-    <text x="64" y="409" font-size="21" font-weight="400" fill="#fafafa">Gin</text>
-    <path d="M230 394h577a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-577z" fill="#5b5b64"/>
-    <text x="823" y="410" font-size="20" font-weight="400" fill="#d4d4d8">475,822</text>
-    <text x="64" y="445" font-size="21" font-weight="400" fill="#fafafa">Express</text>
-    <path d="M230 430h370a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-370z" fill="#5b5b64"/>
-    <text x="616" y="446" font-size="20" font-weight="400" fill="#d4d4d8">306,503</text>
-    <text x="64" y="481" font-size="21" font-weight="400" fill="#fafafa">Laravel Rust</text>
-    <path d="M230 466h230a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-230z" fill="#5b5b64"/>
-    <text x="476" y="482" font-size="20" font-weight="400" fill="#d4d4d8">191,717</text>
-    <text x="64" y="517" font-size="21" font-weight="400" fill="#fafafa">Phoenix</text>
-    <path d="M230 502h126a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-126z" fill="#5b5b64"/>
-    <text x="372" y="518" font-size="20" font-weight="400" fill="#d4d4d8">106,584</text>
-    <text x="64" y="553" font-size="21" font-weight="700" fill="#fafafa">Rails</text>
-    <path d="M230 538h49a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-49z" fill="#338ced"/>
-    <text x="295" y="554" font-size="20" font-weight="700" fill="#d4d4d8">43,369</text>
-    <text x="64" y="603" font-size="20" fill="#71717a">Compare any two of eleven stacks at soli.solisoft.net/docs/getting-started/benchmarks</text>
+    <text x="64" y="333" font-size="21" font-weight="400" fill="#fafafa">Emery</text>
+    <path d="M230 318h696a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-696z" fill="#5b5b64"/>
+    <text x="942" y="334" font-size="20" font-weight="400" fill="#d4d4d8">806,826</text>
+    <text x="64" y="365" font-size="21" font-weight="700" fill="#fafafa">Soli</text>
+    <path d="M230 350h587a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-587z" fill="#ea580c"/>
+    <text x="833" y="366" font-size="20" font-weight="700" fill="#d4d4d8">679,897</text>
+    <text x="64" y="397" font-size="21" font-weight="400" fill="#fafafa">Kemal</text>
+    <path d="M230 382h489a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-489z" fill="#5b5b64"/>
+    <text x="735" y="398" font-size="20" font-weight="400" fill="#d4d4d8">566,686</text>
+    <text x="64" y="429" font-size="21" font-weight="400" fill="#fafafa">Gin</text>
+    <path d="M230 414h410a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-410z" fill="#5b5b64"/>
+    <text x="656" y="430" font-size="20" font-weight="400" fill="#d4d4d8">475,822</text>
+    <text x="64" y="461" font-size="21" font-weight="400" fill="#fafafa">Express</text>
+    <path d="M230 446h264a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-264z" fill="#5b5b64"/>
+    <text x="510" y="462" font-size="20" font-weight="400" fill="#d4d4d8">306,503</text>
+    <text x="64" y="493" font-size="21" font-weight="400" fill="#fafafa">Laravel Rust</text>
+    <path d="M230 478h165a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-165z" fill="#5b5b64"/>
+    <text x="411" y="494" font-size="20" font-weight="400" fill="#d4d4d8">191,717</text>
+    <text x="64" y="525" font-size="21" font-weight="400" fill="#fafafa">Phoenix</text>
+    <path d="M230 510h92a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-92z" fill="#5b5b64"/>
+    <text x="338" y="526" font-size="20" font-weight="400" fill="#d4d4d8">106,584</text>
+    <text x="64" y="557" font-size="21" font-weight="700" fill="#fafafa">Rails</text>
+    <path d="M230 542h37a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-37z" fill="#338ced"/>
+    <text x="283" y="558" font-size="20" font-weight="700" fill="#d4d4d8">43,369</text>
+    <text x="64" y="603" font-size="20" fill="#71717a">Compare any two of twelve stacks at soli.solisoft.net/docs/getting-started/benchmarks</text>
   </g>
 </svg>

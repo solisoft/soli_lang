@@ -1,0 +1,160 @@
+# Emery + Axum + SeaORM + Askama: the seven matched workloads.
+#
+# Emery is a language, not a web framework: a program is translated to Rust and
+# uses Rust's crates. Axum serves, SeaORM is the ORM, Askama renders the page.
+require askama::Template
+require axum::{Json, Router, extract::State, http::StatusCode, response::Html, routing::{get, post}}
+require rand::RngExt
+require sea_orm::{ActiveValue::Set, ConnectOptions, Database, DatabaseConnection, DbErr, FromQueryResult, QuerySelect, entity::prelude::*, sea_query::Expr}
+require serde::Serialize
+require tokio::net::TcpListener
+
+# The 50 rows the reads return.
+module posts
+  @derive(Clone, Debug, DeriveEntityModel)
+  @sea_orm(table_name = "posts")
+  class Model
+    @sea_orm(primary_key)
+    pub id: i32
+    pub title: String
+    pub views: i32
+  end
+
+  @derive(Copy, Clone, Debug, EnumIter, DeriveRelation)
+  enum Relation
+  end
+
+  impl ActiveModelBehavior for ActiveModel
+  end
+end
+
+# The write table.
+module wposts
+  @derive(Clone, Debug, DeriveEntityModel)
+  @sea_orm(table_name = "wposts")
+  class Model
+    @sea_orm(primary_key)
+    pub id: i32
+    pub title: String
+    pub views: i32
+  end
+
+  @derive(Copy, Clone, Debug, EnumIter, DeriveRelation)
+  enum Relation
+  end
+
+  impl ActiveModelBehavior for ActiveModel
+  end
+end
+
+# The shape of the JSON rows too: {id, title, views}, in that order.
+@derive(Serialize, FromQueryResult)
+class Row
+  id: i32
+  title: String
+  views: i32
+end
+
+@derive(Template)
+@template(path = "list.html")
+class Page
+  title: &'static str
+  items: Vec<Row>
+end
+
+@derive(Clone)
+class App
+  db: DatabaseConnection
+  # The size of the write table (WPOOL), read once at boot.
+  pool: i32
+
+  # A random key of the write table.
+  def key -> i32
+    rand::rng().random_range(1..@pool)
+  end
+end
+
+# A failed query or template is a 500, as in the other apps.
+def failure<E: std::fmt::Display>(error: E) -> (StatusCode, String)
+  (StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+end
+
+type Answer<T> = Result<T, (StatusCode, String)>
+
+def env(name: &str, fallback: &str) -> String
+  std::env::var(name).unwrap_or(fallback.to_string)
+end
+
+# The 50 in-memory rows every stack serves.
+def rows -> Vec<Row>
+  (1..50).map { |i| Row.new(id: i, title: "Post title #{i}", views: i * 7) }.collect
+end
+
+# The three columns, projected in the database.
+async def db_rows(db: &DatabaseConnection) -> Result<Vec<Row>, DbErr>
+  posts::Entity::find().select_only().columns([posts::Column::Id, posts::Column::Title, posts::Column::Views]).into_model::<Row>().all(db).await
+end
+
+def page(items: Vec<Row>) -> Answer<Html<String>>
+  view = Page { title: "Posts", items: items }
+  html = view.render().map_err(failure)?
+  Ok(Html(html))
+end
+
+async def json -> Json<Vec<Row>>
+  Json(rows())
+end
+
+async def template -> Answer<Html<String>>
+  page(rows())
+end
+
+async def db_json(State(app): State<App>) -> Answer<Json<Vec<Row>>>
+  found = db_rows(&app.db).await.map_err(failure)?
+  Ok(Json(found))
+end
+
+async def db_template(State(app): State<App>) -> Answer<Html<String>>
+  found = db_rows(&app.db).await.map_err(failure)?
+  page(found)
+end
+
+# Writes: one operation per request, on a random key of the write table.
+async def create(State(app): State<App>) -> Answer<StatusCode>
+  row: wposts::ActiveModel = Default::default()
+  row.title = Set("Post title 0".to_string)
+  row.views = Set(7)
+  wposts::Entity::insert(row).exec(&app.db).await.map_err(failure)?
+  Ok(StatusCode::CREATED)
+end
+
+async def update(State(app): State<App>) -> Answer<StatusCode>
+  wposts::Entity::update_many().col_expr(wposts::Column::Views, Expr::value(42)).filter(wposts::Column::Id.eq(app.key())).exec(&app.db).await.map_err(failure)?
+  Ok(StatusCode::OK)
+end
+
+async def delete(State(app): State<App>) -> Answer<StatusCode>
+  wposts::Entity::delete_many().filter(wposts::Column::Id.eq(app.key())).exec(&app.db).await.map_err(failure)?
+  Ok(StatusCode::OK)
+end
+
+@tokio::main
+async def main -> Result<(), Box<dyn std::error::Error>>
+  mut options = ConnectOptions::new(env("PGURL", "postgres://bench:bench@127.0.0.1:5433/bench"))
+  # One process, so one pool of the 80 connections every stack gets (16 x 5).
+  options.max_connections(80).sqlx_logging(false)
+  db = Database::connect(options).await?
+  pool: i32 = env("WPOOL", "800000").parse()?
+  app = App.new(db:, pool:)
+  routes = Router::new()
+    .route("/json", get(json))
+    .route("/template", get(template))
+    .route("/db", get(db_json))
+    .route("/db-template", get(db_template))
+    .route("/w", post(create).patch(update).delete(delete))
+    .with_state(app)
+  address = "127.0.0.1:#{env("PORT", "5111")}"
+  listener = TcpListener::bind(address).await?
+  axum::serve(listener, routes).await?
+  Ok(())
+end

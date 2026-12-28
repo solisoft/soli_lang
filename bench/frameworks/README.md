@@ -20,6 +20,7 @@ workloads over the same data, and every one runs **16 workers**.
 | [Laravel on Cairo](laravel/) *(reference)* | 5108 | Cairo's Octane driver, 16 PHP threads, one request each | Eloquent / Blade |
 | [Laravel on Cairo, fibers](laravel/) *(reference)* | 5109 | the same, five requests at once per thread | Eloquent / Blade |
 | [Gin](gin/) | 5110 | one Go process, `GOMAXPROCS=16` | GORM / `html/template` |
+| [Emery](emery/) | 5111 | one process, 16 Tokio worker threads (Axum) | SeaORM / Askama |
 
 **5101 is taken** — it is Octane's `--admin-port`, so a new stack starts at 5103.
 
@@ -38,6 +39,10 @@ the same `STACKS` with `sweep.sh`, measures the four PHP servers side by side; s
 **Gin** (5110) is not comparable feature for feature, like Kemal: a router with GORM and
 `html/template` beside it, no sessions, CSRF or security headers. Built once, started only
 when `STACKS` names it.
+
+**Emery** (5111) is a language that is translated to Rust, not released yet: Axum, SeaORM and
+Askama do the work, and [`emery/README.md`](emery/README.md) says how `src/main.rs` was made.
+Not comparable feature for feature either. Built once, started only when `STACKS` names it.
 
 **Rails + Shuttlebay** is a reference row like Octane: the same Rails app served by
 [Shuttlebay](https://github.com/seuros/shuttlebay) 0.2.0 behind Mothership (guardship

@@ -1,0 +1,17 @@
+[package]
+name = "emery-bench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Its own workspace: this app is not a member of the Soli repository's root
+# Cargo workspace, and keeps its own Cargo.lock.
+[workspace]
+
+[dependencies]
+askama = "0.16"
+axum = "0.8"
+rand = "0.10"
+sea-orm = { version = "2", default-features = false, features = ["macros", "runtime-tokio", "sqlx-postgres"] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
