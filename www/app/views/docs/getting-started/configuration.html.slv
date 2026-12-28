@@ -390,7 +390,7 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318 OTEL_SERVICE_NAME=myapp s
                     <tr><td class="py-3 px-4"><code>eui</code></td><td class="py-3 px-4">on</td><td class="py-3 px-4">EUI components &mdash; <code>router_eui</code>, <code>eui_capabilities</code>, the <code>/_eui</code> session endpoint</td></tr>
                     <tr><td class="py-3 px-4"><code>sql</code></td><td class="py-3 px-4">off</td><td class="py-3 px-4">Alias for <code>postgres</code> + <code>mysql</code> + <code>sqlite</code></td></tr>
                     <tr><td class="py-3 px-4"><code>solidb-driver</code></td><td class="py-3 px-4">on</td><td class="py-3 px-4">Native SoliDB TCP driver (MessagePack over TCP, one connection per worker). Compiled in and used by default; <code>SOLI_DB_DRIVER=0</code> keeps a server on HTTP</td></tr>
-                    <tr><td class="py-3 px-4"><code>native</code></td><td class="py-3 px-4">on</td><td class="py-3 px-4"><a href="/docs/language/native-kernels" class="text-amber-400 hover:underline">Native kernels</a>: typed numeric functions compiled to machine code (Cranelift). Off, every function runs on the bytecode VM</td></tr>
+                    <tr><td class="py-3 px-4"><code>native</code></td><td class="py-3 px-4">on</td><td class="py-3 px-4"><a href="/docs/language/native-kernels" class="text-amber-400 hover:underline">Native kernels</a>: typed numeric functions and methods compiled to machine code (Cranelift). Off, every function runs on the bytecode VM</td></tr>
                     <tr><td class="py-3 px-4"><code>eui-desktop</code></td><td class="py-3 px-4">off</td><td class="py-3 px-4"><code>soli desktop build --eui</code> &mdash; the native EUI window</td></tr>
                     <tr><td class="py-3 px-4"><code>core</code></td><td class="py-3 px-4">off</td><td class="py-3 px-4">Slim production profile (<code>solidb-driver</code>, <code>native</code>): VM, Cranelift JIT, HTTP server + coroutines, templates, ORM, SoliDB, and <code>soli test</code> &mdash; omitting EUI/Wasmtime, PDF, Office, AI, SQL, Mail, S3, LSP, SSH, ES, and PASETO</td></tr>
                     <tr><td class="py-3 px-4"><code>web</code></td><td class="py-3 px-4">off</td><td class="py-3 px-4">Web production profile (<code>core</code>, <code>sql</code>, <code>mail</code>, <code>cloud</code>, <code>paseto</code>): adds Postgres/MySQL/SQLite, Mailer, S3, and PASETO while still omitting PDF, Office, AI, EUI/Wasmtime, LSP, SSH, and ES</td></tr>
@@ -701,7 +701,7 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318 OTEL_SERVICE_NAME=myapp s
                     <tr><th class="py-3 px-4">Variable / flag</th><th class="py-3 px-4">Purpose</th><th class="py-3 px-4">Default</th></tr>
                 </thead>
                 <tbody class="divide-y divide-white/5 text-gray-400">
-                    <tr><td class="py-3 px-4"><code>--vm</code></td><td class="py-3 px-4">Run the script on the VM, with the script&rsquo;s typed numeric functions as native kernels: the default, named.</td><td class="py-3 px-4">unset</td></tr>
+                    <tr><td class="py-3 px-4"><code>--vm</code></td><td class="py-3 px-4">Run the script on the VM, with the script&rsquo;s typed numeric functions and methods as native kernels: the default, named.</td><td class="py-3 px-4">unset</td></tr>
                     <tr><td class="py-3 px-4"><code>--tree</code></td><td class="py-3 px-4">Accepted, for scripts that still pass it: it prints that the tree-walking interpreter was removed, and runs on the VM.</td><td class="py-3 px-4">unset</td></tr>
                     <tr><td class="py-3 px-4"><code>SOLI_ENGINE</code></td><td class="py-3 px-4"><code>vm</code> or <code>auto</code> (the same since 3.2); <code>tree</code> prints that the tree-walking interpreter was removed, and runs on the VM.</td><td class="py-3 px-4"><code>auto</code></td></tr>
                     <tr><td class="py-3 px-4"><code>SOLI_ENGINE_LOG</code></td><td class="py-3 px-4"><code>1</code> prints to stderr which engine runs a script (<code>engine: vm</code>).</td><td class="py-3 px-4">unset</td></tr>
@@ -713,7 +713,7 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318 OTEL_SERVICE_NAME=myapp s
 
     <section id="native-kernels" class="mb-12 scroll-mt-24">
         <h2 class="text-2xl font-bold text-white mb-6">Native Kernels</h2>
-        <p class="text-gray-400 mb-4">Scripts (<code>soli script.sl</code>, <code>--vm</code>, <code>soli -e</code>, executables from <code>soli build tool.sl</code>) compile their typed numeric top-level functions to machine code when they load. See <a href="/docs/language/native-kernels" class="text-amber-400 hover:underline">Native Kernels</a>.</p>
+        <p class="text-gray-400 mb-4">Scripts (<code>soli script.sl</code>, <code>--vm</code>, <code>soli -e</code>, executables from <code>soli build tool.sl</code>) compile their typed numeric functions and methods to machine code when they load. See <a href="/docs/language/native-kernels" class="text-amber-400 hover:underline">Native Kernels</a>.</p>
         <div class="overflow-x-auto rounded-xl border border-white/10 bg-white/5">
             <table class="w-full text-left text-sm">
                 <thead class="bg-white/5 text-gray-300">

@@ -508,6 +508,40 @@ pub(crate) fn block_argc(callee: &Value, passed: usize) -> usize {
     }
 }
 
+/// Whether the program gave Int or Array a method of its own, which may
+/// replace one a kernel has built in.
+fn builtins_redefined() -> bool {
+    use crate::interpreter::executor::calls::user_methods::{has_user_methods, PrimType};
+    has_user_methods(PrimType::Array) || has_user_methods(PrimType::Int)
+}
+
+/// The object a method's kernel runs on (`Vm::method_kernel_value`).
+struct KernelReceiver<'a> {
+    instance: &'a Rc<RefCell<Instance>>,
+    class: Rc<Class>,
+}
+
+impl crate::native::Receiver<Value> for KernelReceiver<'_> {
+    fn field(&self, name: &str) -> Option<Value> {
+        self.instance.borrow().fields.get(name).cloned()
+    }
+
+    fn set_field(&self, name: &str, value: Value) {
+        if let Some(field) = self.instance.borrow_mut().fields.get_mut(name) {
+            *field = value;
+        }
+    }
+
+    fn method(&self, name: &str) -> Option<crate::native::KernelId> {
+        // A field of the name hides the method.
+        if self.instance.borrow().fields.contains_key(name) {
+            return None;
+        }
+        let (closure, _) = self.class.find_vm_method_with_class(name)?;
+        closure.proto.kernel.as_ref().map(|kernel| kernel.id())
+    }
+}
+
 impl Vm {
     /// Refuse calls past [`MAX_CALL_DEPTH`]. The bytecode loop itself is
     /// iterative (deep recursion grows `frames` on the heap), but builtins
@@ -629,8 +663,14 @@ impl Vm {
         span: Span,
         class: Option<Rc<Class>>,
     ) -> Result<(), RuntimeError> {
-        if class.is_none() && closure.proto.kernel.is_some() && self.try_kernel(&closure, argc) {
-            return Ok(());
+        if closure.proto.kernel.is_some() {
+            let done = match class {
+                None => self.try_kernel(&closure, argc),
+                Some(_) => self.try_method_kernel(&closure, argc),
+            };
+            if done {
+                return Ok(());
+            }
         }
         let arity = closure.proto.arity as usize;
         let total_params = closure.proto.param_names.len();
@@ -694,13 +734,75 @@ impl Vm {
     #[inline]
     pub(crate) fn kernel_value(&self, closure: &VmClosure, argc: usize) -> Option<Value> {
         let kernel = closure.proto.kernel.as_ref()?;
+        if kernel.uses_builtins() && builtins_redefined() {
+            return None;
+        }
         let base = self.stack.len() - argc;
-        let globals = &self.globals;
-        let bound = |name: &str| match globals.get(name) {
-            Some(Value::VmClosure(c)) => c.proto.kernel.as_ref().map(|k| k.id()),
-            _ => None,
+        kernel.try_call(&self.stack[base..], self.kernel_depth(), |name| {
+            self.global_kernel(name)
+        })
+    }
+
+    /// [`Vm::try_kernel`] for a method: the receiver sits where the callee
+    /// does, beneath the arguments, and is replaced with them.
+    #[inline]
+    pub(crate) fn try_method_kernel(&mut self, closure: &VmClosure, argc: usize) -> bool {
+        let Some(kernel) = closure.proto.kernel.as_ref() else {
+            return false;
         };
-        kernel.try_call(&self.stack[base..], self.frames.len(), bound)
+        if !kernel.worth_entering() {
+            return false;
+        }
+        match self.method_kernel_value(kernel, argc) {
+            Some(value) => {
+                let base = self.stack.len() - argc;
+                self.stack.truncate(base - 1);
+                self.stack.push(value);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// What a method's kernel returns for the receiver and the `argc`
+    /// arguments at the top of the stack. An object whose field writes the VM
+    /// checks (a model, a class with `const` fields, a frozen value object)
+    /// is left to the bytecode.
+    fn method_kernel_value(&self, kernel: &crate::native::KernelRef, argc: usize) -> Option<Value> {
+        let base = self.stack.len() - argc;
+        let Value::Instance(instance) = &self.stack[base - 1] else {
+            return None;
+        };
+        let class = instance.borrow().class.clone();
+        if Self::has_checked_writes(&class)
+            || crate::interpreter::domain::is_frozen(instance, &class)
+            || crate::interpreter::builtins::mock::stubs_active()
+            || (kernel.uses_builtins() && builtins_redefined())
+        {
+            return None;
+        }
+        kernel.try_method(
+            &self.stack[base..],
+            self.kernel_depth(),
+            |name| self.global_kernel(name),
+            |name| self.globals.get(name).is_some(),
+            &KernelReceiver { instance, class },
+        )
+    }
+
+    /// The kernel of the function the global `name` holds right now.
+    fn global_kernel(&self, name: &str) -> Option<crate::native::KernelId> {
+        match self.globals.get(name) {
+            Some(Value::VmClosure(closure)) => closure.proto.kernel.as_ref().map(|k| k.id()),
+            _ => None,
+        }
+    }
+
+    /// How deep a kernel starts. Kernels count up to `MAX_CALL_DEPTH`; a VM
+    /// lent fewer frames than that starts them as much deeper.
+    fn kernel_depth(&self) -> usize {
+        let most = crate::interpreter::executor::MAX_CALL_DEPTH;
+        self.frames.len() + most.saturating_sub(self.frame_limit)
     }
 
     /// Push `slots` (already in parameter order) and open a frame with an
@@ -3687,6 +3789,12 @@ impl Vm {
         argc: usize,
         class: Option<Rc<Class>>,
     ) -> Result<(), RuntimeError> {
+        if class.is_some()
+            && closure.proto.kernel.is_some()
+            && self.try_method_kernel(&closure, argc)
+        {
+            return Ok(());
+        }
         let arity = closure.proto.arity as usize;
         let total_params = closure.proto.param_names.len();
         if argc < arity || argc > total_params {
@@ -3816,12 +3924,23 @@ impl Vm {
         args: &[Value],
         span: Span,
     ) -> Result<Value, RuntimeError> {
+        let frames_before = self.frames.len();
         self.push(callee);
         let argc = args.len();
         for arg in args {
             self.push(arg.clone());
         }
         self.call_value(argc, span)?;
+        self.finish_direct_call(frames_before)
+    }
+
+    /// The value of a call just made: on the stack already when it opened no
+    /// frame (a native, a function whose kernel answered), else what running
+    /// its frame gives.
+    fn finish_direct_call(&mut self, frames_before: usize) -> Result<Value, RuntimeError> {
+        if self.frames.len() == frames_before {
+            return Ok(self.pop());
+        }
         self.run()
     }
 
@@ -3832,10 +3951,11 @@ impl Vm {
         arg: Value,
         span: Span,
     ) -> Result<Value, RuntimeError> {
+        let frames_before = self.frames.len();
         self.push(callee);
         self.push(arg);
         self.call_value(1, span)?;
-        self.run()
+        self.finish_direct_call(frames_before)
     }
 
     /// Invoke a class method with `this` bound to the given instance.

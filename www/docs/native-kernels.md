@@ -1,9 +1,10 @@
 # Native Kernels
 
-When a script loads, Soli compiles some of its functions to machine code: top-level functions typed
-`Int`, `Float` or `Bool` end to end, whose bodies only do arithmetic, comparisons, branches, loops
-and calls to other such functions. Everything else runs exactly as before, on the bytecode VM. Nothing has to be turned on, and the results are the same either way — including
-the errors.
+When a script loads, Soli compiles some of its functions and methods to machine code: those typed
+`Int`, `Float`, `Bool` or an array of one (`Int[]`) end to end, whose bodies only compute, branch,
+loop, read and write such arrays, and call each other. A method may use the typed fields of its
+class. Everything else runs exactly as before, on the bytecode VM. Nothing has to be turned on, and
+the results are the same either way — including the errors.
 
 ```soli
 def fib(n: Int) -> Int
@@ -16,7 +17,7 @@ print(fib(32))   # 2178309
 ```
 
 `fib` above is compiled with [Cranelift](https://cranelift.dev) before the first line runs. It
-takes about a millisecond for a script's functions (0.4–1.2 ms measured), (`soli script.sl` and `soli --vm script.sl`).
+takes about a millisecond for a script's functions (0.4–1.2 ms measured).
 
 ## What it changes
 
@@ -44,8 +45,22 @@ end
 print(run(20000000))   # 89999995.5
 ```
 
-This covers numeric code only. A function that touches a string, an array, a hash, an object or a
-builtin is not compiled, and runs at the speed it always did.
+Methods and arrays gain as much. The [Sudoku solver](#methods-and-fields) below, on a grid that
+takes 3,417,156 tries, on another machine (Ryzen 7 255, best of the runs, time inside `solve`):
+
+| | |
+|---|---:|
+| Soli without kernels | 47.7 s |
+| Ruby 4.0.10 | 20.1 s |
+| Ruby 4.0.10 `--yjit` | 9.9 s |
+| **Soli with kernels** | **0.56 s** |
+| Rust `-O3`, the same class on a `[u8; 81]`, no overflow check | 0.13 s |
+
+What separates the kernel from Rust: a cell of a Soli array takes 24 bytes and says what it holds,
+and the kernel checks that, each index and each overflow.
+
+This covers numeric code only. A function that touches a string, a hash, another object or most
+builtins is not compiled, and runs at the speed it always did.
 
 A call to a small kernel — up to about the size of a loop with a few statements; `fib` qualifies —
 is compiled as a copy of the callee's body inside the caller, one level deep. The early exit
@@ -103,11 +118,13 @@ rarely has and memoizes explicitly when it does.
 
 A function is compiled when all of the following hold:
 
-- It is a **top-level `def`** (also `export def`). Methods, nested functions and lambdas are not
-  compiled.
-- **Every parameter is annotated `Int`, `Float` or `Bool`**, with no default value and no block
-  parameter; there is at least one and at most 16.
-- **The return type is annotated `Int`, `Float` or `Bool`.**
+- It is a **top-level `def`** (also `export def`), or an **instance method of a plain class** (see
+  [Methods and fields](#methods-and-fields)). Nested functions, static methods, constructors and
+  lambdas are not compiled.
+- **Every parameter is annotated** `Int`, `Float`, `Bool`, `Int[]`, `Float[]` or `Bool[]`, with no
+  default value and no block parameter, 16 at most. A function takes at least one; a method may
+  take none.
+- **The return type is annotated** with one of the same types.
 - **The name is bound once**: defined by one `def`, and not also assigned elsewhere at the top
   level (`fib = 3`, `catch fib`, a `for fib in …`).
 - The body only uses:
@@ -116,10 +133,12 @@ A function is compiled when all of the following hold:
   - `Int`, `Float` and `Bool` literals;
   - `+ - * / %`, the comparisons `== != < <= > >=`, `!`, unary `-`, `&&` and `||`;
   - `if` / `elsif` / `else`, `unless`, their postfix forms, and the ternary `c ? a : b`;
-  - `while` with `break`;
+  - `while`, and `for` over a range (`1..n`, `0...n`) or an array (`for x in xs`,
+    `for x, i in xs`), with `break` and `next`;
   - `+= -= *= /= %=`;
   - `return`, postfix `return … if …`, and the implicit return of the last expression;
-  - calls to other functions that qualify — recursion and mutual recursion included.
+  - [arrays](#arrays) and [blocks](#blocks), as below;
+  - calls to other functions and methods that qualify — recursion and mutual recursion included.
 
 ```soli
 def gcd(a: Int, b: Int) -> Int
@@ -151,32 +170,128 @@ def is_odd(n: Int) -> Bool
 end
 ```
 
-Anything else in the body — `print`, a string, an array, a method call, a closure, a global
-variable, `try`, a `for` loop, a class, `nil` — and the function is not compiled. It is not an
-error: the function runs as it always did. Three more rules:
+Anything else in the body — `print`, a string, a hash, an array literal, any other method, a
+closure, a global variable, `try`, `nil` — and the function is not compiled. It is not an error:
+the function runs as it always did. Three more rules:
 
 - **A local keeps one type.** `x = 1` then `x = 2.5` in the same function is refused (the type
   checker refuses it too).
-- **A bare assignment to a global name is refused.** If `total` is a top-level variable, a
-  function, or a builtin, then `total = 0` inside a function writes *that* global on both engines;
-  a kernel would make it a local, so the function is left alone. Rename the local.
-- **A variable first assigned inside an `if` or a `while` belongs to that block.** Reading it after
-  the block is refused: the tree-walker raises *Undefined variable* there while the VM reads it, and
-  a kernel cannot agree with both. Assign it before the block (`result = 0`).
+- **A bare assignment to a global name is refused.** If `total` is a top-level variable or a
+  function, then `total = 0` inside a function writes *that* global; a kernel would make it a
+  local, so the function is left alone. Rename the local. The name of a builtin (`column`, `print`)
+  is a local like another.
+- **A variable first assigned inside an `if` or a loop belongs to that block.** Reading it after
+  the block is refused. Assign it before the block (`result = 0`).
+
+### Arrays
+
+An array of `Int`, `Float` or `Bool` is lent to the kernel, not copied: a cell read is a memory
+read and a check of its type, and what the kernel writes is in the caller's array.
+
+```soli
+def sieve(marks: Bool[]) -> Int
+  count = 0
+  for n in 2...marks.length
+    next if marks[n]
+
+    count += 1
+    multiple = n * n
+    while multiple < marks.length
+      marks[multiple] = true
+      multiple += n
+    end
+  end
+  count
+end
+
+print(sieve((0...100).map { |i| false }))   # 25
+```
+
+- `xs[i]`, `xs[-1]`, `xs[i] = v` and `xs[i] += v` are compiled; so are `length`, `size`, `len`,
+  `empty?`, and on `Int[]` and `Bool[]` `index_of` and `includes?`. In `xs[i] += v`, the index may
+  not call a function or assign a variable.
+- A kernel does not make an array or change its length: `[1, 2]`, `push` and `map` leave the
+  function to the VM. Build the array outside, and pass it in.
+- An array can be returned when it is one of those that came in.
+
+### Blocks
+
+These blocks are compiled as the loops they are, with no call per element: `each` on an array or a
+range, `each_with_index` on an array, `n.times`, and `any?` / `all?` on an array or a range. `next`
+and `break` work in the first three. `return` inside a block, or any other method with a block,
+leaves the function to the VM.
+
+### Methods and fields
+
+A method is compiled under the same rules when its class is **plain**: no superclass, no
+`include`, not reopened, and nothing in its body but fields, constants, a constructor and methods.
+It can then also:
+
+- read and assign `@field` when the class declares the field `Int`, `Float` or `Bool`, among its
+  first 32 fields;
+- read and write the cells of a field declared `Int[]`, `Float[]` or `Bool[]`;
+- call the other compiled methods of the class, as `@name(…)`, `this.name(…)` or `name(…)`.
+
+```soli
+class Sudoku
+  cells: Int[]
+  tries: Int = 0
+
+  new(cells: Int[])
+    @cells = cells
+  end
+
+  def solve -> Bool
+    cell = @cells.index_of(0)
+    return true if cell == -1
+
+    for digit in 1..9
+      next if @taken?(digit, cell)
+
+      @cells[cell] = digit
+      @tries += 1
+      return true if @solve
+    end
+
+    @cells[cell] = 0
+    false
+  end
+
+  def taken?(digit: Int, cell: Int) -> Bool
+    row = cell / 9
+    column = cell % 9
+    corner = row / 3 * 27 + column / 3 * 3
+
+    (0...9).any? do |n|
+      digit == @cells[row * 9 + n] || digit == @cells[n * 9 + column] ||
+          digit == @cells[corner + n / 3 * 9 + n % 3]
+    end
+  end
+end
+```
+
+The VM enters a method's kernel only when the method, or one it calls, loops or recurses: for a
+two-line method, handing over the object would cost more than it saves. A short method is still
+called directly by the kernels that use it.
 
 ## Same results, same errors
 
 A kernel either returns the value or **declines**, and when it declines the engine runs the call
-itself, as if there were no kernel. Kernels have no side effects, so running the call again changes
-nothing. Every error is therefore raised by the engine, with the message and line it always had:
+itself, as if there were no kernel. Before that, every cell the kernel wrote is put back, and a
+field is only written when the kernel has succeeded, so running the call again changes nothing.
+Every error is therefore raised by the engine, with the message and line it always had:
 
 - integer overflow (`*`, `+`, `-`, and `-x` when `x` is the smallest Int);
 - division by zero, and `-9223372036854775808 / -1`;
-- the call-depth limit (256 frames in a release build);
+- an index outside its array;
+- the call-depth limit (256 frames in a release build), and `SOLI_MAX_RANGE_LEN` for a block over a
+  range;
 - a path through the function that returns no value;
-- an argument of another type than the annotation says — the engines do not check parameter
-  types, so `half(3)` on `def half(x: Float) -> Float` runs interpreted, as before;
-- a call to a function that is not defined yet, or was redefined since.
+- an argument, a field or a cell of another type than the annotation says — the engine does not
+  check those, so `half(3)` on `def half(x: Float) -> Float` runs interpreted, as before;
+- a call to a function that is not defined yet, or was redefined since, or to a method that a
+  subclass overrides;
+- an object with `const` fields, or a frozen one.
 
 A long native loop that overflows at its last iteration is replayed from the start by the engine
 to raise the error. That is only the slow path on the way to an error.
@@ -187,8 +302,9 @@ is truthy**, `0` and `0.0` included, and **`&&` / `||` return one of their opera
 ## Write the hot loop inside the function
 
 Each call from interpreted code into a kernel crosses a boundary: the engine packs the arguments,
-calls the machine code and unpacks the result. Calls between kernels are direct machine calls. So
-the loop belongs inside the typed function:
+calls the machine code and unpacks the result; for a method, it also looks up each field the kernel
+uses. Calls between kernels are direct machine calls. So the loop belongs inside the typed
+function:
 
 ```soli
 # Slow: the loop is interpreted, and each iteration crosses into a kernel.

@@ -12,7 +12,10 @@ fn parse(source: &str) -> Program {
     let tokens = crate::lexer::Scanner::new(source)
         .scan_tokens()
         .expect("lex");
-    crate::parser::Parser::new(tokens).parse().expect("parse")
+    match crate::parser::Parser::new(tokens).parse() {
+        Ok(program) => program,
+        Err(why) => panic!("parse: {why}\n{source}"),
+    }
 }
 
 fn accepted(source: &str) -> Vec<String> {
@@ -57,11 +60,11 @@ fn refusals_say_why() {
     );
     assert_eq!(
         refusal("def f(n: Int) -> Int\n  \"#{n}\".length\nend\n", "f"),
-        "calls a method or reads a field (line 2)"
+        "uses a string (line 2)"
     );
     assert_eq!(
         refusal("def f(n: Int) -> String\n  \"x\"\nend\n", "f"),
-        "returns String, not Int, Float or Bool"
+        "returns String, not Int, Float, Bool or an array of one"
     );
     assert_eq!(
         refusal("def f(n: Int) -> Int\n  n * 1.5\nend\n", "f"),
@@ -85,10 +88,82 @@ fn assigning_a_global_name_is_refused() {
         refusal(src, "f"),
         "assigns `total`, which names a global (line 3)"
     );
-    // A builtin counts as a global too.
-    let program = parse("def f(n: Int) -> Int\n  print = n\n  n\nend\n");
-    let analysis = analyze(&program, &|name| name == "print");
-    assert!(analysis.funcs.is_empty());
+}
+
+#[test]
+fn a_builtins_name_is_a_local_like_another() {
+    let program = parse("def f(n: Int) -> Int\n  column = n\n  column\nend\n");
+    let analysis = analyze(&program, &|name| name == "column");
+    assert_eq!(analysis.funcs.len(), 1, "{:?}", analysis.refusals);
+    // But for the ones the compiler reads as control flow.
+    let next = "def f(n: Int) -> Int\n  next = n\n  n\nend\n";
+    assert_eq!(
+        refusal(next, "f"),
+        "assigns `next`, which names a global (line 2)"
+    );
+}
+
+#[test]
+fn loops_arrays_and_blocks_qualify() {
+    let src =
+        "def f(xs: Int[], n: Int) -> Int\n  t = 0\n  for i in 0...n\n    next if i == 2\n\n    \
+               t += xs[i]\n  end\n  xs.each { |x| t += x }\n  \
+               t += 1 if xs.any? { |x| x > n }\n  xs[0] = t\nend\n";
+    assert_eq!(accepted(src), vec!["f"]);
+}
+
+#[test]
+fn methods_of_a_plain_class_qualify() {
+    let class = |head: &str, extra: &str| {
+        format!(
+            "{head}\n  n: Int = 0\n{extra}  def up(by: Int) -> Int\n    @n += by\n    @n\n  end\n  \
+             def twice(by: Int) -> Int\n    @up(by) + this.up(by)\n  end\nend\n"
+        )
+    };
+    assert_eq!(accepted(&class("class C", "")), vec!["C#up", "C#twice"]);
+    // Its fields and methods are not all in sight.
+    assert!(accepted(&class("class C < Base", "")).is_empty());
+    assert!(accepted(&class("class C", "  include Loud\n")).is_empty());
+    // Two classes of one name are one class, reopened.
+    let twice = class("class C", "") + &class("class C", "");
+    assert!(accepted(&twice).is_empty());
+    // What `@up` calls has to be known.
+    let shadowed = class("class C", "  def up(by: Int) -> Int\n    by\n  end\n");
+    assert_eq!(refusal(&shadowed, "C#up"), "defined more than once");
+    assert_eq!(refusal(&shadowed, "C#twice"), "calls `@up` (line 11)");
+}
+
+#[test]
+fn what_a_kernel_cannot_do_with_an_array_or_a_block() {
+    let body = |line: &str| format!("def f(xs: Int[], n: Int) -> Int\n  {line}\n  n\nend\n");
+    for (line, reason) in [
+        ("xs.push(n)", "calls the method `push` (line 2)"),
+        ("ys = [n]", "uses an array (line 2)"),
+        ("xs[1.5]", "indexes an array with a Float (line 2)"),
+        ("xs[0] = 1.5", "stores a Float in an array of Int (line 2)"),
+        ("xs.index_of(1.5)", "looks for a Float in an Int[] (line 2)"),
+        (
+            "xs.each { |x| return x }",
+            "`return` inside a block (line 2)",
+        ),
+        (
+            "xs.any? { |x| break if x == n }",
+            "a block that does not end with an expression (line 2)",
+        ),
+        ("n.times { |a, b| a }", "a block with 2 parameters (line 2)"),
+        ("next if n == 2", "`next` outside a loop (line 2)"),
+        // The bytecode evaluates the index twice: whatever it does counts twice.
+        (
+            "xs[f(xs, n)] += 1",
+            "updates a cell whose index has an effect (line 2)",
+        ),
+        (
+            "xs[n -= 1] += 1",
+            "updates a cell whose index has an effect (line 2)",
+        ),
+    ] {
+        assert_eq!(refusal(&body(line), "f"), reason, "{line}");
+    }
 }
 
 #[test]
@@ -507,4 +582,346 @@ fn generated_code_agrees_with_the_bytecode() {
         declined_on_success, 0,
         "kernels declined calls the tree-walker completed"
     );
+}
+
+// ---- differential fuzz of statements ---------------------------------------
+
+/// Programs that loop, and that read and write arrays and fields.
+struct StatementFuzz {
+    rng: StdRng,
+    /// Loop variables in scope.
+    loops: Vec<String>,
+    named: usize,
+}
+
+impl StatementFuzz {
+    fn pick<'a>(&mut self, items: &[&'a str]) -> &'a str {
+        items[self.rng.gen_range(0..items.len())]
+    }
+
+    fn int(&mut self, depth: u32) -> String {
+        if depth == 0 || self.rng.gen_bool(0.3) {
+            if !self.loops.is_empty() && self.rng.gen_bool(0.5) {
+                let i = self.rng.gen_range(0..self.loops.len());
+                return self.loops[i].clone();
+            }
+            return self
+                .pick(&["a", "b", "0", "1", "2", "5", "-3", "$t", "$xs.length"])
+                .to_string();
+        }
+        match self.rng.gen_range(0..8) {
+            0..=2 => {
+                let op = self.pick(&["+", "-", "*", "/", "%"]);
+                format!("({} {op} {})", self.int(depth - 1), self.int(depth - 1))
+            }
+            3 | 4 => format!("$xs[{}]", self.index(depth - 1)),
+            5 => format!("$xs.index_of({})", self.int(depth - 1)),
+            6 => format!("$call({}, {})", self.int(depth - 1), self.int(depth - 1)),
+            _ => format!(
+                "({} ? {} : {})",
+                self.bool(depth - 1),
+                self.int(depth - 1),
+                self.int(depth - 1)
+            ),
+        }
+    }
+
+    /// Mostly inside an array of six, from either end.
+    fn index(&mut self, depth: u32) -> String {
+        let i = self.int(depth);
+        if self.rng.gen_bool(0.97) {
+            format!("({i}) % 6")
+        } else {
+            i
+        }
+    }
+
+    fn float(&mut self, depth: u32) -> String {
+        match self.rng.gen_range(0..4) {
+            0 => self.pick(&["0.5", "-1.25", "3.0"]).to_string(),
+            1 if depth > 0 => {
+                let op = self.pick(&["+", "-", "*", "/"]);
+                format!("({} {op} {})", self.float(depth - 1), self.int(depth - 1))
+            }
+            _ => format!("$fs[{}]", self.index(0)),
+        }
+    }
+
+    fn bool(&mut self, depth: u32) -> String {
+        if depth == 0 {
+            return self.pick(&["true", "a > b", "$t % 2 == 0"]).to_string();
+        }
+        match self.rng.gen_range(0..6) {
+            0 | 1 => {
+                let op = self.pick(&["==", "!=", "<", "<=", ">", ">="]);
+                format!("{} {op} {}", self.int(depth - 1), self.int(depth - 1))
+            }
+            2 => format!("$bs[{}]", self.index(depth - 1)),
+            3 => format!("$xs.includes?({})", self.int(depth - 1)),
+            4 => {
+                let name = self.name();
+                let over = match self.rng.gen_range(0..2) {
+                    0 => "$xs".to_string(),
+                    _ => format!("(0..({}) % 5)", self.int(0)),
+                };
+                let which = self.pick(&["any?", "all?"]);
+                self.loops.push(name.clone());
+                let cond = self.bool(depth - 1);
+                self.loops.pop();
+                format!("{over}.{which} {{ |{name}| {cond} }}")
+            }
+            _ => {
+                let op = self.pick(&["&&", "||"]);
+                format!(
+                    "({} {op} !({}))",
+                    self.bool(depth - 1),
+                    self.bool(depth - 1)
+                )
+            }
+        }
+    }
+
+    fn name(&mut self) -> String {
+        self.named += 1;
+        format!("v{}", self.named)
+    }
+
+    fn block(&mut self, depth: u32, indent: usize, out: &mut String) {
+        for _ in 0..self.rng.gen_range(1..4) {
+            self.stmt(depth, indent, out);
+        }
+    }
+
+    fn stmt(&mut self, depth: u32, indent: usize, out: &mut String) {
+        let pad = "  ".repeat(indent);
+        let choice = self.rng.gen_range(0..if depth == 0 { 7 } else { 12 });
+        let line = match choice {
+            0 => format!("$t = {}", self.int(2)),
+            1 => {
+                let op = self.pick(&["+=", "-=", "%="]);
+                format!("$t {op} {}", self.int(2))
+            }
+            2 => format!("$xs[{}] = {}", self.index(1), self.int(2)),
+            3 => {
+                let op = self.pick(&["+=", "-=", "*="]);
+                format!("$xs[{}] {op} {}", self.index(1), self.int(2))
+            }
+            4 => format!("$bs[{}] = {}", self.index(1), self.bool(1)),
+            5 => {
+                let op = self.pick(&["=", "+=", "*="]);
+                format!("$fs[{}] {op} {}", self.index(1), self.float(1))
+            }
+            6 if !self.loops.is_empty() => {
+                let word = self.pick(&["next", "break"]);
+                format!("{word} if ({})", self.bool(1))
+            }
+            7 | 8 => {
+                out.push_str(&format!("{pad}if {}\n", self.bool(2)));
+                self.block(depth - 1, indent + 1, out);
+                if self.rng.gen_bool(0.5) {
+                    out.push_str(&format!("{pad}else\n"));
+                    self.block(depth - 1, indent + 1, out);
+                }
+                "end".to_string()
+            }
+            9..=11 => {
+                let name = self.name();
+                let place = self.name();
+                let (from, to) = (self.int(0), self.int(0));
+                let (head, names) = match self.rng.gen_range(0..6) {
+                    0 => (format!("for {name} in ({from}) % 3..({to}) % 5"), 1),
+                    1 => (format!("for {name} in 0...({to}) % 7"), 1),
+                    2 => (format!("for {name}, {place} in $xs"), 2),
+                    3 => (format!("$xs.each do |{name}|"), 1),
+                    4 => (format!("$xs.each_with_index do |{name}, {place}|"), 2),
+                    _ => (format!("(0...({to}) % 4).each do |{name}|"), 1),
+                };
+                out.push_str(&format!("{pad}{head}\n"));
+                self.loops.push(name);
+                if names == 2 {
+                    self.loops.push(place);
+                }
+                self.block(depth - 1, indent + 1, out);
+                self.loops.truncate(self.loops.len() - names);
+                "end".to_string()
+            }
+            _ => format!("$t += {}", self.int(1)),
+        };
+        out.push_str(&format!("{pad}{line}\n"));
+    }
+}
+
+fn array(cells: impl IntoIterator<Item = Value>) -> Value {
+    Value::Array(std::rc::Rc::new(std::cell::RefCell::new(
+        cells.into_iter().collect(),
+    )))
+}
+
+fn cells_of(value: &Value) -> Vec<Value> {
+    value
+        .cells()
+        .map(|cells| cells.borrow().clone())
+        .unwrap_or_default()
+}
+
+fn same_arrays(left: &[Value], right: &[Value]) -> bool {
+    left.iter().zip(right).all(|(left, right)| {
+        let (left, right) = (cells_of(left), cells_of(right));
+        left.len() == right.len() && left.iter().zip(&right).all(|(a, b)| same_value(a, b))
+    })
+}
+
+/// The same body as a function and as a method, run by a VM with kernels and
+/// by one without: same value or same error, and the same arrays after it.
+#[test]
+fn loops_and_arrays_agree_with_the_bytecode() {
+    let mut fuzz = StatementFuzz {
+        rng: StdRng::seed_from_u64(0x00a8_8a15),
+        loops: Vec::new(),
+        named: 0,
+    };
+    let (mut functions, mut methods, mut finished, mut raised) = (0, 0, 0, 0);
+    for case in 0..500i64 {
+        let mut body = String::new();
+        fuzz.block(3, 2, &mut body);
+        let spell = |t: &str, own: &str, call: &str| {
+            body.replace("$call", call)
+                .replace("$t", t)
+                .replace("$xs", &format!("{own}xs"))
+                .replace("$fs", &format!("{own}fs"))
+                .replace("$bs", &format!("{own}bs"))
+        };
+        let source = format!(
+            "def h(a: Int, b: Int) -> Int\n  a > b ? a - b : b % 7\nend\n\
+             def k(xs: Int[], fs: Float[], bs: Bool[], a: Int, b: Int) -> Int\n    t = 0\n{}    t\nend\n\
+             class K\n  t: Int = 0\n  xs: Int[]\n  fs: Float[]\n  bs: Bool[]\n  \
+             new(xs: Int[], fs: Float[], bs: Bool[])\n    @xs = xs\n    @fs = fs\n    @bs = bs\n  end\n  \
+             def h(a: Int, b: Int) -> Int\n    @xs[0] += 1\n    a > b ? a - b : b % 7\n  end\n  \
+             def run(a: Int, b: Int) -> Int\n    @t = 0\n{}    @t\n  end\nend\n\
+             def m(xs, fs, bs, a, b)\n  K.new(xs, fs, bs).run(a, b)\nend\n",
+            spell("t", "", "h"),
+            spell("@t", "@", "@h"),
+        );
+        let program = parse(&source);
+        let set = analyze_and_compile(&program, &|_| false).expect("`h` always compiles");
+        let mut has_kernel = [false, false];
+        for stmt in &program.statements {
+            match &stmt.kind {
+                crate::ast::StmtKind::Function(f) if f.name == "k" => {
+                    has_kernel[0] = set.for_decl(f).is_some();
+                }
+                crate::ast::StmtKind::Class(class) => {
+                    has_kernel[1] = class
+                        .methods
+                        .iter()
+                        .any(|m| m.name == "run" && set.for_method(m).is_some());
+                }
+                _ => {}
+            }
+        }
+        functions += usize::from(has_kernel[0]);
+        methods += usize::from(has_kernel[1]);
+        let plain = crate::vm::Compiler::compile(&program).expect("compile");
+        let native =
+            crate::vm::Compiler::compile_with_kernels(&program, Some(set)).expect("compile");
+        for (name, has_kernel) in ["k", "m"].into_iter().zip(has_kernel) {
+            if !has_kernel {
+                continue;
+            }
+            for (a, b) in [(case % 9 - 4, 3), (2, case % 5), (0, -1)] {
+                let run = |module: &crate::vm::CompiledModule| {
+                    let mut vm = crate::vm::Vm::new();
+                    vm.execute(&module.main).expect("define");
+                    let func = vm.globals.get(name).cloned().expect("defined");
+                    let mut args = vec![
+                        array([4, 0, -2, 7, 1, 2].map(Value::Int)),
+                        array([0.5, -0.0, 2.0, 1e9, -3.5, 1.0].map(Value::Float)),
+                        array([true, false, false, true, false, true].map(Value::Bool)),
+                        Value::Int(a),
+                        Value::Int(b),
+                    ];
+                    let result = vm.call_value_direct(func, &args, crate::span::Span::default());
+                    args.truncate(3);
+                    (result.map_err(|e| e.to_string()), args)
+                };
+                let (want, want_arrays) = run(&plain);
+                let (got, got_arrays) = run(&native);
+                let same = match (&want, &got) {
+                    (Ok(want), Ok(got)) => same_value(want, got),
+                    (Err(want), Err(got)) => want == got,
+                    _ => false,
+                };
+                assert!(
+                    same && same_arrays(&want_arrays, &got_arrays),
+                    "{source}\n{name} with a={a} b={b}:\n  bytecode {want:?} {want_arrays:?}\n  \
+                     kernels  {got:?} {got_arrays:?}"
+                );
+                match want {
+                    Ok(_) => finished += 1,
+                    Err(_) => raised += 1,
+                }
+            }
+        }
+    }
+    eprintln!("{functions} functions, {methods} methods, {finished} finished, {raised} raised");
+    assert!(
+        functions > 300 && methods > 300,
+        "{functions} functions, {methods} methods compiled"
+    );
+    assert!(
+        finished > 1000 && raised > 100,
+        "{finished} finished, {raised} raised"
+    );
+}
+
+/// A kernel that gives up has written to the caller's arrays: it must put back
+/// every cell, few or many, and an array that came in twice.
+#[test]
+fn a_declined_call_leaves_the_arrays_as_they_were() {
+    let program = parse(
+        "def f(xs: Int[], ys: Int[], turns: Int, big: Int) -> Int\n  for turn in 0...turns\n    \
+         for i in 0...xs.length\n      xs[i] = turn * i\n      ys[0] += 1\n    end\n  end\n  \
+         big + 1\nend\n",
+    );
+    let (_set, k) = kernels(&program, &["f"]);
+    for len in [1, 5, 40, 1000] {
+        for turns in [1, 3] {
+            for shared in [false, true] {
+                let cells = || (0..len).map(|i| Value::Int(i * 3));
+                let xs = array(cells());
+                let ys = if shared { xs.clone() } else { array(cells()) };
+                let args = [xs, ys, Value::Int(turns), Value::Int(i64::MAX)];
+                assert_eq!(call(&k[0], &args), None);
+                let before = array(cells());
+                assert!(
+                    same_arrays(&args[..2], &[before.clone(), before]),
+                    "{len} cells, {turns} turns, shared: {shared}"
+                );
+                let fine = [
+                    args[0].clone(),
+                    args[1].clone(),
+                    Value::Int(turns),
+                    Value::Int(1),
+                ];
+                assert_eq!(call(&k[0], &fine), Some(Value::Int(2)));
+            }
+        }
+    }
+}
+
+/// A kernel answers without opening a frame: whoever calls the function from
+/// Rust takes that value instead of running a frame that is not there.
+#[test]
+fn a_direct_call_takes_the_value_a_kernel_left() {
+    let program = parse("def twice(n: Int) -> Int\n  n * 2\nend\n");
+    let set = analyze_and_compile(&program, &|_| false).expect("a kernel");
+    let module = crate::vm::Compiler::compile_with_kernels(&program, Some(set)).expect("compile");
+    let mut vm = crate::vm::Vm::new();
+    vm.execute(&module.main).expect("define");
+    let twice = vm.globals.get("twice").cloned().expect("defined");
+    let span = crate::span::Span::default();
+    let several = vm.call_value_direct(twice.clone(), &[Value::Int(21)], span);
+    assert_eq!(several.expect("a value"), Value::Int(42));
+    let one = vm.call_value_direct_one(twice, Value::Int(4), span);
+    assert_eq!(one.expect("a value"), Value::Int(8));
 }

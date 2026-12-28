@@ -937,7 +937,7 @@ impl Vm {
     /// metadata, translated fields staged per locale) or a class with `const`
     /// fields. A plain object pays one memoized flag read and a length check.
     #[inline]
-    fn has_checked_writes(class: &Class) -> bool {
+    pub(crate) fn has_checked_writes(class: &Class) -> bool {
         class.is_model_subclass() || !class.const_fields.borrow().is_empty()
     }
 
@@ -2420,6 +2420,9 @@ impl Vm {
                     // backward jump, so this is where it stops.
                     if crate::interpreter::deadline::expired() {
                         break Some(op);
+                    }
+                    if method.proto.kernel.is_some() && self.try_method_kernel(&method, argc) {
+                        continue;
                     }
                     enter_closure!(method, argc, argc, Some(defining));
                 }
