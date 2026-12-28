@@ -9,7 +9,9 @@ publish = false
 [workspace]
 
 [dependencies]
-askama = "0.16"
+# Without `config`: there is no askama.toml, and it brings `basic-toml`, which is
+# no longer maintained (RUSTSEC-2026-0374).
+askama = { version = "0.16", default-features = false, features = ["derive", "std", "urlencode"] }
 axum = "0.8"
 rand = "0.10"
 sea-orm = { version = "2", default-features = false, features = ["macros", "runtime-tokio", "sqlx-postgres"] }
