@@ -2,7 +2,11 @@
 
 ## [Unreleased]
 
-The documentation says when fewer network threads shorten the slowest requests.
+A build with the desktop window takes the fix of an advisory in `zbus`, and the documentation says when fewer network threads shorten the slowest requests.
+
+### Security
+
+- **`zbus` 5.19.1** ([RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724.html)). A message with an unknown header field could cut the program off from D-Bus. Only a build with the `eui-desktop` feature uses it, for screen readers on Linux: the published binaries do not contain it. [EUI window](https://soli.solisoft.net/docs/development-tools/desktop#eui-window)
 
 ### Documentation
 
