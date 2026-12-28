@@ -18,7 +18,11 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-400 text-sm leading-relaxed mb-8">No unreleased changes.</p>
+        <p class="text-gray-300 leading-relaxed mb-6">An application can call functions compiled by Zeus, a sibling of Soli for loops over large arrays, parsers and codecs.</p>
+        <h3 id="unreleased-features" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Features</h3>
+        <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white"><code>Zeus.load</code> calls functions compiled by Zeus.</strong> <code>stats = Zeus.load("stats")</code> opens <code>native/libstats.so</code> and gives a class with one method for each exported function: <code>stats.summary(samples, out)</code>. Numbers, booleans, strings and arrays of numbers cross; the arrays a function may change are copied back. A bad index, a division by zero or an overflow in the library raises in Soli, with its place in the Zeus source. Linux and macOS. <a class="text-cyan-400" href="/docs/language/zeus#loading">Zeus libraries</a></li>
+        </ul>
     </section>
 
     <section id="v3-11-4" class="mb-16 scroll-mt-24">

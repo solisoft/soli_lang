@@ -3314,6 +3314,22 @@ impl TypeEnvironment {
         }
         self.classes.insert("Updater".to_string(), updater_class);
 
+        // Zeus class — Zeus.load(name) -> a class whose static methods are the
+        // functions of a compiled library, known only once it is loaded.
+        let mut zeus_class = ClassType::new("Zeus".to_string());
+        zeus_class.methods.insert(
+            "load".to_string(),
+            MethodInfo {
+                name: "load".to_string(),
+                params: vec![("name".to_string(), Type::String)],
+                return_type: Type::Any,
+                is_private: false,
+                is_protected: false,
+                is_static: true,
+            },
+        );
+        self.classes.insert("Zeus".to_string(), zeus_class);
+
         // AppLinks class — AppLinks.android/apple/android_origin(...) -> String (the
         // association-file JSON).
         let mut app_links_class = ClassType::new("AppLinks".to_string());

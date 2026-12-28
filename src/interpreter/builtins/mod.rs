@@ -359,6 +359,7 @@ pub mod x509;
 #[cfg(feature = "pdf")]
 pub mod x509_issue;
 pub mod xml;
+pub mod zeus;
 #[cfg(feature = "office")]
 pub mod zip_archive;
 
@@ -1486,10 +1487,15 @@ pub(crate) fn register_gated(env: &mut Environment, which: Gated<'_>) {
     if which.wants(69, &["Paseto"]) {
         register_disabled_feature_class(env, "Paseto", "paseto");
     }
+
+    // Zeus.load: functions compiled by Zeus.
+    if which.wants(70, &["Zeus"]) {
+        zeus::register_zeus_class(env);
+    }
 }
 
 /// How many modules [`register_gated`] numbers.
-pub(crate) const GATED_MODULES: u16 = 70;
+pub(crate) const GATED_MODULES: u16 = 71;
 
 /// `ValueObject`: the base class of value objects — compared by value, frozen
 /// once constructed, checked against their invariants (see

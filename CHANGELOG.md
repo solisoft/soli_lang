@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+An application can call functions compiled by Zeus, a sibling of Soli for loops over large arrays, parsers and codecs.
+
+### Features
+
+- **`Zeus.load` calls functions compiled by Zeus.** `stats = Zeus.load("stats")` opens `native/libstats.so` and gives a class with one method for each exported function: `stats.summary(samples, out)`. Numbers, booleans, strings and arrays of numbers cross; the arrays a function may change are copied back. A bad index, a division by zero or an overflow in the library raises in Soli, with its place in the Zeus source. Linux and macOS. [Zeus libraries](https://soli.solisoft.net/docs/language/zeus#loading)
+
 ## [3.11.4] - 2026-12-28
 
 Five places where Soli gave a wrong value without an error now give the right one, `soli lint` and `soli check` read an application once instead of once per file, and a script's loops over arrays and the methods of its classes can run as machine code. An app that had worked around one of these values should read the fixes below.

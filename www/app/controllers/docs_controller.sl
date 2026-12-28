@@ -627,6 +627,11 @@ def language_native_kernels
   render_docs("docs/language/native-kernels", "Native Kernels", "language", "native_kernels")
 end
 
+# GET /docs/language/zeus
+def language_zeus
+  render_docs("docs/language/zeus", "Zeus Libraries", "language", "zeus")
+end
+
 # ============================================================================
 # Builtins Reference
 # ============================================================================

@@ -39,6 +39,7 @@ const BLOCKED_CLASSES: &[(&str, &str)] = &[
     ("Spreadsheet", "spreadsheet file I/O"),
     ("System", "OS command execution"),
     ("Updater", "binary self-update"),
+    ("Zeus", "native code loading"),
     ("HTTP", "outbound HTTP network access"),
     ("TCP", "raw TCP socket access"),
     ("SOAP", "outbound SOAP network access"),
