@@ -25,27 +25,49 @@ use cranelift_frontend::{FunctionBuilder, Variable};
 use cranelift_jit::JITModule;
 use cranelift_module::{FuncId, Module};
 
-use super::ir::{ArithOp, CmpKind, CmpOp, KExpr, KFunc, KStmt, Ty};
-use super::Decline;
+use super::ir::{ArithOp, CmpKind, CmpOp, KExpr, KFunc, KIter, KStmt, Ty};
+use super::{Decline, Limits};
 
 /// Byte offsets inside `KernelCtx` (see `super::jit::KernelCtx`).
 pub const CTX_STATUS: i32 = 0;
 pub const CTX_REASON: i32 = 4;
+
+/// Byte offsets inside `ArrayRec` (see `super::jit::ArrayRec`).
+pub const REC_CELLS: i32 = 0;
+pub const REC_LEN: i32 = 8;
+pub const REC_JOURNAL: i32 = 16;
 
 pub fn clif_type(ty: Ty) -> types::Type {
     match ty {
         Ty::Int => types::I64,
         Ty::Float => types::F64,
         Ty::Bool => types::I8,
+        // The address of an `ArrayRec`. The tier runs on 64-bit hosts only
+        // (`jit::compile` refuses the others).
+        Ty::IntArray | Ty::FloatArray | Ty::BoolArray => types::I64,
     }
 }
 
-/// `k(ctx, depth, params…) -> ret`.
+/// Memory nothing writes while a kernel runs and that is always there to
+/// read: an array's address and length, the handle a field holds. Its loads
+/// may leave a loop.
+///
+/// Not for a cell, not even its tag: moved above the bounds check, the load
+/// would read outside the array.
+fn constant_memory() -> MemFlagsData {
+    MemFlagsData::trusted().with_readonly().with_can_move()
+}
+
+/// `k(ctx, depth, params…) -> ret`, with the receiver's fields before the
+/// parameters of a method.
 pub fn kernel_signature(module: &JITModule, func: &KFunc) -> Signature {
     let ptr = module.target_config().pointer_type();
     let mut sig = module.make_signature();
     sig.params.push(AbiParam::new(ptr));
     sig.params.push(AbiParam::new(types::I64));
+    if func.class.is_some() {
+        sig.params.push(AbiParam::new(ptr));
+    }
     for ty in &func.params {
         sig.params.push(AbiParam::new(clif_type(*ty)));
     }
@@ -57,13 +79,22 @@ pub fn kernel_signature(module: &JITModule, func: &KFunc) -> Signature {
 /// callers. fib is 17; a loop with a few statements is about 40.
 const INLINE_BUDGET: usize = 48;
 
+/// The Rust functions generated code calls.
+#[derive(Clone, Copy)]
+pub struct Helpers {
+    /// `fmod(a, b)`.
+    pub fmod: FuncId,
+    /// `journal(rec, index)`: remember a cell before its first write.
+    pub journal: FuncId,
+}
+
 pub struct Lowerer<'a, 'b> {
     pub builder: FunctionBuilder<'b>,
     pub module: &'a mut JITModule,
     pub funcs: &'a [KFunc],
     pub func_ids: &'a [FuncId],
-    pub fmod: FuncId,
-    pub max_depth: i64,
+    pub helpers: Helpers,
+    pub limits: Limits,
     /// The function whose body is being emitted: the kernel itself, or the
     /// callee being inlined into it.
     func: &'a KFunc,
@@ -73,7 +104,10 @@ pub struct Lowerer<'a, 'b> {
     vars: Vec<Variable>,
     ctx: Value,
     depth: Value,
-    loop_exits: Vec<Block>,
+    /// The receiver's fields, one 8-byte slot each, in a method.
+    this: Option<Value>,
+    /// Around the code being emitted: where `break` goes, and `next`.
+    loops: Vec<(Block, Block)>,
     bail_blocks: HashMap<Decline, Block>,
     propagate: Option<Block>,
     terminated: bool,
@@ -88,8 +122,8 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         module: &'a mut JITModule,
         funcs: &'a [KFunc],
         func_ids: &'a [FuncId],
-        fmod: FuncId,
-        max_depth: i64,
+        helpers: Helpers,
+        limits: Limits,
         func: &'a KFunc,
     ) -> Self {
         Self {
@@ -97,14 +131,15 @@ impl<'a, 'b> Lowerer<'a, 'b> {
             module,
             funcs,
             func_ids,
-            fmod,
-            max_depth,
+            helpers,
+            limits,
             func,
             out_ret: func.ret,
             vars: Vec::new(),
             ctx: Value::from_u32(0),
             depth: Value::from_u32(0),
-            loop_exits: Vec::new(),
+            this: None,
+            loops: Vec::new(),
             bail_blocks: HashMap::new(),
             propagate: None,
             terminated: false,
@@ -120,12 +155,18 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         let params = self.builder.block_params(entry).to_vec();
         self.ctx = params[0];
         self.depth = params[1];
+        let first_param = if self.func.class.is_some() {
+            self.this = Some(params[2]);
+            3
+        } else {
+            2
+        };
 
         for ty in &self.func.slots {
             let var = self.builder.declare_var(clif_type(*ty));
             self.vars.push(var);
         }
-        for (i, value) in params[2..].iter().enumerate() {
+        for (i, value) in params[first_param..].iter().enumerate() {
             self.builder.def_var(self.vars[i], *value);
         }
 
@@ -134,7 +175,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         let too_deep = self.builder.ins().icmp_imm_s(
             IntCC::SignedGreaterThanOrEqual,
             self.depth,
-            self.max_depth,
+            self.limits.max_depth,
         );
         self.bail_if(too_deep, Decline::Depth);
 
@@ -167,6 +208,9 @@ impl<'a, 'b> Lowerer<'a, 'b> {
             Ty::Int => self.builder.ins().iconst(types::I64, 0),
             Ty::Float => self.builder.ins().f64const(0.0),
             Ty::Bool => self.builder.ins().iconst(types::I8, 0),
+            Ty::IntArray | Ty::FloatArray | Ty::BoolArray => {
+                self.builder.ins().iconst(types::I64, 0)
+            }
         }
     }
 
@@ -355,26 +399,271 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                 let c = self.cond(cond);
                 self.builder.ins().brif(c, body_block, &[], exit, &[]);
                 self.start_block(body_block);
-                self.loop_exits.push(exit);
+                self.loops.push((exit, header));
                 self.stmts(body);
-                self.loop_exits.pop();
+                self.loops.pop();
                 if !self.terminated {
                     self.builder.ins().jump(header, &[]);
                 }
                 self.start_block(exit);
             }
-            KStmt::Break => {
-                let exit = *self
-                    .loop_exits
+            KStmt::For {
+                slot,
+                index_slot,
+                iter,
+                body,
+                block,
+            } => {
+                self.walk(iter, *slot, *index_slot, *block, |this, exit, next| {
+                    this.loops.push((exit, next));
+                    this.stmts(body);
+                    this.loops.pop();
+                    if !this.terminated {
+                        this.builder.ins().jump(next, &[]);
+                    }
+                });
+            }
+            KStmt::Break | KStmt::Next => {
+                let (exit, next) = *self
+                    .loops
                     .last()
-                    .expect("eligibility only accepts `break` inside a loop");
-                self.builder.ins().jump(exit, &[]);
+                    .expect("eligibility only accepts `break` and `next` inside a loop");
+                let target = if matches!(stmt, KStmt::Break) {
+                    exit
+                } else {
+                    next
+                };
+                self.builder.ins().jump(target, &[]);
                 self.dead_end();
             }
             KStmt::Return(e) => {
                 let v = self.value(e);
                 self.emit_return(v);
             }
+        }
+    }
+
+    /// A loop over `iter`, its variables set at the start of each turn. `body`
+    /// emits one turn and leaves through the two blocks it is given: out of
+    /// the loop, or on to the next turn.
+    fn walk(
+        &mut self,
+        iter: &KIter,
+        slot: u32,
+        index_slot: Option<u32>,
+        block: bool,
+        body: impl FnOnce(&mut Self, Block, Block),
+    ) {
+        let (from, to, array) = match iter {
+            KIter::Range {
+                from,
+                to,
+                exclusive,
+            } => {
+                let from = self.value(from);
+                let mut to = self.value(to);
+                if !*exclusive {
+                    // The engine refuses `..` up to the largest Int: nothing
+                    // comes after it.
+                    let largest = self.builder.ins().icmp_imm_s(IntCC::Equal, to, i64::MAX);
+                    self.bail_if(largest, Decline::RangeLength);
+                    to = self.builder.ins().iadd_imm_s(to, 1);
+                }
+                (from, to, None)
+            }
+            KIter::Array(array) => {
+                let ty = array.typed().cell().expect("eligibility: a loop's array");
+                let rec = self.value(array);
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                (zero, self.length(rec), Some((rec, ty)))
+            }
+        };
+        let counter = self.builder.declare_var(types::I64);
+        self.builder.def_var(counter, from);
+        let first = self.builder.create_block();
+        let turn = self.builder.create_block();
+        let next = self.builder.create_block();
+        let exit = self.builder.create_block();
+        let any = self.builder.ins().icmp(IntCC::SignedLessThan, from, to);
+        self.builder.ins().brif(any, first, &[], exit, &[]);
+
+        self.start_block(first);
+        let outer_depth = self.depth;
+        if block {
+            // The engine runs a block in a frame of its own, and first makes
+            // the range it is called on.
+            if array.is_none() {
+                let span = self.builder.ins().isub(to, from);
+                let max_range = self.limits.max_range;
+                let too_long = self.builder.ins().icmp_imm_u(
+                    IntCC::UnsignedGreaterThanOrEqual,
+                    span,
+                    max_range,
+                );
+                self.bail_if(too_long, Decline::RangeLength);
+            }
+            self.enter_block();
+        }
+        self.builder.ins().jump(turn, &[]);
+
+        self.start_block(turn);
+        let at = self.builder.use_var(counter);
+        let element = match array {
+            Some((rec, ty)) => {
+                let cell = self.cell_address(rec, at, ty);
+                self.load_cell(cell, ty)
+            }
+            None => at,
+        };
+        self.builder.def_var(self.vars[slot as usize], element);
+        if let Some(index_slot) = index_slot {
+            self.builder.def_var(self.vars[index_slot as usize], at);
+        }
+        body(self, exit, next);
+
+        self.start_block(next);
+        let at = self.builder.use_var(counter);
+        let stepped = self.builder.ins().iadd_imm_s(at, 1);
+        self.builder.def_var(counter, stepped);
+        let more = self.builder.ins().icmp(IntCC::SignedLessThan, stepped, to);
+        self.builder.ins().brif(more, turn, &[], exit, &[]);
+        self.depth = outer_depth;
+        self.start_block(exit);
+    }
+
+    /// Count the frame a block runs in, as the engine does.
+    fn enter_block(&mut self) {
+        self.depth = self.builder.ins().iadd_imm_s(self.depth, 1);
+        let too_deep = self.builder.ins().icmp_imm_s(
+            IntCC::SignedGreaterThanOrEqual,
+            self.depth,
+            self.limits.max_depth,
+        );
+        self.bail_if(too_deep, Decline::Depth);
+    }
+
+    // ---- arrays and fields -------------------------------------------------
+
+    fn length(&mut self, rec: Value) -> Value {
+        self.builder
+            .ins()
+            .load(types::I64, constant_memory(), rec, REC_LEN)
+    }
+
+    /// The place in the array of the index `i`, which counts from the end when
+    /// it is negative. Outside the array the engine raises.
+    fn place(&mut self, rec: Value, index: &KExpr, i: Value) -> Value {
+        let len = self.length(rec);
+        let place = if never_negative(index) {
+            i
+        } else {
+            let negative = self.builder.ins().icmp_imm_s(IntCC::SignedLessThan, i, 0);
+            let from_end = self.builder.ins().iadd(i, len);
+            self.builder.ins().select(negative, from_end, i)
+        };
+        let outside = self
+            .builder
+            .ins()
+            .icmp(IntCC::UnsignedGreaterThanOrEqual, place, len);
+        self.bail_if(outside, Decline::Bounds);
+        place
+    }
+
+    /// The address of the cell at `place`, once its tag says it holds a `ty`:
+    /// the annotation of an array promises nothing about its cells.
+    fn cell_address(&mut self, rec: Value, place: Value, ty: Ty) -> Value {
+        let layout = self.limits.cells;
+        let cells = self
+            .builder
+            .ins()
+            .load(types::I64, constant_memory(), rec, REC_CELLS);
+        let offset = self.builder.ins().imul_imm_s(place, layout.stride as i64);
+        let cell = self.builder.ins().iadd(cells, offset);
+        let tag =
+            self.builder
+                .ins()
+                .load(types::I8, MemFlagsData::trusted(), cell, layout.tag as i32);
+        let other =
+            self.builder
+                .ins()
+                .icmp_imm_u(IntCC::NotEqual, tag, layout.payload(ty).tag as i64);
+        self.bail_if(other, Decline::Cell);
+        cell
+    }
+
+    fn load_cell(&mut self, cell: Value, ty: Ty) -> Value {
+        let offset = self.limits.cells.payload(ty).offset as i32;
+        self.builder
+            .ins()
+            .load(clif_type(ty), MemFlagsData::trusted(), cell, offset)
+    }
+
+    /// Write a cell whose tag is already `ty`'s. The first writes of a call
+    /// are journaled, so that a decline can take them back.
+    fn store_cell(&mut self, rec: Value, place: Value, cell: Value, value: Value, ty: Ty) {
+        let journaling =
+            self.builder
+                .ins()
+                .load(types::I64, MemFlagsData::trusted(), rec, REC_JOURNAL);
+        let journal = self.builder.create_block();
+        let store = self.builder.create_block();
+        self.builder.set_cold_block(journal);
+        self.builder
+            .ins()
+            .brif(journaling, journal, &[], store, &[]);
+        self.start_block(journal);
+        let fref = self
+            .module
+            .declare_func_in_func(self.helpers.journal, self.builder.func);
+        self.builder.ins().call(fref, &[rec, place]);
+        self.builder.ins().jump(store, &[]);
+        self.start_block(store);
+        let offset = self.limits.cells.payload(ty).offset as i32;
+        self.builder
+            .ins()
+            .store(MemFlagsData::trusted(), value, cell, offset);
+    }
+
+    fn field(&mut self, field: u32, ty: Ty) -> Value {
+        let this = self.this.expect("eligibility: a field only in a method");
+        let offset = field as i32 * 8;
+        match ty {
+            Ty::Int | Ty::Float => {
+                self.builder
+                    .ins()
+                    .load(clif_type(ty), MemFlagsData::trusted(), this, offset)
+            }
+            Ty::Bool => {
+                let wide =
+                    self.builder
+                        .ins()
+                        .load(types::I64, MemFlagsData::trusted(), this, offset);
+                self.builder.ins().ireduce(types::I8, wide)
+            }
+            Ty::IntArray | Ty::FloatArray | Ty::BoolArray => {
+                self.builder
+                    .ins()
+                    .load(types::I64, constant_memory(), this, offset)
+            }
+        }
+    }
+
+    fn set_field(&mut self, field: u32, value: Value, ty: Ty) {
+        let this = self.this.expect("eligibility: a field only in a method");
+        let stored = if ty == Ty::Bool {
+            self.builder.ins().uextend(types::I64, value)
+        } else {
+            value
+        };
+        self.builder
+            .ins()
+            .store(MemFlagsData::trusted(), stored, this, field as i32 * 8);
+    }
+
+    fn arith(&mut self, op: ArithOp, l: Value, r: Value, right: &KExpr, ty: Ty) -> Value {
+        match ty {
+            Ty::Int => self.int_arith(op, l, r, right),
+            _ => self.float_arith(op, l, r),
         }
     }
 
@@ -420,6 +709,10 @@ impl<'a, 'b> Lowerer<'a, 'b> {
             Ty::Bool => v,
             // Every number is truthy, 0, 0.0 and NaN included.
             Ty::Int | Ty::Float => self.builder.ins().iconst(types::I8, 1),
+            // So is every array.
+            Ty::IntArray | Ty::FloatArray | Ty::BoolArray => {
+                self.builder.ins().iconst(types::I8, 1)
+            }
         }
     }
 
@@ -427,7 +720,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         match ty {
             Ty::Float => v,
             Ty::Int => self.builder.ins().fcvt_from_sint(types::F64, v),
-            Ty::Bool => unreachable!("eligibility refuses arithmetic on Bool"),
+            _ => unreachable!("eligibility refuses arithmetic on {}", ty.name()),
         }
     }
 
@@ -485,7 +778,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                 let l = self.value(left);
                 let r = self.value(right);
                 match ty {
-                    Ty::Int => self.int_arith(*op, l, r),
+                    Ty::Int => self.int_arith(*op, l, r, right),
                     _ => {
                         let l = self.as_float(l, lt);
                         let r = self.as_float(r, rt);
@@ -579,6 +872,9 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                 call_args.push(self.ctx);
                 let next_depth = self.builder.ins().iadd_imm_s(self.depth, 1);
                 call_args.push(next_depth);
+                if self.funcs[*kernel as usize].class.is_some() {
+                    call_args.push(self.this.expect("eligibility: a method calls a method"));
+                }
                 for arg in args {
                     let v = self.value(arg);
                     call_args.push(v);
@@ -599,7 +895,120 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                 self.start_block(next);
                 result
             }
+            KExpr::Field(field, ty) => self.field(*field, *ty),
+            KExpr::SetField(field, value, ty) => {
+                let v = self.value(value);
+                self.set_field(*field, v, *ty);
+                v
+            }
+            KExpr::Length(array) => {
+                let rec = self.value(array);
+                self.length(rec)
+            }
+            KExpr::Index { array, index, ty } => {
+                let rec = self.value(array);
+                let i = self.value(index);
+                let place = self.place(rec, index, i);
+                let cell = self.cell_address(rec, place, *ty);
+                self.load_cell(cell, *ty)
+            }
+            KExpr::SetIndex {
+                array,
+                index,
+                value,
+                ty,
+            } => {
+                let rec = self.value(array);
+                let i = self.value(index);
+                let v = self.value(value);
+                let place = self.place(rec, index, i);
+                let cell = self.cell_address(rec, place, *ty);
+                self.store_cell(rec, place, cell, v, *ty);
+                v
+            }
+            KExpr::UpdateIndex {
+                array,
+                index,
+                op,
+                value,
+                ty,
+            } => {
+                let rec = self.value(array);
+                let i = self.value(index);
+                let place = self.place(rec, index, i);
+                let cell = self.cell_address(rec, place, *ty);
+                let current = self.load_cell(cell, *ty);
+                let v = self.value(value);
+                let v = match ty {
+                    Ty::Float => self.as_float(v, value.typed()),
+                    _ => v,
+                };
+                let updated = self.arith(*op, current, v, value, *ty);
+                self.store_cell(rec, place, cell, updated, *ty);
+                updated
+            }
+            KExpr::IndexOf { array, value, ty } => self.index_of(array, value, *ty),
+            KExpr::AnyAll {
+                slot,
+                iter,
+                body,
+                cond,
+                all,
+            } => {
+                let result = self.builder.declare_var(types::I8);
+                let undecided = self.builder.ins().iconst(types::I8, *all as i64);
+                self.builder.def_var(result, undecided);
+                self.walk(iter, *slot, None, true, |this, exit, next| {
+                    this.stmts(body);
+                    let c = this.cond(cond);
+                    let decided = this.builder.create_block();
+                    if *all {
+                        this.builder.ins().brif(c, next, &[], decided, &[]);
+                    } else {
+                        this.builder.ins().brif(c, decided, &[], next, &[]);
+                    }
+                    this.start_block(decided);
+                    let answer = this.builder.ins().iconst(types::I8, !*all as i64);
+                    this.builder.def_var(result, answer);
+                    this.builder.ins().jump(exit, &[]);
+                });
+                self.builder.use_var(result)
+            }
         }
+    }
+
+    /// `xs.index_of(value)`: a loop that stops at the first equal cell.
+    fn index_of(&mut self, array: &KExpr, value: &KExpr, ty: Ty) -> Value {
+        let rec = self.value(array);
+        let wanted = self.value(value);
+        let len = self.length(rec);
+        let result = self.builder.declare_var(types::I64);
+        let at = self.builder.declare_var(types::I64);
+        let absent = self.builder.ins().iconst(types::I64, -1);
+        self.builder.def_var(result, absent);
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        self.builder.def_var(at, zero);
+        let turn = self.builder.create_block();
+        let next = self.builder.create_block();
+        let found = self.builder.create_block();
+        let exit = self.builder.create_block();
+        self.builder.ins().brif(len, turn, &[], exit, &[]);
+        self.start_block(turn);
+        let place = self.builder.use_var(at);
+        let cell = self.cell_address(rec, place, ty);
+        let held = self.load_cell(cell, ty);
+        let equal = self.builder.ins().icmp(IntCC::Equal, held, wanted);
+        self.builder.ins().brif(equal, found, &[], next, &[]);
+        self.start_block(next);
+        let stepped = self.builder.ins().iadd_imm_s(place, 1);
+        self.builder.def_var(at, stepped);
+        let more = self.builder.ins().icmp(IntCC::SignedLessThan, stepped, len);
+        self.builder.ins().brif(more, turn, &[], exit, &[]);
+        self.start_block(found);
+        self.builder.def_var(result, place);
+        self.builder.ins().jump(exit, &[]);
+        self.start_block(exit);
+        self.builder.use_var(result)
     }
 
     /// Emit a call to a small kernel as a copy of its body: no call, no
@@ -620,7 +1029,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         let too_deep = self.builder.ins().icmp_imm_s(
             IntCC::SignedGreaterThanOrEqual,
             callee_depth,
-            self.max_depth,
+            self.limits.max_depth,
         );
         self.bail_if(too_deep, Decline::Depth);
 
@@ -637,7 +1046,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
 
         let caller_vars = std::mem::replace(&mut self.vars, callee_vars);
         let caller_depth = std::mem::replace(&mut self.depth, callee_depth);
-        let caller_loops = std::mem::take(&mut self.loop_exits);
+        let caller_loops = std::mem::take(&mut self.loops);
         let caller_func = std::mem::replace(&mut self.func, callee);
         self.inline_ret = Some((cont, result));
 
@@ -648,14 +1057,14 @@ impl<'a, 'b> Lowerer<'a, 'b> {
 
         self.inline_ret = None;
         self.func = caller_func;
-        self.loop_exits = caller_loops;
+        self.loops = caller_loops;
         self.depth = caller_depth;
         self.vars = caller_vars;
         self.start_block(cont);
         self.builder.use_var(result)
     }
 
-    fn int_arith(&mut self, op: ArithOp, l: Value, r: Value) -> Value {
+    fn int_arith(&mut self, op: ArithOp, l: Value, r: Value, right: &KExpr) -> Value {
         match op {
             ArithOp::Add | ArithOp::Sub | ArithOp::Mul => {
                 let (value, overflow) = match op {
@@ -667,14 +1076,10 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                 value
             }
             ArithOp::Div | ArithOp::Rem => {
-                // Checked before the instruction: Cranelift's own `sdiv`
-                // traps (a signal, not an error) on both.
-                let zero = self.builder.ins().icmp_imm_s(IntCC::Equal, r, 0);
-                self.bail_if(zero, Decline::DivisionByZero);
-                let is_min = self.builder.ins().icmp_imm_s(IntCC::Equal, l, i64::MIN);
-                let is_minus_one = self.builder.ins().icmp_imm_s(IntCC::Equal, r, -1);
-                let both = self.builder.ins().band(is_min, is_minus_one);
-                self.bail_if(both, Decline::Overflow);
+                // A literal divisor that is neither 0 nor -1 cannot fail.
+                if !matches!(right, KExpr::Int(n) if *n != 0 && *n != -1) {
+                    self.check_divisor(l, r);
+                }
                 if op == ArithOp::Div {
                     self.builder.ins().sdiv(l, r)
                 } else {
@@ -682,6 +1087,17 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                 }
             }
         }
+    }
+
+    /// Checked before the instruction: Cranelift's own `sdiv` traps (a signal,
+    /// not an error) on a zero divisor and on `i64::MIN / -1`.
+    fn check_divisor(&mut self, l: Value, r: Value) {
+        let zero = self.builder.ins().icmp_imm_s(IntCC::Equal, r, 0);
+        self.bail_if(zero, Decline::DivisionByZero);
+        let is_min = self.builder.ins().icmp_imm_s(IntCC::Equal, l, i64::MIN);
+        let is_minus_one = self.builder.ins().icmp_imm_s(IntCC::Equal, r, -1);
+        let both = self.builder.ins().band(is_min, is_minus_one);
+        self.bail_if(both, Decline::Overflow);
     }
 
     fn float_arith(&mut self, op: ArithOp, l: Value, r: Value) -> Value {
@@ -700,7 +1116,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
             ArithOp::Rem => {
                 let fref = self
                     .module
-                    .declare_func_in_func(self.fmod, self.builder.func);
+                    .declare_func_in_func(self.helpers.fmod, self.builder.func);
                 let call = self.builder.ins().call(fref, &[l, r]);
                 self.builder.inst_results(call)[0]
             }
@@ -749,13 +1165,44 @@ fn stmt_size(stmt: &KStmt) -> usize {
             ..
         } => expr_size(cond) + body_size(then) + body_size(otherwise),
         KStmt::While { cond, body } => expr_size(cond) + body_size(body),
-        KStmt::Break => 0,
+        KStmt::For { iter, body, .. } => iter_size(iter) + body_size(body),
+        KStmt::Break | KStmt::Next => 0,
     }
+}
+
+fn iter_size(iter: &KIter) -> usize {
+    match iter {
+        KIter::Range { from, to, .. } => expr_size(from) + expr_size(to),
+        KIter::Array(array) => expr_size(array),
+    }
+}
+
+/// Whether an index is known not to count from the end.
+fn never_negative(e: &KExpr) -> bool {
+    matches!(e, KExpr::Int(n) if *n >= 0)
 }
 
 fn expr_size(e: &KExpr) -> usize {
     1 + match e {
-        KExpr::Int(_) | KExpr::Float(_) | KExpr::Bool(_) | KExpr::Local(..) => 0,
+        KExpr::Int(_) | KExpr::Float(_) | KExpr::Bool(_) | KExpr::Local(..) | KExpr::Field(..) => 0,
+        KExpr::SetField(_, value, _) | KExpr::Length(value) => expr_size(value),
+        KExpr::Index { array, index, .. } => expr_size(array) + expr_size(index),
+        KExpr::SetIndex {
+            array,
+            index,
+            value,
+            ..
+        }
+        | KExpr::UpdateIndex {
+            array,
+            index,
+            value,
+            ..
+        } => expr_size(array) + expr_size(index) + expr_size(value),
+        KExpr::IndexOf { array, value, .. } => expr_size(array) + expr_size(value),
+        KExpr::AnyAll {
+            iter, body, cond, ..
+        } => iter_size(iter) + body_size(body) + expr_size(cond),
         KExpr::Arith { left, right, .. }
         | KExpr::Cmp { left, right, .. }
         | KExpr::And(left, right, _)

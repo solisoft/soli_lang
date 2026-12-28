@@ -91,7 +91,7 @@ Scripts have no filesystem jail. `soli serve` turns on `File` / `Image` jails un
 4. [Serve — HTTP workers, CSRF, boot](/docs/internals/serve)
 5. [Database adapters](/docs/internals/database)
 6. [Rust API catalog — types and methods](/docs/internals/rust-api)
-7. [Native kernels — typed numeric functions as Cranelift machine code](/docs/internals/native)
+7. [Native kernels — typed numeric functions and methods as Cranelift machine code](/docs/internals/native)
 
 ## How to add something (junior checklist)
 
@@ -112,7 +112,7 @@ Scripts have no filesystem jail. `soli serve` turns on `File` / `Image` jails un
 | `module` | `import`, packages, deploy tarball, preview envs |
 | `interpreter` | Tree-walk engine + all builtins |
 | `vm` | Compiler + stack VM |
-| `native` | Cranelift kernels for typed numeric top-level functions (feature `native`) |
+| `native` | Cranelift kernels for typed numeric functions and methods (feature `native`) |
 | `compiled_cache` | Cache compiled bytecode by source |
 | `serve` | HTTP server, MVC load, CSRF, static/file mode |
 | `template` | `.html.slv` / ERB renderer |

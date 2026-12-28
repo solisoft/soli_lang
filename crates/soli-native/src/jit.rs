@@ -13,8 +13,11 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{default_libcall_names, FuncId, Linkage, Module};
 
+use std::mem::MaybeUninit;
+
 use super::ir::{KFunc, Ty};
-use super::lower::{kernel_signature, Lowerer};
+use super::lower::{kernel_signature, Helpers, Lowerer};
+use super::Limits;
 
 /// What a kernel reports besides its value. Generated code writes it through
 /// the pointer each kernel receives first; `lower::CTX_STATUS` and
@@ -28,9 +31,113 @@ pub struct KernelCtx {
     pub reason: u32,
 }
 
-/// `t(ctx, depth, args, out)`: loads the arguments from `args` (one 8-byte
-/// slot each), calls the kernel, and stores its value at `out`.
-pub type Entry = unsafe extern "C" fn(*mut KernelCtx, i64, *const u64, *mut u64);
+/// `t(ctx, depth, fields, args, out)`: loads the arguments from `args` (one
+/// 8-byte slot each), calls the kernel, and stores its value at `out`.
+/// `fields` is the receiver's fields, null for a function.
+pub type Entry = unsafe extern "C" fn(*mut KernelCtx, i64, *mut u64, *const u64, *mut u64);
+
+/// An array lent to a kernel. Generated code holds its address and reads the
+/// first three fields at `lower::REC_CELLS`, `REC_LEN` and `REC_JOURNAL`.
+///
+/// A kernel writes the caller's cells in place, and still leaves no trace when
+/// it declines: each write is journaled first, until the journal would cost
+/// more than a copy of the array as it was; from then on writes are free. So
+/// what a call spends on undoing follows what it writes, not the array's size.
+#[repr(C)]
+pub struct ArrayRec {
+    cells: *mut MaybeUninit<u8>,
+    len: i64,
+    /// Not 0 while writes must be journaled.
+    journal: i64,
+    stride: usize,
+    /// The places written, in order, and the bytes each cell had.
+    places: Vec<usize>,
+    bytes: Vec<MaybeUninit<u8>>,
+    /// Whether `bytes` is the whole array as the call found it, rather than
+    /// the cells of `places`.
+    copied: bool,
+}
+
+impl ArrayRec {
+    /// # Safety
+    /// `cells` must point to `len` cells of `stride` bytes that nothing else
+    /// reads or writes until the record is dropped.
+    pub unsafe fn new(cells: *mut MaybeUninit<u8>, len: usize, stride: usize) -> Self {
+        Self {
+            cells,
+            len: len as i64,
+            journal: 1,
+            stride,
+            places: Vec::new(),
+            bytes: Vec::new(),
+            copied: false,
+        }
+    }
+
+    /// Remember the cell at `place` before it is written.
+    fn note(&mut self, place: usize) {
+        /// A journaled write costs about what copying this many cells does.
+        const CELLS_PER_WRITE: usize = 16;
+        let len = self.len as usize;
+        if (self.places.len() + 1) * CELLS_PER_WRITE < len {
+            // SAFETY: generated code checked `place` against `len`, so the
+            // cell is one of the array's (`new`).
+            let cell = unsafe {
+                std::slice::from_raw_parts(self.cells.add(place * self.stride), self.stride)
+            };
+            self.places.push(place);
+            self.bytes.extend_from_slice(cell);
+            return;
+        }
+        // SAFETY: `cells` is `len * stride` readable bytes (`new`).
+        let now = unsafe { std::slice::from_raw_parts(self.cells, len * self.stride) };
+        let mut original = now.to_vec();
+        self.put_back(original.as_mut_ptr());
+        self.bytes = original;
+        self.places.clear();
+        self.copied = true;
+        self.journal = 0;
+    }
+
+    /// Give the cells at `cells` the bytes they had, newest write first: a
+    /// cell written twice ends with what it held at the start.
+    fn put_back(&self, cells: *mut MaybeUninit<u8>) {
+        for (i, place) in self.places.iter().enumerate().rev() {
+            let bytes = &self.bytes[i * self.stride..][..self.stride];
+            // SAFETY: `place` is a cell of the array, and `cells` is that
+            // array or a copy of it, which `bytes` is not part of.
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    bytes.as_ptr(),
+                    cells.add(place * self.stride),
+                    self.stride,
+                );
+            }
+        }
+    }
+
+    /// Undo every write. A cell is copied back bit for bit: a kernel only
+    /// changes the number in a cell that holds one, so no other value is
+    /// duplicated or lost.
+    pub fn undo(&mut self) {
+        if self.copied {
+            // SAFETY: `bytes` is a copy of the `len * stride` bytes at
+            // `cells`, made by `note`.
+            unsafe {
+                std::ptr::copy_nonoverlapping(self.bytes.as_ptr(), self.cells, self.bytes.len());
+            }
+        } else {
+            self.put_back(self.cells);
+        }
+    }
+}
+
+/// Called by generated code before it writes a cell while `journal` is set.
+extern "C" fn soli_native_journal(rec: *mut ArrayRec, place: i64) {
+    // SAFETY: generated code passes the record it was handed, which outlives
+    // the call and which nothing else borrows while the kernel runs.
+    unsafe { (*rec).note(place as usize) }
+}
 
 /// The machine code of one kernel set. Freed when the set is dropped.
 pub struct Jit {
@@ -72,8 +179,11 @@ pub struct Compiled {
 /// Compile every kernel of the set. `Err` carries why the host refused
 /// (unsupported CPU, no executable memory): the caller then runs without
 /// kernels rather than failing the program.
-pub fn compile(funcs: &[KFunc], max_depth: i64, keep_ir: bool) -> Result<Compiled, String> {
+pub fn compile(funcs: &[KFunc], limits: Limits, keep_ir: bool) -> Result<Compiled, String> {
     let started = Instant::now();
+    if cfg!(not(target_pointer_width = "64")) {
+        return Err("a 64-bit host is needed".to_string());
+    }
 
     let mut flags = settings::builder();
     let set = |flags: &mut settings::Builder, name: &str, value: &str| {
@@ -102,7 +212,9 @@ pub fn compile(funcs: &[KFunc], max_depth: i64, keep_ir: bool) -> Result<Compile
 
     let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
     builder.symbol("soli_native_fmod", soli_native_fmod as *const u8);
+    builder.symbol("soli_native_journal", soli_native_journal as *const u8);
     let mut module = JITModule::new(builder);
+    let ptr = module.target_config().pointer_type();
 
     let mut fmod_sig = module.make_signature();
     fmod_sig.params.push(AbiParam::new(types::F64));
@@ -111,6 +223,13 @@ pub fn compile(funcs: &[KFunc], max_depth: i64, keep_ir: bool) -> Result<Compile
     let fmod = module
         .declare_function("soli_native_fmod", Linkage::Import, &fmod_sig)
         .map_err(|e| e.to_string())?;
+    let mut journal_sig = module.make_signature();
+    journal_sig.params.push(AbiParam::new(ptr));
+    journal_sig.params.push(AbiParam::new(types::I64));
+    let journal = module
+        .declare_function("soli_native_journal", Linkage::Import, &journal_sig)
+        .map_err(|e| e.to_string())?;
+    let helpers = Helpers { fmod, journal };
 
     let mut func_ids: Vec<FuncId> = Vec::with_capacity(funcs.len());
     for (i, func) in funcs.iter().enumerate() {
@@ -135,8 +254,8 @@ pub fn compile(funcs: &[KFunc], max_depth: i64, keep_ir: bool) -> Result<Compile
                 &mut module,
                 funcs,
                 &func_ids,
-                fmod,
-                max_depth,
+                helpers,
+                limits,
                 func,
             )
             .lower();
@@ -154,12 +273,12 @@ pub fn compile(funcs: &[KFunc], max_depth: i64, keep_ir: bool) -> Result<Compile
 
     // One trampoline per kernel, so Rust calls every kernel through a single
     // function type whatever its parameters.
-    let ptr = module.target_config().pointer_type();
     let mut tramp_ids = Vec::with_capacity(funcs.len());
     for (i, func) in funcs.iter().enumerate() {
         let mut sig = module.make_signature();
         sig.params.push(AbiParam::new(ptr));
         sig.params.push(AbiParam::new(types::I64));
+        sig.params.push(AbiParam::new(ptr));
         sig.params.push(AbiParam::new(ptr));
         sig.params.push(AbiParam::new(ptr));
         let id = module
@@ -173,14 +292,18 @@ pub fn compile(funcs: &[KFunc], max_depth: i64, keep_ir: bool) -> Result<Compile
             b.append_block_params_for_function_params(entry);
             b.switch_to_block(entry);
             let p = b.block_params(entry).to_vec();
-            let (kctx, depth, args, out) = (p[0], p[1], p[2], p[3]);
+            let (kctx, depth, fields, args, out) = (p[0], p[1], p[2], p[3], p[4]);
             let mut call_args = vec![kctx, depth];
+            if func.class.is_some() {
+                call_args.push(fields);
+            }
             for (slot, ty) in func.params.iter().enumerate() {
                 let offset = (slot * 8) as i32;
                 let v = match ty {
-                    Ty::Int => b
-                        .ins()
-                        .load(types::I64, MemFlagsData::trusted(), args, offset),
+                    Ty::Int | Ty::IntArray | Ty::FloatArray | Ty::BoolArray => {
+                        b.ins()
+                            .load(types::I64, MemFlagsData::trusted(), args, offset)
+                    }
                     Ty::Float => b
                         .ins()
                         .load(types::F64, MemFlagsData::trusted(), args, offset),
@@ -222,7 +345,7 @@ pub fn compile(funcs: &[KFunc], max_depth: i64, keep_ir: bool) -> Result<Compile
         .map(|id| {
             let code = module.get_finalized_function(*id);
             // SAFETY: `code` is the finalized trampoline defined above with
-            // the signature (ptr, i64, ptr, ptr) -> (), in the host's default
+            // the signature (ptr, i64, ptr, ptr, ptr) -> (), in the host's default
             // calling convention, which is `extern "C"`.
             unsafe { std::mem::transmute::<*const u8, Entry>(code) }
         })

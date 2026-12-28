@@ -614,7 +614,76 @@ impl Value {
     }
 }
 
-impl soli_native::NativeValue for Value {
+/// Where generated code finds the number in an array's cell, and the tag that
+/// says the cell holds one.
+///
+/// The compiler picks the layout of `Value`, so it is read off values here,
+/// while the program compiles: a byte of `Null`, which has no payload, that
+/// can be read at all is part of the tag, and reading any other is a compile
+/// error. `cells_of_other_kinds_are_not_read_as_numbers` checks that no other
+/// variant shares a number's tag.
+const VALUE_CELLS: soli_native::CellLayout = {
+    const TAG: usize = 0;
+
+    const fn tag(value: Value) -> u8 {
+        // SAFETY: any value can be seen as that many maybe-uninitialised
+        // bytes. The one read is the tag's, always initialised — or this
+        // constant does not compile.
+        unsafe {
+            let bytes: [std::mem::MaybeUninit<u8>; std::mem::size_of::<Value>()] =
+                std::mem::transmute(value);
+            bytes[TAG].assume_init()
+        }
+    }
+
+    /// How far into `value` its payload is.
+    const fn offset<T>(value: &Value, payload: &T) -> usize {
+        // SAFETY: `payload` is a field of `value`.
+        unsafe { (payload as *const T).byte_offset_from(value as *const Value) as usize }
+    }
+
+    const INT: Value = Value::Int(0);
+    const FLOAT: Value = Value::Float(0.0);
+    const BOOL: Value = Value::Bool(false);
+    let (int, float, bool) = (&INT, &FLOAT, &BOOL);
+    let (Value::Int(i), Value::Float(f), Value::Bool(b)) = (int, float, bool) else {
+        panic!("a value is not the variant it was built as");
+    };
+    let null = tag(Value::Null);
+    let layout = soli_native::CellLayout {
+        stride: std::mem::size_of::<Value>(),
+        tag: TAG,
+        int: soli_native::Payload {
+            tag: tag(Value::Int(0)),
+            offset: offset(int, i),
+        },
+        float: soli_native::Payload {
+            tag: tag(Value::Float(0.0)),
+            offset: offset(float, f),
+        },
+        bool: soli_native::Payload {
+            tag: tag(Value::Bool(false)),
+            offset: offset(bool, b),
+        },
+    };
+    assert!(layout.int.tag != layout.float.tag && layout.int.tag != layout.bool.tag);
+    assert!(layout.float.tag != layout.bool.tag);
+    assert!(null != layout.int.tag && null != layout.float.tag && null != layout.bool.tag);
+    layout
+};
+
+// SAFETY: `VALUE_CELLS` is computed from the type itself.
+unsafe impl soli_native::NativeValue for Value {
+    const CELLS: soli_native::CellLayout = VALUE_CELLS;
+
+    #[inline]
+    fn cells(&self) -> Option<&RefCell<Vec<Self>>> {
+        match self {
+            Value::Array(cells) => Some(cells),
+            _ => None,
+        }
+    }
+
     #[inline]
     fn to_native_bits(&self, ty: soli_native::ir::Ty) -> Option<u64> {
         match (self, ty) {
@@ -631,6 +700,8 @@ impl soli_native::NativeValue for Value {
             soli_native::ir::Ty::Int => Value::Int(bits as i64),
             soli_native::ir::Ty::Float => Value::Float(f64::from_bits(bits)),
             soli_native::ir::Ty::Bool => Value::Bool(bits & 0xff != 0),
+            // An array is handed back as the value it came in as.
+            _ => Value::Null,
         }
     }
 }
@@ -6076,6 +6147,58 @@ mod value_misc_tests {
         assert!(super::is_safe_serialised_field("token_count"));
         assert!(super::is_safe_serialised_field("digest_format"));
         assert!(super::is_safe_serialised_field("hash_algorithm"));
+    }
+
+    /// Native kernels tell an array's numbers from its other cells by one
+    /// byte (`VALUE_CELLS`): it must be a number's for a number only.
+    #[test]
+    fn cells_of_other_kinds_are_not_read_as_numbers() {
+        use super::*;
+        use soli_native::NativeValue;
+
+        let layout = Value::CELLS;
+        let byte = |value: &Value, at: usize| {
+            // SAFETY: the byte is the tag's, or a number's payload: both are
+            // always initialised.
+            unsafe { *(value as *const Value).cast::<u8>().add(at) }
+        };
+        assert_eq!(byte(&Value::Int(1), layout.tag), layout.int.tag);
+        assert_eq!(byte(&Value::Float(1.0), layout.tag), layout.float.tag);
+        assert_eq!(byte(&Value::Bool(true), layout.tag), layout.bool.tag);
+        assert_eq!(byte(&Value::Bool(true), layout.bool.offset), 1);
+        let int = 0x0102_0304_0506_0708_i64;
+        for (i, expected) in int.to_ne_bytes().into_iter().enumerate() {
+            assert_eq!(byte(&Value::Int(int), layout.int.offset + i), expected);
+        }
+        let float = 1234.5678_f64;
+        for (i, expected) in float.to_ne_bytes().into_iter().enumerate() {
+            assert_eq!(
+                byte(&Value::Float(float), layout.float.offset + i),
+                expected
+            );
+        }
+
+        let numbers = [layout.int.tag, layout.float.tag, layout.bool.tag];
+        let others = [
+            Value::Null,
+            Value::Breakpoint,
+            Value::Continue,
+            Value::String("7".into()),
+            Value::Symbol("seven".into()),
+            Value::Array(Rc::new(RefCell::new(vec![Value::Int(7)]))),
+            Value::Hash(Rc::new(RefCell::new(HashPairs::default()))),
+            Value::DateTime(7, DtZone::UTC),
+            Value::Class(Rc::new(Class::default())),
+            Value::Instance(Rc::new(RefCell::new(Instance::new(Rc::new(
+                Class::default(),
+            ))))),
+            Value::Deferred(Rc::new(RefCell::new(DeferredCell::default()))),
+            Value::Super(Rc::new(Class::default())),
+        ];
+        for other in &others {
+            let tag = byte(other, layout.tag);
+            assert!(!numbers.contains(&tag), "{other:?} has the tag {tag}");
+        }
     }
 
     // ---------------------------------------------------------------------

@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+A script's loops over arrays, and the methods of its classes, can run as machine code: a Sudoku solver written as a class goes from 47.7 s to 0.56 s.
+
+### Performance
+
+- **Typed methods run as machine code in scripts.** Like a typed function, a method whose parameters and return value are `Int`, `Float` or `Bool` is compiled when the script loads, and it can use the fields its class declares with these types. The class must have no superclass and no `include`. A solver that tries 3,417,156 digits in a `Sudoku` class takes 0.56 s instead of 47.7 s (Ruby with YJIT: 9.9 s). [Methods and fields](https://soli.solisoft.net/docs/language/native-kernels#methods-and-fields)
+- **Compiled functions read and write arrays.** Parameters, return values and fields can be `Int[]`, `Float[]` or `Bool[]`: `xs[i]`, `xs[i] = v`, `xs.length`, `xs.index_of(v)`, `xs.includes?(v)`. The caller's array is changed in place, as before. A function that builds an array or changes its length still runs on the VM. [Arrays](https://soli.solisoft.net/docs/language/native-kernels#arrays)
+- **Compiled functions use `for`, `next` and the usual blocks.** `for i in 0...n`, `for x in xs`, and `each`, `each_with_index`, `times`, `any?` and `all?` with a block become plain loops. One of them no longer keeps a whole function off machine code. [Blocks](https://soli.solisoft.net/docs/language/native-kernels#blocks)
+- **A local variable may have the name of a builtin.** `column = cell % 9` kept its function from being compiled, because `column` is also a builtin. `SOLI_NATIVE_LOG=1` still says why a function is not compiled. [Which functions qualify](https://soli.solisoft.net/docs/language/native-kernels#section-eligibility)
+
 ## [3.11.3] - 2026-12-28
 
 The pages under `/__soli/` share one design, a build with the desktop window takes the fix of an advisory in `zbus`, and the documentation says when fewer network threads shorten the slowest requests. Nothing to change in the app.

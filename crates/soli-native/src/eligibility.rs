@@ -1,4 +1,4 @@
-//! Which top-level functions can become kernels, and their typed form.
+//! Which functions and methods can become kernels, and their typed form.
 //!
 //! This is its own small type checker rather than a reuse of `src/types/`,
 //! because it has to be *sound* where that one is lenient: `Any` and
@@ -17,10 +17,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::ir::{ArithOp, CmpKind, CmpOp, KExpr, KFunc, KStmt, Ty};
+use super::ir::{ArithOp, CmpKind, CmpOp, KClass, KExpr, KField, KFunc, KIter, KStmt, Ty};
 use crate::ast::{
-    expr::Argument, BinaryOp, CompoundOp, Expr, ExprKind, FunctionDecl, Program, Stmt, StmtKind,
-    TypeKind, UnaryOp,
+    expr::Argument, BinaryOp, ClassDecl, CompoundOp, Expr, ExprKind, FunctionDecl, MethodDecl,
+    Parameter, Program, Stmt, StmtKind, TypeAnnotation, TypeKind, UnaryOp,
 };
 
 /// The outcome of analysing a program.
@@ -29,7 +29,9 @@ pub struct Analysis<'p> {
     /// indexes this list.
     pub funcs: Vec<KFunc>,
     /// The declaration each kernel was built from (same order as `funcs`).
-    pub decls: Vec<&'p FunctionDecl>,
+    pub decls: Vec<Decl<'p>>,
+    /// The classes the method kernels belong to ([`KFunc::class`]).
+    pub classes: Vec<KClass>,
     /// Functions that looked like candidates and were turned down, with why.
     pub refusals: Vec<Refusal>,
 }
@@ -45,10 +47,82 @@ pub struct Refusal {
 /// fixed array on the stack.
 pub const MAX_ARGS: usize = 16;
 
+/// Most fields of a class its kernels can use, for the same reason. The ones
+/// declared after them are out of a kernel's reach.
+pub const MAX_FIELDS: usize = 32;
+
+/// What a kernel is built from: a top-level `def`, or a method of a top-level
+/// class.
+#[derive(Debug, Clone, Copy)]
+pub enum Decl<'p> {
+    Function(&'p FunctionDecl),
+    Method(&'p MethodDecl),
+}
+
+impl<'p> Decl<'p> {
+    pub fn name(self) -> &'p str {
+        match self {
+            Decl::Function(decl) => &decl.name,
+            Decl::Method(decl) => &decl.name,
+        }
+    }
+
+    fn params(self) -> &'p [Parameter] {
+        match self {
+            Decl::Function(decl) => &decl.params,
+            Decl::Method(decl) => &decl.params,
+        }
+    }
+
+    fn return_type(self) -> Option<&'p TypeAnnotation> {
+        match self {
+            Decl::Function(decl) => decl.return_type.as_ref(),
+            Decl::Method(decl) => decl.return_type.as_ref(),
+        }
+    }
+
+    fn body(self) -> &'p [Stmt] {
+        match self {
+            Decl::Function(decl) => &decl.body,
+            Decl::Method(decl) => &decl.body,
+        }
+    }
+
+    fn line(self) -> u32 {
+        match self {
+            Decl::Function(decl) => decl.span.line,
+            Decl::Method(decl) => decl.span.line,
+        }
+    }
+
+    /// The declaration's address, which is how the compiler finds its kernel.
+    pub fn address(self) -> usize {
+        match self {
+            Decl::Function(decl) => decl as *const FunctionDecl as usize,
+            Decl::Method(decl) => decl as *const MethodDecl as usize,
+        }
+    }
+}
+
 struct Candidate<'p> {
-    decl: &'p FunctionDecl,
+    decl: Decl<'p>,
+    class: Option<u32>,
     params: Vec<Ty>,
     ret: Ty,
+}
+
+/// A class whose methods may become kernels.
+struct ClassInfo<'p> {
+    decl: &'p ClassDecl,
+    /// The fields a kernel can use: typed as a kernel sees them, neither
+    /// `static` nor `const`.
+    fields: Vec<KField>,
+}
+
+impl ClassInfo<'_> {
+    fn declares_field(&self, name: &str) -> bool {
+        self.decl.fields.iter().any(|field| field.name == name)
+    }
 }
 
 /// Analyse `program`. `is_builtin` says whether a name is bound before the
@@ -63,6 +137,7 @@ pub fn analyze<'p>(program: &'p Program, is_builtin: &dyn Fn(&str) -> bool) -> A
     // assign one (the engines would write the global) nor be one of them under
     // two definitions.
     let mut def_counts: HashMap<&str, usize> = HashMap::new();
+    let mut class_counts: HashMap<&str, usize> = HashMap::new();
     let mut globals: HashSet<String> = HashSet::new();
     let mut other_bindings: HashSet<String> = HashSet::new();
     for stmt in &top_level {
@@ -70,6 +145,9 @@ pub fn analyze<'p>(program: &'p Program, is_builtin: &dyn Fn(&str) -> bool) -> A
             *def_counts.entry(decl.name.as_str()).or_default() += 1;
             globals.insert(decl.name.clone());
         } else {
+            if let StmtKind::Class(decl) = &stmt.kind {
+                *class_counts.entry(decl.name.as_str()).or_default() += 1;
+            }
             collect_bound_names(stmt, &mut other_bindings);
         }
     }
@@ -77,25 +155,42 @@ pub fn analyze<'p>(program: &'p Program, is_builtin: &dyn Fn(&str) -> bool) -> A
 
     let mut refusals = Vec::new();
     let mut candidates: Vec<Candidate<'p>> = Vec::new();
+    let mut classes: Vec<ClassInfo<'p>> = Vec::new();
     for stmt in &top_level {
-        let StmtKind::Function(decl) = &stmt.kind else {
-            continue;
-        };
-        match signature(decl) {
-            Ok(None) => {}
-            Ok(Some((params, ret))) => {
-                if def_counts.get(decl.name.as_str()).copied().unwrap_or(0) > 1 {
-                    refusals.push(refusal(decl, "defined more than once".into()));
-                } else if other_bindings.contains(&decl.name) {
-                    refusals.push(refusal(
-                        decl,
-                        "the name is also bound by something other than this def".into(),
-                    ));
-                } else {
-                    candidates.push(Candidate { decl, params, ret });
+        match &stmt.kind {
+            StmtKind::Function(function) => {
+                let decl = Decl::Function(function);
+                match signature(decl) {
+                    Ok(None) => {}
+                    Ok(Some((params, ret))) => {
+                        if def_counts.get(decl.name()).copied().unwrap_or(0) > 1 {
+                            refusals.push(refusal(decl, None, "defined more than once".into()));
+                        } else if other_bindings.contains(decl.name()) {
+                            refusals.push(refusal(
+                                decl,
+                                None,
+                                "the name is also bound by something other than this def".into(),
+                            ));
+                        } else {
+                            candidates.push(Candidate {
+                                decl,
+                                class: None,
+                                params,
+                                ret,
+                            });
+                        }
+                    }
+                    Err(reason) => refusals.push(refusal(decl, None, reason)),
                 }
             }
-            Err(reason) => refusals.push(refusal(decl, reason)),
+            StmtKind::Class(class) => {
+                let reopened = class_counts.get(class.name.as_str()).copied() != Some(1)
+                    || def_counts.contains_key(class.name.as_str());
+                if !reopened && plain_class(class) {
+                    class_candidates(class, &mut classes, &mut candidates, &mut refusals);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -111,13 +206,17 @@ pub fn analyze<'p>(program: &'p Program, is_builtin: &dyn Fn(&str) -> bool) -> A
             if !alive[i] {
                 continue;
             }
-            match type_function(candidate, &index, &globals, is_builtin) {
+            let class = candidate
+                .class
+                .map(|class| (class, &classes[class as usize]));
+            match type_function(candidate, class, &index, &globals, is_builtin) {
                 Ok(func) => typed_funcs[i] = Some(func),
                 Err(reason) => {
                     alive[i] = false;
                     typed_funcs[i] = None;
                     changed = true;
-                    refusals.push(refusal(candidate.decl, reason));
+                    let class = class.map(|(_, info)| info.decl.name.as_str());
+                    refusals.push(refusal(candidate.decl, class, reason));
                 }
             }
         }
@@ -137,19 +236,118 @@ pub fn analyze<'p>(program: &'p Program, is_builtin: &dyn Fn(&str) -> bool) -> A
         }
     }
 
+    let classes = classes
+        .into_iter()
+        .map(|info| KClass {
+            name: info.decl.name.clone(),
+            fields: info.fields,
+        })
+        .collect();
+
     Analysis {
         funcs,
         decls,
+        classes,
         refusals,
     }
 }
 
-fn refusal(decl: &FunctionDecl, reason: String) -> Refusal {
+/// `solve`, or `Sudoku#solve` for a method.
+fn display_name(decl: Decl<'_>, class: Option<&str>) -> String {
+    match class {
+        Some(class) => format!("{class}#{}", decl.name()),
+        None => decl.name().to_string(),
+    }
+}
+
+fn refusal(decl: Decl<'_>, class: Option<&str>, reason: String) -> Refusal {
     Refusal {
-        name: decl.name.clone(),
-        line: decl.span.line,
+        name: display_name(decl, class),
+        line: decl.line(),
         reason,
     }
+}
+
+/// A class whose instances hold just the fields it declares and whose methods
+/// are just the ones it spells out. An ancestor, a mixin or a class-level
+/// statement can add to either, in ways only the running program knows.
+fn plain_class(class: &ClassDecl) -> bool {
+    class.superclass.is_none()
+        && !class.is_module
+        && !class.is_struct
+        && !class.is_abstract
+        && class.includes.is_empty()
+        && class.extends.is_empty()
+        && class.included_hooks.is_empty()
+        && class.class_statements.is_empty()
+}
+
+/// The methods of `class` typed like kernels, with the class they belong to.
+fn class_candidates<'p>(
+    class: &'p ClassDecl,
+    classes: &mut Vec<ClassInfo<'p>>,
+    candidates: &mut Vec<Candidate<'p>>,
+    refusals: &mut Vec<Refusal>,
+) {
+    let index = classes.len() as u32;
+    let mut found = Vec::new();
+    for method in class.methods.iter().filter(|method| !method.is_static) {
+        let decl = Decl::Method(method);
+        let twice = class
+            .methods
+            .iter()
+            .filter(|other| other.name == method.name)
+            .count()
+            > 1;
+        let refused = match signature(decl) {
+            Ok(None) => continue,
+            Ok(Some(_)) if twice => "defined more than once".to_string(),
+            Ok(Some(_)) if class.fields.iter().any(|field| field.name == method.name) => {
+                "has the name of a field".to_string()
+            }
+            Ok(Some((params, ret))) => {
+                found.push(Candidate {
+                    decl,
+                    class: Some(index),
+                    params,
+                    ret,
+                });
+                continue;
+            }
+            Err(reason) => reason,
+        };
+        refusals.push(refusal(decl, Some(&class.name), refused));
+    }
+    if found.is_empty() {
+        return;
+    }
+    let mut fields: Vec<KField> = Vec::new();
+    for field in &class.fields {
+        let declared_twice = class
+            .fields
+            .iter()
+            .filter(|other| other.name == field.name)
+            .count()
+            > 1;
+        let ty = field
+            .type_annotation
+            .as_ref()
+            .and_then(|annotation| Ty::from_type(&annotation.kind));
+        if let (Some(ty), false, false, false) =
+            (ty, field.is_static, field.is_const, declared_twice)
+        {
+            fields.push(KField {
+                name: field.name.clone(),
+                ty,
+            });
+        }
+    }
+    fields.truncate(MAX_FIELDS);
+    classes.push(ClassInfo {
+        decl: class,
+        fields,
+    });
+    candidates.append(&mut found);
 }
 
 fn flatten_export<'p>(stmt: &'p Stmt, out: &mut Vec<&'p Stmt>) {
@@ -330,16 +528,13 @@ fn collect_assigned_names(expr: &Expr, names: &mut HashSet<String>) {
 
 /// `Ok(None)`: not even a candidate (an untyped helper, the common case, which
 /// is not worth a log line). `Err`: typed like a kernel, but not one.
-fn signature(decl: &FunctionDecl) -> Result<Option<(Vec<Ty>, Ty)>, String> {
-    let Some(ret_ann) = &decl.return_type else {
+fn signature(decl: Decl<'_>) -> Result<Option<(Vec<Ty>, Ty)>, String> {
+    let Some(ret_ann) = decl.return_type() else {
         return Ok(None);
     };
-    let mut params = Vec::with_capacity(decl.params.len());
-    for param in &decl.params {
-        let TypeKind::Named(name) = &param.type_annotation.kind else {
-            return Ok(None);
-        };
-        let Some(ty) = Ty::from_annotation(name) else {
+    let mut params = Vec::with_capacity(decl.params().len());
+    for param in decl.params() {
+        let Some(ty) = Ty::from_type(&param.type_annotation.kind) else {
             // Unannotated parameters are `Any` to the parser: an ordinary
             // dynamic function, not a refused kernel.
             return Ok(None);
@@ -352,27 +547,28 @@ fn signature(decl: &FunctionDecl) -> Result<Option<(Vec<Ty>, Ty)>, String> {
         }
         params.push(ty);
     }
-    let ret = match &ret_ann.kind {
-        TypeKind::Named(name) => match Ty::from_annotation(name) {
-            Some(ty) => ty,
-            None if params.is_empty() => return Ok(None),
-            None => return Err(format!("returns {name}, not Int, Float or Bool")),
-        },
-        _ if params.is_empty() => return Ok(None),
-        _ => return Err(format!("returns {ret_ann}, not Int, Float or Bool")),
+    let Some(ret) = Ty::from_type(&ret_ann.kind) else {
+        if params.is_empty() {
+            return Ok(None);
+        }
+        return Err(format!(
+            "returns {ret_ann}, not Int, Float, Bool or an array of one"
+        ));
     };
     if params.len() > MAX_ARGS {
         return Err(format!("has more than {MAX_ARGS} parameters"));
     }
-    if params.is_empty() {
-        // A kernel with no inputs is a constant; not worth compiling.
+    if params.is_empty() && matches!(decl, Decl::Function(_)) {
+        // A kernel with no inputs is a constant; not worth compiling. A
+        // method has its fields.
         return Ok(None);
     }
     Ok(Some((params, ret)))
 }
 
-/// Name → (kernel index among the alive, parameter types, return type).
-type Index<'p> = HashMap<&'p str, (u32, &'p [Ty], Ty)>;
+/// (class, name) → (kernel index among the alive, parameter types, return
+/// type). A function has no class.
+type Index<'p> = HashMap<(Option<u32>, &'p str), (u32, &'p [Ty], Ty)>;
 
 fn alive_index<'p>(candidates: &'p [Candidate<'p>], alive: &[bool]) -> Index<'p> {
     let mut index = HashMap::new();
@@ -380,7 +576,7 @@ fn alive_index<'p>(candidates: &'p [Candidate<'p>], alive: &[bool]) -> Index<'p>
     for (i, candidate) in candidates.iter().enumerate() {
         if alive[i] {
             index.insert(
-                candidate.decl.name.as_str(),
+                (candidate.class, candidate.decl.name()),
                 (next, candidate.params.as_slice(), candidate.ret),
             );
             next += 1;
@@ -391,55 +587,82 @@ fn alive_index<'p>(candidates: &'p [Candidate<'p>], alive: &[bool]) -> Index<'p>
 
 fn type_function(
     candidate: &Candidate<'_>,
+    class: Option<(u32, &ClassInfo<'_>)>,
     index: &Index<'_>,
     globals: &HashSet<String>,
     is_builtin: &dyn Fn(&str) -> bool,
 ) -> Result<KFunc, String> {
     let decl = candidate.decl;
-    if decl.body.is_empty() {
+    if decl.body().is_empty() {
         return Err("the body is empty".into());
     }
     let mut typer = Typer {
         index,
+        class,
         globals,
         is_builtin,
         ret: candidate.ret,
         scopes: vec![HashMap::new()],
         slots: Vec::new(),
         loop_depth: 0,
+        in_block: false,
         callees: Vec::new(),
+        reads: Vec::new(),
+        writes: Vec::new(),
+        implicit: Vec::new(),
+        has_loop: false,
+        uses_builtins: false,
     };
-    for (param, ty) in decl.params.iter().zip(&candidate.params) {
+    for (param, ty) in decl.params().iter().zip(&candidate.params) {
         if typer.scopes[0].contains_key(&param.name) {
             return Err(format!("parameter `{}` appears twice", param.name));
         }
         typer.bind(&param.name, *ty);
     }
-    let body = typer.block(&decl.body)?;
+    let body = typer.block(decl.body())?;
     typer.check_tail(&body)?;
-    let mut callees = typer.callees;
-    callees.sort_unstable();
-    callees.dedup();
     Ok(KFunc {
-        name: decl.name.clone(),
+        name: display_name(decl, class.map(|(_, info)| info.decl.name.as_str())),
+        class: candidate.class,
         params: candidate.params.clone(),
         ret: candidate.ret,
         slots: typer.slots,
         body,
-        callees,
-        line: decl.span.line,
+        callees: sorted(typer.callees),
+        reads: sorted(typer.reads),
+        writes: sorted(typer.writes),
+        implicit: typer.implicit,
+        has_loop: typer.has_loop,
+        uses_builtins: typer.uses_builtins,
+        line: decl.line(),
     })
+}
+
+fn sorted(mut items: Vec<u32>) -> Vec<u32> {
+    items.sort_unstable();
+    items.dedup();
+    items
 }
 
 struct Typer<'a> {
     index: &'a Index<'a>,
+    /// The class of a method, and its place among the analysis's classes.
+    class: Option<(u32, &'a ClassInfo<'a>)>,
     globals: &'a HashSet<String>,
     is_builtin: &'a dyn Fn(&str) -> bool,
     ret: Ty,
     scopes: Vec<HashMap<String, u32>>,
     slots: Vec<Ty>,
+    /// Loops around the code being typed that `break` and `next` may reach.
     loop_depth: u32,
+    /// Inside a block, where `return` leaves the block and not the function.
+    in_block: bool,
     callees: Vec<u32>,
+    reads: Vec<u32>,
+    writes: Vec<u32>,
+    implicit: Vec<String>,
+    has_loop: bool,
+    uses_builtins: bool,
 }
 
 impl Typer<'_> {
@@ -489,10 +712,19 @@ impl Typer<'_> {
     fn stmt(&mut self, stmt: &Stmt, out: &mut Vec<KStmt>) -> Result<(), String> {
         let line = stmt.span.line;
         match &stmt.kind {
-            StmtKind::Expression(expr) => {
-                let e = self.value(expr)?;
-                out.push(KStmt::Expr(e));
+            StmtKind::Expression(expr) if self.is_next(expr) => {
+                if self.loop_depth == 0 {
+                    return Err(format!("`next` outside a loop (line {line})"));
+                }
+                out.push(KStmt::Next);
             }
+            StmtKind::Expression(expr) => match self.block_loop(expr)? {
+                Some(each) => out.push(each),
+                None => {
+                    let e = self.value(expr)?;
+                    out.push(KStmt::Expr(e));
+                }
+            },
             StmtKind::Let {
                 name,
                 type_annotation,
@@ -554,13 +786,40 @@ impl Typer<'_> {
                 self.loop_depth += 1;
                 let body = self.branch(body);
                 self.loop_depth -= 1;
+                self.has_loop = true;
                 out.push(KStmt::While { cond, body: body? });
+            }
+            StmtKind::For {
+                variable,
+                index_variable,
+                iterable,
+                body,
+            } => {
+                let iter = self.iterable(iterable)?;
+                self.scopes.push(HashMap::new());
+                let slot = self.bind(variable, iter_ty(&iter));
+                let index_slot = index_variable.as_ref().map(|name| self.bind(name, Ty::Int));
+                self.loop_depth += 1;
+                let body = self.branch(body);
+                self.loop_depth -= 1;
+                self.scopes.pop();
+                self.has_loop = true;
+                out.push(KStmt::For {
+                    slot,
+                    index_slot,
+                    iter,
+                    body: body?,
+                    block: false,
+                });
             }
             StmtKind::Break => {
                 if self.loop_depth == 0 {
                     return Err(format!("`break` outside a loop (line {line})"));
                 }
                 out.push(KStmt::Break);
+            }
+            StmtKind::Return(_) if self.in_block => {
+                return Err(format!("`return` inside a block (line {line})"));
             }
             StmtKind::Return(Some(expr)) => {
                 let value = self.value(expr)?;
@@ -628,12 +887,20 @@ impl Typer<'_> {
                 self.check_tail(then)?;
                 self.check_tail(otherwise)
             }
-            KStmt::While { .. } | KStmt::Break | KStmt::Return(_) | KStmt::Nothing(_) => Ok(()),
+            KStmt::While { .. }
+            | KStmt::For { .. }
+            | KStmt::Break
+            | KStmt::Next
+            | KStmt::Return(_)
+            | KStmt::Nothing(_) => Ok(()),
         }
     }
 
+    /// A bare assignment to a name the program binds at the top level writes
+    /// that global. A builtin's name (`column`, `print`) is just a local
+    /// inside a function, but for the two the VM compiles by name.
     fn check_assignable_name(&self, name: &str, line: u32) -> Result<(), String> {
-        if self.globals.contains(name) || (self.is_builtin)(name) {
+        if self.globals.contains(name) || matches!(name, "next" | "debug") {
             return Err(format!(
                 "assigns `{name}`, which names a global (line {line})"
             ));
@@ -733,14 +1000,34 @@ impl Typer<'_> {
                 }
             }
             ExprKind::Call { callee, arguments } => self.call(callee, arguments, line)?,
-            ExprKind::Assign { target, value } => {
-                let ExprKind::Variable(name) = &target.kind else {
-                    return Err(format!(
-                        "assigns something other than a variable (line {line})"
-                    ));
-                };
+            ExprKind::Assign { target, value } => self.assign(target, value, line)?,
+            ExprKind::CompoundAssign {
+                target,
+                operator,
+                value,
+            } => self.update(target, *operator, value, line)?,
+            ExprKind::Index { object, index } => {
+                let (array, index, ty) = self.cell(object, index, line)?;
+                KExpr::Index {
+                    array: Box::new(array),
+                    index: Box::new(index),
+                    ty,
+                }
+            }
+            ExprKind::Member { object, name } => match &object.kind {
+                ExprKind::This => self.own_member(name, line)?,
+                _ => self.builtin_method(object, name, &[], line)?,
+            },
+            other => return Err(format!("{} (line {line})", describe_expr(other))),
+        })
+    }
+
+    /// `x = e`, `@x = e` and `xs[i] = e`.
+    fn assign(&mut self, target: &Expr, value: &Expr, line: u32) -> Result<KExpr, String> {
+        match &target.kind {
+            ExprKind::Variable(name) => {
                 let value = self.value(value)?;
-                let ty = value.ty().expect("typed");
+                let ty = value.typed();
                 let slot = match self.lookup(name) {
                     Some(slot) => {
                         let existing = self.slots[slot as usize];
@@ -758,49 +1045,427 @@ impl Typer<'_> {
                         self.bind(name, ty)
                     }
                 };
-                KExpr::Assign(slot, Box::new(value), ty)
+                Ok(KExpr::Assign(slot, Box::new(value), ty))
             }
-            ExprKind::CompoundAssign {
-                target,
-                operator,
-                value,
-            } => {
-                let ExprKind::Variable(name) = &target.kind else {
+            ExprKind::Member { object, name } if matches!(object.kind, ExprKind::This) => {
+                let (field, declared) = self.own_field(name, line)?;
+                if declared.is_array() {
                     return Err(format!(
-                        "assigns something other than a variable (line {line})"
+                        "puts another array in the field `@{name}` (line {line})"
                     ));
-                };
+                }
+                let value = self.value(value)?;
+                self.check_stored(name, declared, value.typed(), line)?;
+                self.writes.push(field);
+                Ok(KExpr::SetField(field, Box::new(value), declared))
+            }
+            ExprKind::Index { object, index } => {
+                let (array, index, ty) = self.cell(object, index, line)?;
+                let value = self.value(value)?;
+                check_cell(ty, value.typed(), line)?;
+                Ok(KExpr::SetIndex {
+                    array: Box::new(array),
+                    index: Box::new(index),
+                    value: Box::new(value),
+                    ty,
+                })
+            }
+            _ => Err(format!(
+                "assigns something other than a variable, a field or a cell (line {line})"
+            )),
+        }
+    }
+
+    /// `x += e`, `@x += e` and `xs[i] += e`. All three read what they update
+    /// before they evaluate `e`, as the bytecode does.
+    fn update(
+        &mut self,
+        target: &Expr,
+        operator: CompoundOp,
+        value: &Expr,
+        line: u32,
+    ) -> Result<KExpr, String> {
+        let op = match operator {
+            CompoundOp::Add => BinaryOp::Add,
+            CompoundOp::Subtract => BinaryOp::Subtract,
+            CompoundOp::Multiply => BinaryOp::Multiply,
+            CompoundOp::Divide => BinaryOp::Divide,
+            CompoundOp::Modulo => BinaryOp::Modulo,
+            _ => {
+                return Err(format!(
+                    "uses a short-circuit assignment operator (line {line})"
+                ))
+            }
+        };
+        match &target.kind {
+            ExprKind::Variable(name) => {
                 let Some(slot) = self.lookup(name) else {
                     return Err(format!(
                         "updates `{name}`, which is not a local (line {line})"
                     ));
                 };
-                let op = match operator {
-                    CompoundOp::Add => BinaryOp::Add,
-                    CompoundOp::Subtract => BinaryOp::Subtract,
-                    CompoundOp::Multiply => BinaryOp::Multiply,
-                    CompoundOp::Divide => BinaryOp::Divide,
-                    CompoundOp::Modulo => BinaryOp::Modulo,
-                    _ => {
-                        return Err(format!(
-                            "uses a short-circuit assignment operator (line {line})"
-                        ))
-                    }
-                };
-                let current = KExpr::Local(slot, self.slots[slot as usize]);
+                let held = self.slots[slot as usize];
                 let rhs = self.value(value)?;
-                let result = self.binary(op, current, rhs, line)?;
-                let ty = result.ty().expect("typed");
-                if ty != self.slots[slot as usize] {
+                let result = self.binary(op, KExpr::Local(slot, held), rhs, line)?;
+                self.check_updated(name, held, result.typed(), line)?;
+                Ok(KExpr::Assign(slot, Box::new(result), held))
+            }
+            ExprKind::Member { object, name } if matches!(object.kind, ExprKind::This) => {
+                let (field, held) = self.own_field(name, line)?;
+                let rhs = self.value(value)?;
+                let result = self.binary(op, KExpr::Field(field, held), rhs, line)?;
+                self.check_updated(&format!("@{name}"), held, result.typed(), line)?;
+                self.writes.push(field);
+                Ok(KExpr::SetField(field, Box::new(result), held))
+            }
+            ExprKind::Index { object, index } => {
+                let (array, index, ty) = self.cell(object, index, line)?;
+                // The engine evaluates `xs[i]` twice, once to read the cell
+                // and once to write it: a call in there runs twice.
+                if !array.has_no_effect() || !index.has_no_effect() {
                     return Err(format!(
-                        "`{name}` holds {} and is updated to {} (line {line})",
-                        self.slots[slot as usize].a(),
-                        ty.a()
+                        "updates a cell whose index has an effect (line {line})"
                     ));
                 }
-                KExpr::Assign(slot, Box::new(result), ty)
+                let value = self.value(value)?;
+                // Only its type matters here: the cell stands for itself.
+                let sample = match ty {
+                    Ty::Int => KExpr::Int(0),
+                    Ty::Float => KExpr::Float(0.0),
+                    _ => KExpr::Bool(false),
+                };
+                let KExpr::Arith {
+                    op, right, ty: out, ..
+                } = self.binary(op, sample, value, line)?
+                else {
+                    return Err(format!("updates a cell with a comparison (line {line})"));
+                };
+                self.check_updated("a cell", ty, out, line)?;
+                Ok(KExpr::UpdateIndex {
+                    array: Box::new(array),
+                    index: Box::new(index),
+                    op,
+                    value: right,
+                    ty,
+                })
             }
-            other => return Err(format!("{} (line {line})", describe_expr(other))),
+            _ => Err(format!(
+                "assigns something other than a variable, a field or a cell (line {line})"
+            )),
+        }
+    }
+
+    fn check_updated(&self, what: &str, held: Ty, out: Ty, line: u32) -> Result<(), String> {
+        if held == out {
+            return Ok(());
+        }
+        Err(format!(
+            "`{what}` holds {} and is updated to {} (line {line})",
+            held.a(),
+            out.a()
+        ))
+    }
+
+    fn check_stored(&self, name: &str, declared: Ty, got: Ty, line: u32) -> Result<(), String> {
+        if declared == got {
+            return Ok(());
+        }
+        Err(format!(
+            "`@{name}` holds {} and is assigned {} (line {line})",
+            declared.a(),
+            got.a()
+        ))
+    }
+
+    /// The array and the index of `object[index]`, and what its cells hold.
+    fn cell(
+        &mut self,
+        object: &Expr,
+        index: &Expr,
+        line: u32,
+    ) -> Result<(KExpr, KExpr, Ty), String> {
+        let array = self.value(object)?;
+        let Some(ty) = array.typed().cell() else {
+            return Err(format!("indexes {} (line {line})", array.typed().a()));
+        };
+        let index = self.value(index)?;
+        if index.typed() != Ty::Int {
+            return Err(format!(
+                "indexes an array with {} (line {line})",
+                index.typed().a()
+            ));
+        }
+        Ok((array, index, ty))
+    }
+
+    /// The field `@name`: its place in the class's kernel fields and its type.
+    fn own_field(&mut self, name: &str, line: u32) -> Result<(u32, Ty), String> {
+        let Some((_, class)) = self.class else {
+            return Err(format!("uses `@{name}` outside a method (line {line})"));
+        };
+        let Some(field) = class.fields.iter().position(|field| field.name == name) else {
+            return Err(format!(
+                "uses `@{name}`, which is not a field declared Int, Float, Bool or an array of \
+                 one (line {line})"
+            ));
+        };
+        let ty = class.fields[field].ty;
+        self.reads.push(field as u32);
+        Ok((field as u32, ty))
+    }
+
+    /// `@name` read: a field, which hides a method of its name, or else a call
+    /// to the method.
+    fn own_member(&mut self, name: &str, line: u32) -> Result<KExpr, String> {
+        if self
+            .class
+            .is_some_and(|(_, class)| !class.declares_field(name))
+        {
+            return self.call_method(name, &[], line);
+        }
+        let (field, ty) = self.own_field(name, line)?;
+        Ok(KExpr::Field(field, ty))
+    }
+
+    /// Whether `expr` is the builtin `next`, read or called, and not a
+    /// variable of that name.
+    fn is_next(&self, expr: &Expr) -> bool {
+        let name = match &expr.kind {
+            ExprKind::Call { callee, arguments } if arguments.is_empty() => &callee.kind,
+            other => other,
+        };
+        matches!(name, ExprKind::Variable(name) if name == "next")
+            && self.lookup("next").is_none()
+            && !self.globals.contains("next")
+    }
+
+    /// What a loop walks: a range of Ints, or an array.
+    fn iterable(&mut self, expr: &Expr) -> Result<KIter, String> {
+        let line = expr.span.line;
+        let expr = expr.without_parens();
+        if let ExprKind::Binary {
+            left,
+            operator,
+            right,
+        } = &expr.kind
+        {
+            if let Some(exclusive) = operator.range_excludes_end() {
+                let from = self.value(left)?;
+                let to = self.value(right)?;
+                if from.typed() != Ty::Int || to.typed() != Ty::Int {
+                    return Err(format!("a range that is not of Ints (line {line})"));
+                }
+                return Ok(KIter::Range {
+                    from,
+                    to,
+                    exclusive,
+                });
+            }
+        }
+        let array = self.value(expr)?;
+        if !array.typed().is_array() {
+            return Err(format!("loops over {} (line {line})", array.typed().a()));
+        }
+        Ok(KIter::Array(array))
+    }
+
+    /// `iter.each do |x| … end`, `xs.each_with_index do |x, i| … end` and
+    /// `n.times do |i| … end` written as a statement: the loop they are.
+    /// `None` for anything else.
+    fn block_loop(&mut self, expr: &Expr) -> Result<Option<KStmt>, String> {
+        let line = expr.span.line;
+        let Some((object, name, params, body)) = block_call(expr) else {
+            return Ok(None);
+        };
+        let iter = match name {
+            "each" => self.iterable(object)?,
+            "each_with_index" => match self.iterable(object)? {
+                iter @ KIter::Array(_) => iter,
+                KIter::Range { .. } => {
+                    return Err(format!("calls `each_with_index` on a range (line {line})"))
+                }
+            },
+            "times" => {
+                let count = self.value(object)?;
+                if count.typed() != Ty::Int {
+                    return Err(format!(
+                        "calls `times` on {} (line {line})",
+                        count.typed().a()
+                    ));
+                }
+                KIter::Range {
+                    from: KExpr::Int(0),
+                    to: count,
+                    exclusive: true,
+                }
+            }
+            _ => return Ok(None),
+        };
+        self.scopes.push(HashMap::new());
+        let bound = self.block_params(params, &iter, name == "each_with_index", line);
+        let outer = (self.loop_depth, self.in_block);
+        self.loop_depth += 1;
+        self.in_block = true;
+        let body = bound.and_then(|slots| Ok((slots, self.block(body)?)));
+        (self.loop_depth, self.in_block) = outer;
+        self.scopes.pop();
+        let ((slot, index_slot), body) = body?;
+        self.has_loop = true;
+        self.uses_builtins = true;
+        Ok(Some(KStmt::For {
+            slot,
+            index_slot,
+            iter,
+            body,
+            block: true,
+        }))
+    }
+
+    /// Bind a block's parameters: the element, and with `indexed` its
+    /// position. A block may take fewer.
+    fn block_params(
+        &mut self,
+        params: &[Parameter],
+        iter: &KIter,
+        indexed: bool,
+        line: u32,
+    ) -> Result<(u32, Option<u32>), String> {
+        if params.len() > 1 + usize::from(indexed) {
+            return Err(format!(
+                "a block with {} parameters (line {line})",
+                params.len()
+            ));
+        }
+        let ty = iter_ty(iter);
+        for (param, ty) in params.iter().zip([ty, Ty::Int]) {
+            let untyped =
+                matches!(&param.type_annotation.kind, TypeKind::Named(name) if name == "Any");
+            if param.default_value.is_some()
+                || param.is_block_param
+                || !(untyped || Ty::from_type(&param.type_annotation.kind) == Some(ty))
+            {
+                return Err(format!(
+                    "a block whose parameter `{}` is not a plain name (line {line})",
+                    param.name
+                ));
+            }
+        }
+        // An empty name is one no source can read.
+        let name = |i: usize| params.get(i).map_or("", |param| param.name.as_str());
+        let slot = self.bind(name(0), ty);
+        let index_slot = indexed.then(|| self.bind(name(1), Ty::Int));
+        Ok((slot, index_slot))
+    }
+
+    /// `iter.any? do |x| … end` and `all?`, whose block ends in the condition.
+    fn any_all(
+        &mut self,
+        object: &Expr,
+        all: bool,
+        params: &[Parameter],
+        body: &[Stmt],
+        line: u32,
+    ) -> Result<KExpr, String> {
+        let Some((last, rest)) = body.split_last() else {
+            return Err(format!("an empty block (line {line})"));
+        };
+        let StmtKind::Expression(last) = &last.kind else {
+            return Err(format!(
+                "a block that does not end with an expression (line {line})"
+            ));
+        };
+        let iter = self.iterable(object)?;
+        self.scopes.push(HashMap::new());
+        let bound = self.block_params(params, &iter, false, line);
+        // `break` and `next` give the block's call a value of their own: only
+        // a loop inside the block may use them.
+        let outer = (self.loop_depth, self.in_block);
+        self.loop_depth = 0;
+        self.in_block = true;
+        let typed = bound.and_then(|(slot, _)| {
+            let body = self.stmts(rest)?;
+            let cond = if self.is_next(last) {
+                return Err(format!("`next` ends a block (line {line})"));
+            } else {
+                self.expr(last)?
+            };
+            Ok((slot, body, cond))
+        });
+        (self.loop_depth, self.in_block) = outer;
+        self.scopes.pop();
+        let (slot, body, cond) = typed?;
+        self.has_loop = true;
+        self.uses_builtins = true;
+        Ok(KExpr::AnyAll {
+            slot,
+            iter: Box::new(iter),
+            body,
+            cond: Box::new(cond),
+            all,
+        })
+    }
+
+    /// The few methods of an array a kernel knows.
+    fn builtin_method(
+        &mut self,
+        object: &Expr,
+        name: &str,
+        arguments: &[Argument],
+        line: u32,
+    ) -> Result<KExpr, String> {
+        if let ("any?" | "all?", [Argument::Block(block)]) = (name, arguments) {
+            if let Some((params, body)) = lambda(block) {
+                return self.any_all(object, name == "all?", params, body, line);
+            }
+        }
+        let unknown = || format!("calls the method `{name}` (line {line})");
+        let known = matches!(
+            (name, arguments),
+            ("length" | "len" | "size" | "empty?", [])
+                | (
+                    "index_of" | "includes?" | "include?",
+                    [Argument::Positional(_)]
+                )
+        );
+        if !known {
+            return Err(unknown());
+        }
+        let array = Box::new(self.value(object)?);
+        let Some(cell) = array.typed().cell() else {
+            return Err(unknown());
+        };
+        self.uses_builtins = true;
+        let compare = |op, left, right| KExpr::Cmp {
+            op,
+            kind: CmpKind::Int,
+            left: Box::new(left),
+            right: Box::new(right),
+        };
+        let [Argument::Positional(value)] = arguments else {
+            let length = KExpr::Length(array);
+            return Ok(match name {
+                "empty?" => compare(CmpOp::Eq, length, KExpr::Int(0)),
+                _ => length,
+            });
+        };
+        let value = Box::new(self.value(value)?);
+        // How a Float is looked for (NaN, -0.0) stays the engine's business.
+        if cell == Ty::Float || value.typed() != cell {
+            return Err(format!(
+                "looks for {} in {} (line {line})",
+                value.typed().a(),
+                array.typed().a()
+            ));
+        }
+        self.has_loop = true;
+        let place = KExpr::IndexOf {
+            array,
+            value,
+            ty: cell,
+        };
+        Ok(match name {
+            "index_of" => place,
+            _ => compare(CmpOp::Ne, place, KExpr::Int(-1)),
         })
     }
 
@@ -859,17 +1524,62 @@ impl Typer<'_> {
     }
 
     fn call(&mut self, callee: &Expr, arguments: &[Argument], line: u32) -> Result<KExpr, String> {
-        let ExprKind::Variable(name) = &callee.kind else {
-            return Err(format!("{} (line {line})", describe_expr(&callee.kind)));
+        let name = match &callee.kind {
+            ExprKind::Variable(name) => name,
+            ExprKind::Member { object, name } => {
+                return match &object.kind {
+                    ExprKind::This => {
+                        if self
+                            .class
+                            .is_some_and(|(_, class)| class.declares_field(name))
+                        {
+                            return Err(format!("calls the field `@{name}` (line {line})"));
+                        }
+                        self.call_method(name, arguments, line)
+                    }
+                    _ => self.builtin_method(object, name, arguments, line),
+                };
+            }
+            other => return Err(format!("{} (line {line})", describe_expr(other))),
         };
         if self.lookup(name).is_some() {
             return Err(format!(
                 "calls `{name}`, which is a local here (line {line})"
             ));
         }
-        let Some(&(kernel, params, ty)) = self.index.get(name.as_str()) else {
-            return Err(format!("calls `{name}` (line {line})"));
-        };
+        if let Some(&target) = self.index.get(&(None, name.as_str())) {
+            return self.call_kernel(name, target, arguments, line);
+        }
+        // `taken?(x)` in a method is `@taken?(x)` when nothing else has the
+        // name.
+        if self.class.is_some() && !self.globals.contains(name) && !(self.is_builtin)(name) {
+            self.implicit.push(name.clone());
+            return self.call_method(name, arguments, line);
+        }
+        Err(format!("calls `{name}` (line {line})"))
+    }
+
+    /// `@name(…)`: a method of the same class.
+    fn call_method(
+        &mut self,
+        name: &str,
+        arguments: &[Argument],
+        line: u32,
+    ) -> Result<KExpr, String> {
+        let class = self.class.map(|(class, _)| class);
+        match self.index.get(&(class, name)) {
+            Some(&target) if class.is_some() => self.call_kernel(name, target, arguments, line),
+            _ => Err(format!("calls `@{name}` (line {line})")),
+        }
+    }
+
+    fn call_kernel(
+        &mut self,
+        name: &str,
+        (kernel, params, ty): (u32, &[Ty], Ty),
+        arguments: &[Argument],
+        line: u32,
+    ) -> Result<KExpr, String> {
         if arguments.len() != params.len() {
             return Err(format!(
                 "calls `{name}` with {} arguments for {} parameters (line {line})",
@@ -885,7 +1595,7 @@ impl Typer<'_> {
                 ));
             };
             let value = self.value(expr)?;
-            let ty = value.ty().expect("typed");
+            let ty = value.typed();
             if ty != *expected {
                 return Err(format!(
                     "passes {} to `{name}` where {} is declared (line {line})",
@@ -898,6 +1608,51 @@ impl Typer<'_> {
         self.callees.push(kernel);
         Ok(KExpr::Call { kernel, args, ty })
     }
+}
+
+/// What a loop's variable holds.
+fn iter_ty(iter: &KIter) -> Ty {
+    match iter {
+        KIter::Range { .. } => Ty::Int,
+        KIter::Array(array) => array.typed().cell().unwrap_or(Ty::Int),
+    }
+}
+
+fn check_cell(cell: Ty, got: Ty, line: u32) -> Result<(), String> {
+    if cell == got {
+        return Ok(());
+    }
+    Err(format!(
+        "stores {} in an array of {} (line {line})",
+        got.a(),
+        cell.name()
+    ))
+}
+
+/// The parameters and the body of a block.
+fn lambda(block: &Expr) -> Option<(&[Parameter], &[Stmt])> {
+    match &block.kind {
+        ExprKind::Lambda {
+            params,
+            return_type: None,
+            body,
+        } => Some((params, body)),
+        _ => None,
+    }
+}
+
+/// `object.name do |params| body end`, with no other argument.
+fn block_call(expr: &Expr) -> Option<(&Expr, &str, &[Parameter], &[Stmt])> {
+    let ExprKind::Call { callee, arguments } = &expr.kind else {
+        return None;
+    };
+    let (ExprKind::Member { object, name }, [Argument::Block(block)]) =
+        (&callee.kind, arguments.as_slice())
+    else {
+        return None;
+    };
+    let (params, body) = lambda(block)?;
+    Some((object, name, params, body))
 }
 
 fn binary_symbol(op: ArithOp) -> &'static str {
@@ -913,7 +1668,6 @@ fn binary_symbol(op: ArithOp) -> &'static str {
 fn describe_stmt(kind: &StmtKind) -> &'static str {
     match kind {
         StmtKind::Const { .. } => "declares a constant",
-        StmtKind::For { .. } => "uses a `for` loop",
         StmtKind::Throw(_) => "throws",
         StmtKind::Defer { .. } => "uses defer",
         StmtKind::Try { .. } => "uses try/catch",
@@ -931,8 +1685,7 @@ fn describe_expr(kind: &ExprKind) -> &'static str {
         ExprKind::Null => "uses nil",
         ExprKind::Array(_) | ExprKind::Spread(_) => "uses an array",
         ExprKind::Hash(_) => "uses a hash",
-        ExprKind::Member { .. } | ExprKind::SafeMember { .. } => "calls a method or reads a field",
-        ExprKind::Index { .. } => "indexes a collection",
+        ExprKind::SafeMember { .. } => "uses `&.`",
         ExprKind::Lambda { .. } => "creates a closure",
         ExprKind::Match { .. } => "uses `match`",
         ExprKind::This | ExprKind::Super => "uses `this` or `super`",

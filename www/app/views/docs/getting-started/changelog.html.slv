@@ -18,7 +18,14 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-400 text-sm leading-relaxed mb-8">No unreleased changes.</p>
+        <p class="text-gray-300 leading-relaxed mb-6">A script&rsquo;s loops over arrays, and the methods of its classes, can run as machine code: a Sudoku solver written as a class goes from 47.7 s to 0.56 s.</p>
+        <h3 id="unreleased-performance" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Performance</h3>
+        <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">Typed methods run as machine code in scripts.</strong> Like a typed function, a method whose parameters and return value are <code>Int</code>, <code>Float</code> or <code>Bool</code> is compiled when the script loads, and it can use the fields its class declares with these types. The class must have no superclass and no <code>include</code>. A solver that tries 3,417,156 digits in a <code>Sudoku</code> class takes 0.56 s instead of 47.7 s (Ruby with YJIT: 9.9 s). <a href="/docs/language/native-kernels#methods-and-fields" class="text-cyan-400 hover:underline">Methods and fields</a></li>
+            <li><strong class="text-white">Compiled functions read and write arrays.</strong> Parameters, return values and fields can be <code>Int[]</code>, <code>Float[]</code> or <code>Bool[]</code>: <code>xs[i]</code>, <code>xs[i] = v</code>, <code>xs.length</code>, <code>xs.index_of(v)</code>, <code>xs.includes?(v)</code>. The caller&rsquo;s array is changed in place, as before. A function that builds an array or changes its length still runs on the VM. <a href="/docs/language/native-kernels#arrays" class="text-cyan-400 hover:underline">Arrays</a></li>
+            <li><strong class="text-white">Compiled functions use <code>for</code>, <code>next</code> and the usual blocks.</strong> <code>for i in 0...n</code>, <code>for x in xs</code>, and <code>each</code>, <code>each_with_index</code>, <code>times</code>, <code>any?</code> and <code>all?</code> with a block become plain loops. One of them no longer keeps a whole function off machine code. <a href="/docs/language/native-kernels#blocks" class="text-cyan-400 hover:underline">Blocks</a></li>
+            <li><strong class="text-white">A local variable may have the name of a builtin.</strong> <code>column = cell % 9</code> kept its function from being compiled, because <code>column</code> is also a builtin. <code>SOLI_NATIVE_LOG=1</code> still says why a function is not compiled. <a href="/docs/language/native-kernels#section-eligibility" class="text-cyan-400 hover:underline">Which functions qualify</a></li>
+        </ul>
     </section>
 
     <section id="v3-11-3" class="mb-16 scroll-mt-24">

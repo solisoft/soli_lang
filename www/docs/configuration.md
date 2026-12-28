@@ -402,7 +402,7 @@ The levers, cheapest first:
 | `eui` | on | EUI components — `router_eui`, `eui_capabilities`, `eui_stats` and the `/_eui` session endpoint (`eui-proto`, `blake3`, `ring`) |
 | `sql` | off | Alias for `postgres` + `mysql` + `sqlite` |
 | `solidb-driver` | on | Native SoliDB TCP driver (MessagePack over TCP, one connection per worker). Compiled in and used by default; `SOLI_DB_DRIVER=0` keeps a server on HTTP |
-| `native` | on | [Native kernels](native-kernels.md): typed numeric functions compiled to machine code (Cranelift). Off, every function runs on the bytecode VM |
+| `native` | on | [Native kernels](native-kernels.md): typed numeric functions and methods compiled to machine code (Cranelift). Off, every function runs on the bytecode VM |
 | `eui-desktop` | off | `soli desktop build --eui` — the native EUI window (`eui-client`, winit, wgpu) |
 | `core` | off | Slim production profile (`solidb-driver`, `native`): VM, Cranelift JIT, HTTP server + coroutines, templates, ORM, SoliDB, and `soli test` — omitting EUI/Wasmtime, PDF, Office, AI, SQL, Mail, S3, LSP, SSH, ES, and PASETO |
 | `web` | off | Web production profile (`core`, `sql`, `mail`, `cloud`, `paseto`): adds Postgres/MySQL/SQLite, Mailer, S3, and PASETO while still omitting PDF, Office, AI, EUI/Wasmtime, LSP, SSH, and ES |
@@ -713,7 +713,7 @@ error before its first line runs. The tree-walking interpreter that used to take
 
 | Variable / flag | Purpose | Default |
 |-----------------|---------|---------|
-| `--vm` | Run the script on the VM, with the script's typed numeric functions as native kernels: the default, named. | unset |
+| `--vm` | Run the script on the VM, with the script's typed numeric functions and methods as native kernels: the default, named. | unset |
 | `--tree` | Accepted, for scripts that still pass it: it prints that the tree-walking interpreter was removed, and runs on the VM. | unset |
 | `SOLI_ENGINE` | `vm` or `auto` (the same since 3.2); `tree` prints that the tree-walking interpreter was removed, and runs on the VM. | `auto` |
 | `SOLI_ENGINE_LOG` | `1` prints to stderr which engine runs a script (`engine: vm`). | unset |
@@ -722,7 +722,7 @@ error before its first line runs. The tree-walking interpreter that used to take
 ## Native Kernels
 
 Scripts (`soli script.sl`, `--vm`, `soli -e`, executables from `soli build tool.sl`) compile
-their typed numeric top-level functions to machine code when they load. See
+their typed numeric functions and methods to machine code when they load. See
 [Native Kernels](native-kernels.md).
 
 | Variable / flag | Purpose | Default |
