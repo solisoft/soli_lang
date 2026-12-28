@@ -2,7 +2,9 @@
 
 ## [Unreleased]
 
-The pages under `/__soli/` share one design, a build with the desktop window takes the fix of an advisory in `zbus`, and the documentation says when fewer network threads shorten the slowest requests.
+## [3.11.3] - 2026-12-28
+
+The pages under `/__soli/` share one design, a build with the desktop window takes the fix of an advisory in `zbus`, and the documentation says when fewer network threads shorten the slowest requests. Nothing to change in the app.
 
 ### Developer tools
 
