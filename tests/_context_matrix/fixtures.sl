@@ -301,6 +301,8 @@ class MxConfig
   static PORT: Int = 8080
   static ready: Bool = false
   static log: Array = []
+  static marks = KINDS.map { |kind| "#{kind}#{LIMIT}" }
+  static widest = LIMIT * 2
 
   static {
     this.ready = true
@@ -531,8 +533,7 @@ struct MxPatch
 end
 
 # `extends`, `public`, a `-> Void` method and a top-level constant: the
-# constructs only a declaration spells. No case reads MX_LIMIT yet: a view
-# sees it nil (card #1333, which holds the case to put back).
+# constructs only a declaration spells.
 const MX_LIMIT = 3
 
 class MxCat extends MxAnimal

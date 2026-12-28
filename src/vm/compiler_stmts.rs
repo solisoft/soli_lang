@@ -54,12 +54,6 @@ impl Compiler {
                     self.declare_in_place(name, false);
                     return Ok(());
                 }
-                // `next` is a zero-argument builtin returning a sentinel the
-                // tree-walker recognises in this exact position. Compile it as
-                // the jump it means, in either of the two spellings the parser
-                // produces (`next` bare, via zero-arg auto-invoke, and
-                // `next()`). A local or a user-declared global of that name is
-                // an ordinary variable and is left alone.
                 // `debug` / `debug()` as a statement: pauses a connected step
                 // debugger, or raises `RuntimeError::Breakpoint` with the
                 // frame's locals for the dev error page.
@@ -67,14 +61,8 @@ impl Compiler {
                     self.emit(Op::DebugBreak, line);
                     return Ok(());
                 }
-                if self.is_builtin_next(expr) {
-                    if !self.emit_continue(line) {
-                        return Err(CompileError::new(
-                            "`next` outside a loop is not supported in compiled mode",
-                            stmt.span,
-                        ));
-                    }
-                    return Ok(());
+                if let Some(value) = self.builtin_next(expr) {
+                    return self.compile_next(value, line);
                 }
                 // A view's write as a statement (`write_stmt`): the write
                 // op pushes nothing, so there is no value to pop.
@@ -249,12 +237,66 @@ impl Compiler {
         Ok(())
     }
 
-    /// Is this expression the `next` builtin used as a statement?
+    /// `next`, `next()`, `next value` or `next(value)`: the value it gives, if
+    /// any. `None` for every other expression.
     ///
     /// Only the builtin: a local or a global the program declared itself is an
     /// ordinary variable, and reading it must not turn into a jump.
-    fn is_builtin_next(&mut self, expr: &crate::ast::Expr) -> bool {
-        self.is_builtin_named(expr, "next")
+    fn builtin_next<'a>(&mut self, expr: &'a crate::ast::Expr) -> Option<NextValue<'a>> {
+        next_call(expr).filter(|_| self.next_is_builtin())
+    }
+
+    /// Whether `next` is the builtin here, not a name of the program's.
+    fn next_is_builtin(&mut self) -> bool {
+        self.is_builtin("next")
+    }
+
+    /// `next` as a statement, or wherever it is the whole value: evaluate what
+    /// it gives and leave. The stack holds nothing above the locals.
+    ///
+    /// At the top level of a script, outside any loop, there is nothing to
+    /// leave and it does nothing.
+    fn compile_next(&mut self, value: NextValue<'_>, line: usize) -> CompileResult<()> {
+        match value {
+            Some(value) => self.compile_expr(value)?,
+            None => {
+                self.emit(Op::Null, line);
+            }
+        }
+        if self.has_way_out() || self.expr_wrapper {
+            self.emit_next_with_value(line)
+        } else {
+            self.emit(Op::Pop, line);
+            Ok(())
+        }
+    }
+
+    /// An expression whose value is the value of the one around it — an arm
+    /// of a `match`, a branch of `? :`, the right side of `&&`, `||` or `??` —
+    /// or a `next` there, which leaves instead of giving one.
+    pub(super) fn compile_branch(&mut self, expr: &crate::ast::Expr) -> CompileResult<()> {
+        let Some(value) = self.builtin_next(expr) else {
+            return self.compile_expr(expr);
+        };
+        let line = expr.span.line as usize;
+        if !self.has_way_out() {
+            return Err(CompileError::new(
+                "`next` outside a loop, a block or a function",
+                expr.span,
+            ));
+        }
+        // Above a temporary (`1 + (x || next)`) the jump would leave it
+        // behind: leave from a frame of its own, which drops what is above
+        // the locals.
+        if self.stack_height != self.locals.len() {
+            return self.wrap_in_lambda(line, |inner| inner.compile_next(value, line));
+        }
+        let height = self.stack_height;
+        self.compile_next(value, line)?;
+        // Never reached. The code around still counts the branch's value.
+        self.stack_height = height;
+        self.emit(Op::Null, line);
+        Ok(())
     }
 
     /// `expr` is a zero-argument call (or bare read) of the builtin `wanted`,
@@ -269,13 +311,15 @@ impl Compiler {
             },
             _ => return false,
         };
-        if name != wanted {
-            return false;
-        }
+        name == wanted && self.is_builtin(wanted)
+    }
+
+    /// `name` read here is the builtin: no local or global of the program's.
+    fn is_builtin(&mut self, name: &str) -> bool {
         matches!(
             self.resolve_variable(name),
             super::compiler::VariableAccess::Global(_)
-        ) && !self.program_globals.borrow().contains(wanted)
+        ) && !self.program_globals.borrow().contains(name)
     }
 
     fn compile_let(
@@ -647,25 +691,20 @@ impl Compiler {
     }
 
     pub(super) fn emit_explicit_return(&mut self, line: usize) -> CompileResult<()> {
-        self.emit_return_finallys(line)?;
-        if let Some(outer) = self.enclosing.as_ref().filter(|_| self.expr_wrapper) {
-            self.emit(Op::ReturnFromTry(outer.locals.len() as u16), line);
-        } else {
-            self.emit_template_unwind(0, line);
-            self.emit(Op::Return, line);
-        }
-        Ok(())
+        self.emit_leave(super::compiler::Leave::Return, line)
     }
 
-    /// The parser represents a try expression by a synthetic lambda. Keep
-    /// that clean frame for locals, but store normal branch values separately
-    /// so only a source-level return unwinds through its caller.
-    pub(super) fn compile_try_value(&mut self, stmt: &Stmt, line: usize) -> CompileResult<()> {
+    /// The parser represents a `try`, `if`, `unless` or `case` used as a value
+    /// by a synthetic lambda. Keep that clean frame for locals, but store
+    /// normal branch values separately so only a source-level `return`, `next`
+    /// or `break` unwinds through its caller.
+    pub(super) fn compile_statement_value(
+        &mut self,
+        stmt: &Stmt,
+        line: usize,
+    ) -> CompileResult<()> {
         let mut body = stmt.clone();
-        let keep_next = self.is_builtin_next(&crate::ast::Expr::new(
-            crate::ast::ExprKind::Variable("next".into()),
-            stmt.span,
-        ));
+        let keep_next = self.next_is_builtin();
         set_tail_value(&mut body, keep_next, Some(TAIL_VALUE));
         self.wrap_in_lambda(line, |inner| {
             inner.begin_scope();
@@ -685,10 +724,7 @@ impl Compiler {
         mut body: Stmt,
         line: usize,
     ) -> CompileResult<()> {
-        let keep_next = self.is_builtin_next(&crate::ast::Expr::new(
-            crate::ast::ExprKind::Variable("next".into()),
-            body.span,
-        ));
+        let keep_next = self.next_is_builtin();
         set_tail_value(&mut body, keep_next, Some(TAIL_VALUE));
         self.begin_scope();
         self.emit(Op::Null, line);
@@ -1058,15 +1094,9 @@ impl Compiler {
         match &stmt.kind {
             // `next` ending a body, as the last statement of a block or of a
             // branch there (`if x … else next end` closing a block): the jump
-            // it means, as `compile_stmt` compiles it. Read as a value it
-            // failed: "`next` is not supported in compiled mode".
-            StmtKind::Expression(expr) if self.is_builtin_next(expr) => {
-                if !self.emit_continue(line) {
-                    return Err(CompileError::new(
-                        "`next` outside a loop is not supported in compiled mode",
-                        stmt.span,
-                    ));
-                }
+            // it means, as `compile_stmt` compiles it.
+            StmtKind::Expression(expr) if next_call(expr).is_some() && self.next_is_builtin() => {
+                self.compile_next(next_call(expr).flatten(), line)?;
             }
             StmtKind::Expression(expr) => {
                 match self.take_in_place_decl(stmt)? {
@@ -1123,10 +1153,7 @@ impl Compiler {
             } => {
                 // A `next` ending the body or a clause stays the jump it is
                 // (`compile_stmt`); as `return next` it failed to compile.
-                let keep_next = self.is_builtin_next(&crate::ast::Expr::new(
-                    crate::ast::ExprKind::Variable("next".into()),
-                    stmt.span,
-                ));
+                let keep_next = self.next_is_builtin();
                 let try_block = tail_as_return(try_block, keep_next);
                 let catch_clauses: Vec<CatchClause> = catch_clauses
                     .iter()
@@ -1204,17 +1231,24 @@ fn tail_as_return(stmt: &Stmt, keep_next: bool) -> Stmt {
     stmt
 }
 
-/// A zero-argument `next`, read or called: what `is_builtin_next` checks,
-/// without the scope (`keep_next` says it is the builtin).
-fn is_bare_next(expr: &crate::ast::Expr) -> bool {
-    use crate::ast::ExprKind;
-    match &expr.kind {
-        ExprKind::Variable(name) => name == "next",
-        ExprKind::Call { callee, arguments } if arguments.is_empty() => {
-            matches!(&callee.kind, ExprKind::Variable(name) if name == "next")
-        }
-        _ => false,
-    }
+/// What a `next` gives the iterator: nothing for a bare one.
+type NextValue<'a> = Option<&'a crate::ast::Expr>;
+
+/// A `next`, read or called with one value at most, and that value: what
+/// `Compiler::builtin_next` checks, without the scope.
+fn next_call(expr: &crate::ast::Expr) -> Option<NextValue<'_>> {
+    use crate::ast::expr::{Argument, ExprKind};
+    let (callee, value) = match &expr.kind {
+        ExprKind::Grouping(inner) => return next_call(inner),
+        ExprKind::Variable(_) => (expr, None),
+        ExprKind::Call { callee, arguments } => match arguments.as_slice() {
+            [] => (&**callee, None),
+            [Argument::Positional(value)] => (&**callee, Some(value)),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    matches!(&callee.kind, ExprKind::Variable(name) if name == "next").then_some(value)
 }
 
 /// The slot a `try` or a block used as a value keeps its result in. No source
@@ -1224,7 +1258,7 @@ const TAIL_VALUE: &str = "\0tail_value";
 fn set_tail_value(stmt: &mut Stmt, keep_next: bool, result: Option<&str>) {
     use crate::ast::{Expr, ExprKind};
     match &mut stmt.kind {
-        StmtKind::Expression(expr) if keep_next && is_bare_next(expr) => {}
+        StmtKind::Expression(expr) if keep_next && next_call(expr).is_some() => {}
         StmtKind::Expression(expr) => {
             if let Some(name) = result {
                 expr.kind = ExprKind::Assign {

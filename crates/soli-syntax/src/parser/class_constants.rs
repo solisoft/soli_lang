@@ -18,10 +18,14 @@
 //!
 //! * every instance `const` with a value also becomes a `static const` of the
 //!   same name (unless one is declared), so the class reads it;
-//! * in the class's methods, constructor and invariants, a bare read of one of
-//!   its constants becomes `Class.NAME` (`Outer::Inner.NAME` when nested). A
-//!   name the method binds itself — a parameter, a local, a loop or catch
-//!   variable — keeps its local meaning, and so does a call `NAME(...)`.
+//! * in the class's methods, constructor, invariants, field defaults and
+//!   `static { … }`, a bare read of one of its constants becomes `Class.NAME`
+//!   (`Outer::Inner.NAME` when nested). A name the method binds itself — a
+//!   parameter, a local, a loop or catch variable — keeps its local meaning,
+//!   and so does a call `NAME(...)`. What runs as the class is defined
+//!   (`static LIST = KINDS`, `validates("kind", {"inclusion": KINDS})`) reads
+//!   the class being built instead (`Compiler::class_body_consts`), except in
+//!   the lambdas it makes, which may run later.
 //!
 //! Both engines, the type checker and the linter see the rewritten tree, so
 //! none of them needs a lookup rule of its own.
@@ -75,54 +79,126 @@ fn resolve_with(class: &mut ClassDecl, qualifier: Expr, depth: usize) {
         .filter(|f| f.is_static)
         .map(|f| f.name.clone())
         .collect();
-    let promoted: Vec<_> = class
-        .fields
-        .iter()
-        .filter(|f| f.is_const && !f.is_static && f.initializer.is_some())
-        .filter(|f| !statics.contains(&f.name))
-        .map(|f| {
-            let mut field = f.clone();
-            field.is_static = true;
-            field
-        })
-        .collect();
-    class.fields.extend(promoted);
+    // Each right after its `const`: a later `static LIST = KINDS` reads it.
+    let fields = std::mem::take(&mut class.fields);
+    for field in fields {
+        let promoted = (field.is_const
+            && !field.is_static
+            && field.initializer.is_some()
+            && !statics.contains(&field.name))
+        .then(|| {
+            let mut constant = field.clone();
+            constant.is_static = true;
+            constant
+        });
+        class.fields.push(field);
+        class.fields.extend(promoted);
+    }
 
+    let own = Own {
+        constants: &constants,
+        qualifier: &qualifier,
+    };
     for method in class
         .methods
         .iter_mut()
         .chain(class.concern_class_methods.iter_mut())
     {
-        rewrite_method(method, &constants, &qualifier);
+        rewrite_method(method, &own);
     }
     if let Some(ctor) = &mut class.constructor {
-        let bound = bound_names(&ctor.params, ctor.body.make_mut());
-        rewrite_stmts(ctor.body.make_mut(), &constants, &bound, &qualifier);
+        own.rewrite_body(&ctor.params, ctor.body.make_mut());
     }
     for invariant in &mut class.invariants {
-        let bound = bound_names(&[], invariant.body.make_mut());
-        rewrite_stmts(invariant.body.make_mut(), &constants, &bound, &qualifier);
+        own.rewrite_body(&[], invariant.body.make_mut());
+    }
+    if let Some(block) = &mut class.static_block {
+        own.rewrite_body(&[], block);
+    }
+    for hook in class
+        .included_hooks
+        .iter_mut()
+        .chain(class.extended_hooks.iter_mut())
+    {
+        own.rewrite_body(&[], hook);
+    }
+    for field in &mut class.fields {
+        let Some(initializer) = &mut field.initializer else {
+            continue;
+        };
+        let bound = bound_in(&[], &mut |on_stmt, on_expr| {
+            crate::ast::walk::walk_expr(initializer, on_stmt, on_expr)
+        });
+        // An instance field's default runs for each `new`, a static one's as
+        // the class is defined.
+        rewrite_expr(initializer, &own.reads(&bound, field.is_static));
+    }
+    let bound = bound_names(&[], &class.class_statements);
+    rewrite_stmts(&mut class.class_statements, &own.reads(&bound, true));
+}
+
+/// A class's constants and the name that reaches it.
+struct Own<'a> {
+    constants: &'a HashSet<String>,
+    qualifier: &'a Expr,
+}
+
+impl<'a> Own<'a> {
+    fn reads(&self, bound: &'a HashSet<String>, in_class_body: bool) -> Reads<'a> {
+        Reads {
+            constants: self.constants,
+            bound,
+            qualifier: self.qualifier,
+            in_class_body,
+        }
+    }
+
+    fn rewrite_body(&self, params: &[Parameter], body: &mut [Stmt]) {
+        let bound = bound_names(params, body);
+        rewrite_stmts(body, &self.reads(&bound, false));
     }
 }
 
-fn rewrite_method(method: &mut MethodDecl, constants: &HashSet<String>, qualifier: &Expr) {
+/// Which bare names to rewrite, and into what.
+#[derive(Clone, Copy)]
+struct Reads<'a> {
+    constants: &'a HashSet<String>,
+    /// The names the code binds itself.
+    bound: &'a HashSet<String>,
+    qualifier: &'a Expr,
+    /// Code that runs as the class is defined, where the compiler reads the
+    /// constant from the class being built: only the lambdas in it, which may
+    /// run later, are rewritten.
+    in_class_body: bool,
+}
+
+fn rewrite_method(method: &mut MethodDecl, own: &Own<'_>) {
     let bound = bound_names(&method.params, method.body.make_mut());
+    let reads = &own.reads(&bound, false);
     for param in &mut method.params {
         if let Some(default) = &mut param.default_value {
-            rewrite_expr(default, constants, &bound, qualifier);
+            rewrite_expr(default, reads);
         }
     }
-    rewrite_stmts(method.body.make_mut(), constants, &bound, qualifier);
+    rewrite_stmts(method.body.make_mut(), reads);
 }
+
+type Walk<'a> = dyn FnMut(&mut dyn FnMut(&Stmt), &mut dyn FnMut(&Expr)) + 'a;
 
 /// Every name a body binds: parameters (its own and its lambdas'), locals,
 /// assignment targets, loop, comprehension and catch variables.
 fn bound_names(params: &[Parameter], body: &[Stmt]) -> HashSet<String> {
+    bound_in(params, &mut |on_stmt, on_expr| {
+        crate::ast::walk::walk_stmts(body, on_stmt, on_expr)
+    })
+}
+
+/// [`bound_names`] of the code `walk` goes through.
+fn bound_in(params: &[Parameter], walk: &mut Walk<'_>) -> HashSet<String> {
     // Both callbacks add to it, so it is shared through a `RefCell`.
     let bound: std::cell::RefCell<HashSet<String>> =
         std::cell::RefCell::new(params.iter().map(|p| p.name.clone()).collect());
-    crate::ast::walk::walk_stmts(
-        body,
+    walk(
         &mut |stmt| match &stmt.kind {
             StmtKind::Let { name, .. } | StmtKind::Const { name, .. } => {
                 bound.borrow_mut().insert(name.clone());
@@ -167,24 +243,14 @@ fn bound_names(params: &[Parameter], body: &[Stmt]) -> HashSet<String> {
     bound.into_inner()
 }
 
-fn rewrite_stmts(
-    stmts: &mut [Stmt],
-    constants: &HashSet<String>,
-    bound: &HashSet<String>,
-    qualifier: &Expr,
-) {
+fn rewrite_stmts(stmts: &mut [Stmt], reads: &Reads<'_>) {
     for stmt in stmts {
-        rewrite_stmt(stmt, constants, bound, qualifier);
+        rewrite_stmt(stmt, reads);
     }
 }
 
-fn rewrite_stmt(
-    stmt: &mut Stmt,
-    constants: &HashSet<String>,
-    bound: &HashSet<String>,
-    qualifier: &Expr,
-) {
-    let expr = |e: &mut Expr| rewrite_expr(e, constants, bound, qualifier);
+fn rewrite_stmt(stmt: &mut Stmt, reads: &Reads<'_>) {
+    let expr = |e: &mut Expr| rewrite_expr(e, reads);
     match &mut stmt.kind {
         StmtKind::Expression(e) | StmtKind::Defer { action: e, .. } | StmtKind::Throw(e) => expr(e),
         StmtKind::Let { initializer, .. } => {
@@ -193,7 +259,7 @@ fn rewrite_stmt(
             }
         }
         StmtKind::Const { initializer, .. } => expr(initializer),
-        StmtKind::Block(stmts) => rewrite_stmts(stmts, constants, bound, qualifier),
+        StmtKind::Block(stmts) => rewrite_stmts(stmts, reads),
         StmtKind::If {
             condition,
             then_branch,
@@ -205,9 +271,9 @@ fn rewrite_stmt(
             else_branch,
         } => {
             expr(condition);
-            rewrite_stmt(then_branch, constants, bound, qualifier);
+            rewrite_stmt(then_branch, reads);
             if let Some(other) = else_branch {
-                rewrite_stmt(other, constants, bound, qualifier);
+                rewrite_stmt(other, reads);
             }
         }
         StmtKind::Case {
@@ -222,19 +288,19 @@ fn rewrite_stmt(
                 for pattern in &mut when.patterns {
                     expr(pattern);
                 }
-                rewrite_stmt(&mut when.body, constants, bound, qualifier);
+                rewrite_stmt(&mut when.body, reads);
             }
             if let Some(other) = else_branch {
-                rewrite_stmt(other, constants, bound, qualifier);
+                rewrite_stmt(other, reads);
             }
         }
         StmtKind::While { condition, body } => {
             expr(condition);
-            rewrite_stmt(body, constants, bound, qualifier);
+            rewrite_stmt(body, reads);
         }
         StmtKind::For { iterable, body, .. } => {
             expr(iterable);
-            rewrite_stmt(body, constants, bound, qualifier);
+            rewrite_stmt(body, reads);
         }
         StmtKind::Return(value) => {
             if let Some(e) = value {
@@ -246,12 +312,12 @@ fn rewrite_stmt(
             catch_clauses,
             finally_block,
         } => {
-            rewrite_stmt(try_block, constants, bound, qualifier);
+            rewrite_stmt(try_block, reads);
             for clause in catch_clauses {
-                rewrite_stmt(&mut clause.body, constants, bound, qualifier);
+                rewrite_stmt(&mut clause.body, reads);
             }
             if let Some(finally) = finally_block {
-                rewrite_stmt(finally, constants, bound, qualifier);
+                rewrite_stmt(finally, reads);
             }
         }
         // A function, class or enum declared inside a method is a scope of
@@ -266,34 +332,25 @@ fn rewrite_stmt(
     }
 }
 
-fn rewrite_args(
-    arguments: &mut [Argument],
-    constants: &HashSet<String>,
-    bound: &HashSet<String>,
-    qualifier: &Expr,
-) {
+fn rewrite_args(arguments: &mut [Argument], reads: &Reads<'_>) {
     for arg in arguments {
         match arg {
-            Argument::Positional(e) | Argument::Block(e) => {
-                rewrite_expr(e, constants, bound, qualifier)
-            }
-            Argument::Named(named) => rewrite_expr(&mut named.value, constants, bound, qualifier),
+            Argument::Positional(e) | Argument::Block(e) => rewrite_expr(e, reads),
+            Argument::Named(named) => rewrite_expr(&mut named.value, reads),
         }
     }
 }
 
-fn rewrite_expr(
-    expr: &mut Expr,
-    constants: &HashSet<String>,
-    bound: &HashSet<String>,
-    qualifier: &Expr,
-) {
-    let sub = |e: &mut Expr| rewrite_expr(e, constants, bound, qualifier);
+fn rewrite_expr(expr: &mut Expr, reads: &Reads<'_>) {
+    let sub = |e: &mut Expr| rewrite_expr(e, reads);
     match &mut expr.kind {
         ExprKind::Variable(name) => {
-            if constants.contains(name.as_str()) && !bound.contains(name.as_str()) {
+            if !reads.in_class_body
+                && reads.constants.contains(name.as_str())
+                && !reads.bound.contains(name.as_str())
+            {
                 let name = std::mem::take(name);
-                let mut object = qualifier.clone();
+                let mut object = reads.qualifier.clone();
                 object.span = expr.span;
                 expr.kind = ExprKind::Member {
                     object: Box::new(object),
@@ -344,14 +401,14 @@ fn rewrite_expr(
             if !matches!(callee.kind, ExprKind::Variable(_)) {
                 sub(callee);
             }
-            rewrite_args(arguments, constants, bound, qualifier);
+            rewrite_args(arguments, reads);
         }
         ExprKind::New {
             class_expr,
             arguments,
         } => {
             sub(class_expr);
-            rewrite_args(arguments, constants, bound, qualifier);
+            rewrite_args(arguments, reads);
         }
         ExprKind::Index { object, index } => {
             sub(object);
@@ -368,18 +425,22 @@ fn rewrite_expr(
                 sub(v);
             }
         }
-        ExprKind::Block(stmts) => rewrite_stmts(stmts, constants, bound, qualifier),
+        ExprKind::Block(stmts) => rewrite_stmts(stmts, reads),
         ExprKind::Assign { target, value } | ExprKind::CompoundAssign { target, value, .. } => {
             sub(target);
             sub(value);
         }
         ExprKind::Lambda { params, body, .. } => {
+            let reads = &Reads {
+                in_class_body: false,
+                ..*reads
+            };
             for param in params.iter_mut() {
                 if let Some(default) = &mut param.default_value {
-                    sub(default);
+                    rewrite_expr(default, reads);
                 }
             }
-            rewrite_stmts(body.make_mut(), constants, bound, qualifier);
+            rewrite_stmts(body.make_mut(), reads);
         }
         ExprKind::If {
             condition,
@@ -434,5 +495,88 @@ fn rewrite_expr(
             sub(inner);
             sub(fallback);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lexer::Scanner;
+    use crate::parser::Parser;
+
+    /// The bare `KINDS` and the `Top.KINDS` the code of the class holds.
+    fn reads_of(body: &str) -> Result<(usize, usize), String> {
+        let source = format!("class Top\n  const KINDS = [1]\n{body}\nend");
+        let tokens = Scanner::new(&source)
+            .scan_tokens()
+            .map_err(|e| e.to_string())?;
+        let program = Parser::new(tokens).parse().map_err(|e| e.to_string())?;
+        let (mut bare, mut qualified) = (0, 0);
+        crate::ast::walk::walk_stmts(
+            &program.statements,
+            &mut |_| {},
+            &mut |expr| match &expr.kind {
+                ExprKind::Variable(name) if name == "KINDS" => bare += 1,
+                ExprKind::Member { name, .. } if name == "KINDS" => qualified += 1,
+                _ => {}
+            },
+        );
+        Ok((bare, qualified))
+    }
+
+    #[test]
+    fn what_runs_with_the_class_defined_names_the_class() -> Result<(), String> {
+        for body in [
+            "  def get\n    KINDS\n  end",
+            "  size: Int = KINDS",
+            "  static {\n    this.other = KINDS\n  }",
+            "  static later = fn() { KINDS }",
+            "  scope(\"s\", fn() { KINDS })",
+        ] {
+            assert_eq!(reads_of(body)?, (0, 1), "{body}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn what_runs_in_the_class_body_keeps_the_bare_name() -> Result<(), String> {
+        for body in [
+            "  static LIST = KINDS",
+            "  validates(\"k\", {\"inclusion\": KINDS})",
+        ] {
+            assert_eq!(reads_of(body)?, (1, 0), "{body}");
+        }
+        assert_eq!(reads_of("  static LIST = KINDS.map { |k| KINDS }")?, (1, 1));
+        Ok(())
+    }
+
+    #[test]
+    fn a_name_the_code_binds_is_its_own() -> Result<(), String> {
+        assert_eq!(reads_of("  static f = fn(KINDS) { KINDS }")?, (1, 0));
+        Ok(())
+    }
+
+    #[test]
+    fn a_constant_is_on_the_class_right_after_its_line() -> Result<(), String> {
+        let source = "class Top\n  const A = 1\n  static B = A\n  const C = 2\nend";
+        let tokens = Scanner::new(source)
+            .scan_tokens()
+            .map_err(|e| e.to_string())?;
+        let program = Parser::new(tokens).parse().map_err(|e| e.to_string())?;
+        let [Stmt {
+            kind: StmtKind::Class(class),
+            ..
+        }] = program.statements.as_slice()
+        else {
+            return Err(format!("{:?}", program.statements));
+        };
+        let statics: Vec<&str> = class
+            .fields
+            .iter()
+            .filter(|field| field.is_static)
+            .map(|field| field.name.as_str())
+            .collect();
+        assert_eq!(statics, ["A", "B", "C"]);
+        Ok(())
     }
 }

@@ -71,6 +71,11 @@ impl TypeChecker {
         if crate::hooks::is_bare_call_builtin(name) {
             return Ok(super::access::collapse_zero_arg_method(ty));
         }
+        // A bare `next` leaves (`x || next`): it gives no value to judge.
+        if name == "next" && !self.env.is_variable(name) && !self.declared_functions.contains(name)
+        {
+            return Ok(Type::Any);
+        }
         // A `def` of this file or project that takes no argument, read bare
         // (`current_user["k"]`, `if signed_in?`): both engines call it, so the
         // value is what it returns (#631). Unless a local shadows it.

@@ -148,6 +148,44 @@
         <code class="text-orange-300">[key, value]</code> pairs, and its second name is still an index.
     </p>
 
+    <p id="block-methods" class="text-gray-400 mb-4 scroll-mt-24">
+        <code class="text-orange-300">.each_with_index do |item, i|</code> and
+        <code class="text-orange-300">.times do |i|</code> open a block of markup too. No other method does
+        (<code class="text-orange-300">map</code>, <code class="text-orange-300">select</code>&hellip;): prepare the list first,
+        then loop over it. A <code class="text-orange-300">{ |item| &hellip; }</code> block has to end inside its tag.
+    </p>
+    <div class="rounded-lg bg-[#171412] overflow-hidden mb-6">
+        <label class="block px-4 py-2 bg-white/5 text-xs text-gray-400 font-mono border-b border-white/5">template.html.slv</label>
+        <div class="p-4 overflow-x-auto">
+<pre><code class="language-erb text-sm">&lt;% items.each_with_index do |item, i| %&gt;
+  &lt;li&gt;&lt;%= i + 1 %&gt;. &lt;%= item.name %&gt;&lt;/li&gt;
+&lt;% end %&gt;
+
+&lt;% 3.times do |i| %&gt;&lt;span&gt;★&lt;/span&gt;&lt;% end %&gt;</code></pre>
+        </div>
+    </div>
+
+    <p id="case-in-output" class="text-gray-400 mb-4 scroll-mt-24">
+        <code class="text-orange-300">case</code>, <code class="text-orange-300">if</code>, <code class="text-orange-300">unless</code> and
+        <code class="text-orange-300">try</code> give a value to an output tag when the whole statement is in the tag:
+    </p>
+    <div class="rounded-lg bg-[#171412] overflow-hidden mb-6">
+        <label class="block px-4 py-2 bg-white/5 text-xs text-gray-400 font-mono border-b border-white/5">template.html.slv</label>
+        <div class="p-4 overflow-x-auto">
+<pre><code class="language-erb text-sm">&lt;%= case order.status
+    when "paid" then "Paid"
+    when "sent", "delivered" then "On its way"
+    else "Pending"
+    end %&gt;</code></pre>
+        </div>
+    </div>
+
+    <p id="app-constants" class="text-gray-400 mb-4 scroll-mt-24">
+        A constant declared at the top level of an app file
+        (<code class="text-orange-300">const PAGE_SIZE = 20</code> in a model or a service) is read by its name in a
+        view, as a class is.
+    </p>
+
     <p class="text-gray-400 mb-12">
         <code class="text-orange-300">else</code> follows an
         <code class="text-orange-300">unless</code>;

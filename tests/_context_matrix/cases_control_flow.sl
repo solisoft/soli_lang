@@ -77,6 +77,130 @@ def next_in_map_gives_nil # => [null, 4, 6]
   end
 end
 
+def next_with_a_value # => [10, 0, 30]
+  [1, 2, 3].map do |i|
+    next 0 if i == 2
+    i * 10
+  end
+end
+
+def next_with_an_array # => [[1, 2], [2, 4]]
+  [1, 2].map do |i|
+    next [i, 4] if i == 2
+    [i, i * 2]
+  end
+end
+
+def next_with_a_negative_number # => [-1, 2]
+  [1, 2].map { |i| next -1 if i == 1; i }
+end
+
+def next_with_a_value_in_a_loop # => [1, 3]
+  r = []
+  for i in [1, 2, 3]
+    next i if i == 2
+    r.push(i)
+  end
+  r
+end
+
+def next_as_a_match_arm # => [10, 30]
+  r = []
+  for i in [1, 2, 3]
+    tens = match i { 2 => next, n => n * 10 }
+    r.push(tens)
+  end
+  r
+end
+
+def next_with_a_value_as_a_match_arm # => [10, 0, 30]
+  [1, 2, 3].map { |i| match i { 2 => next 0, n => n * 10 } }
+end
+
+def next_in_a_ternary # => [1, 3]
+  r = []
+  for i in [1, 2, 3]
+    r.push(i == 2 ? next : i)
+  end
+  r
+end
+
+def next_after_or # => [1, 3]
+  r = []
+  for i in [1, nil, 3]
+    v = i || next
+    r.push(v)
+  end
+  r
+end
+
+def next_above_a_temporary # => [101, 103]
+  r = []
+  for i in [1, nil, 3]
+    r.push(100 + (i || next))
+  end
+  r
+end
+
+def next_in_a_try_value # => [1, 3]
+  r = []
+  for i in [1, 2, 3]
+    v = try
+      next if i == 2
+      i
+    catch e
+      0
+    end
+    r.push(v)
+  end
+  r
+end
+
+def break_in_a_try_value # => [1]
+  r = []
+  for i in [1, 2, 3]
+    v = try
+      break if i == 2
+      i
+    catch e
+      0
+    end
+    r.push(v)
+  end
+  r
+end
+
+def minus_after_a_postfix_condition # => -1
+  r = []
+  r.push(1) if r.length < 2
+  -1
+end
+
+def next_in_an_if_value # => [1, 3]
+  r = []
+  for i in [1, 2, 3]
+    v = if i == 2
+      next
+    else
+      i
+    end
+    r.push(v)
+  end
+  r
+end
+
+def return_in_a_case_value # => early
+  v = case 1
+  when 1 then return "early"
+  else 2
+  end
+  "then #{v}"
+end
+
+def next_in_a_comprehension # => [10, 30]
+  [match i { 2 => next, n => n * 10 } for i in [1, 2, 3]]
+end
+
 def next_in_for # => [1, 3]
   r = []
   for i in [1, 2, 3]

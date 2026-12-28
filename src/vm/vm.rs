@@ -4361,10 +4361,10 @@ impl Vm {
                         self.stack.push(Value::VmClosure(closure));
                     }
                 }
-                Op::ReturnFromTry(locals) => {
+                Op::LeaveExpression(locals, way) => {
                     let result = self.pop();
                     self.leave_frame();
-                    // The caller's Jump skips its return path on normal completion.
+                    // The caller's Jump skips its ways out on normal completion.
                     // A partially evaluated expression (e.g. another argument)
                     // must not shift the slots used by an enclosing finally.
                     let Some(caller) = self.frames.last_mut() else {
@@ -4374,7 +4374,7 @@ impl Vm {
                         caller.closure.proto.chunk.code.get(caller.ip),
                         Some(Op::Jump(_))
                     ));
-                    caller.ip += 1;
+                    caller.ip += way as usize;
                     self.stack.truncate(caller.stack_base + locals as usize);
                     self.stack.push(result);
                 }

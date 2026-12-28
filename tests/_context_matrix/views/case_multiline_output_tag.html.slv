@@ -1,0 +1,5 @@
+<%= case @count
+  when 1 then "one"
+  when 2, 3 then "a few"
+  else "many"
+end %>

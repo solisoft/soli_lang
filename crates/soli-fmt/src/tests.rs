@@ -1580,6 +1580,14 @@ fn explicit_any_survives_formatting_without_annotating_other_parameters() {
 }
 
 #[test]
+fn next_keeps_the_way_its_value_is_written() {
+    let src = "rows = [1, 2].map do |i|\n  next 0 if i == 2\n  next [i, -1] if i == 3\n  \
+               next -1 unless i\n  next(i) if i > 5\n  next if i > 9\n  i\nend\n";
+    assert_fmt(src, src);
+    assert_idempotent(src);
+}
+
+#[test]
 fn defer_preserves_the_two_forms_and_existing_calls() {
     let source = "def f(x)\n  defer cleanup(x)\n  defer do\n    # release last\n    release(x)\n  end\n  defer(x)\nend\n";
     assert_fmt(source, source);

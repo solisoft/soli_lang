@@ -330,7 +330,7 @@ impl TypeChecker {
                 };
                 let alias = self.collection_binding(value);
                 let origin = self.function_source(value);
-                self.env.define(name.clone(), defined_type);
+                self.env.define_assigned(name.clone(), defined_type);
                 if origin.is_some() {
                     self.env.set_function_origin(name, origin);
                 }

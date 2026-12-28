@@ -5947,7 +5947,7 @@ end
 
 ### next
 
-Skips to the next iteration of a loop.
+Skips to the next iteration of a loop. In a block, it is done with this element.
 
 **Example:**
 ```soli
@@ -5959,6 +5959,33 @@ for i in range(0, 5)
 end
 # prints: 0, 1, 3, 4
 ```
+
+`next value` gives the block's value for that element, `nil` without one. A
+loop evaluates the value and drops it:
+
+```soli
+[1, 2, 3].map do |n|
+  next 0 if n == 2
+
+  n * 10
+end
+# [10, 0, 30]
+```
+
+`next` also stands where a value is read: an arm of a `match`, a branch of
+`? :`, the right side of `||`, `&&` or `??`.
+
+```soli
+for row in rows
+  email = row["email"] || next
+  kind = match row["kind"] { "bot" => next, other => other }
+  print("#{email}: #{kind}")
+end
+```
+
+It takes one value, on the same line: `next [key, value]` for two. The space
+matters before a bracket or a sign: `next[0]` and `next - 1` read a variable
+called `next`.
 
 ### await
 

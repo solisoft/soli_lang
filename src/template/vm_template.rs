@@ -298,8 +298,8 @@ impl VmTemplate {
     /// The template's arguments: each free name's value in `assigned` (what a
     /// layout's view assigned), else its data value, else the inherited
     /// controller's `@ivar` of that name, else its value in `names` (the
-    /// view's scope past its data), else an app class in `globals` (the
-    /// worker's), else nil.
+    /// view's scope past its data), else an app class or constant in
+    /// `globals` (the worker's), else nil.
     ///
     /// Under `strict` undefined-variable checking, a free read none of them
     /// binds is [`Unbound::Missing`]: the tree-walker renders the view, so
@@ -365,13 +365,17 @@ impl VmTemplate {
                 reads_ivars = true;
                 None
             } else {
-                // Past the view's scope, the app's classes (a service in
-                // `app/services`), which only the worker's globals hold: the
-                // tree-walker read them from the interpreter that loaded
-                // them. Only classes: an unset `@flash` is the free name
+                // Past the view's scope, the app's classes and constants (a
+                // service in `app/services`, `const LIMIT = 3` beside it),
+                // which only the worker's globals hold: the tree-walker read
+                // them from the interpreter that loaded them. A constant is
+                // known by its capital: an unset `@flash` is the free name
                 // `flash` too, and must stay nil, not the `flash` builtin.
                 bound(names, name).or_else(|| match globals.get(name) {
                     Some(class @ Value::Class(_)) => Some(class.clone()),
+                    Some(constant) if name.starts_with(char::is_uppercase) => {
+                        Some(constant.clone())
+                    }
                     _ => {
                         reads_ivars |= free;
                         None

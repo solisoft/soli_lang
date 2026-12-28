@@ -1,0 +1,5 @@
+<%= if @count > 2
+  "many"
+else
+  "few"
+end %>

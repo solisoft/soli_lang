@@ -347,11 +347,8 @@ impl Parser {
         };
 
         self.advance();
-        let has_paren = self.match_token(&TokenKind::LeftParen);
-        let cond = self.expression()?;
-        if has_paren {
-            self.expect(&TokenKind::RightParen)?;
-        }
+        // One expression, no leading-paren special case — see `if_statement`.
+        let cond = self.expression_condition_inline()?;
         self.match_token(&TokenKind::Semicolon);
         let span = start_span.merge(&self.previous_span());
         let condition = if negate {
@@ -883,7 +880,7 @@ impl Parser {
             self.advance(); // consume if
                             // One expression, no leading-paren special case — see `if_statement`.
                             // Consuming the `(` here stopped `stmt if (a + 1) == 2` at the `)`.
-            let cond = self.expression()?;
+            let cond = self.expression_condition_inline()?;
 
             // Consume optional semicolon for postfix if
             if self.check(&TokenKind::Semicolon) {
@@ -912,7 +909,7 @@ impl Parser {
             self.advance(); // consume unless
                             // One expression, no leading-paren special case — see `if_statement`.
                             // Consuming the `(` here stopped `stmt if (a + 1) == 2` at the `)`.
-            let cond = self.expression()?;
+            let cond = self.expression_condition_inline()?;
 
             // Consume optional semicolon for postfix unless
             if self.check(&TokenKind::Semicolon) {

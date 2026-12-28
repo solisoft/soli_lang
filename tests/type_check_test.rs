@@ -246,3 +246,60 @@ print(Referential.helper)
         );
     }
 }
+
+/// The messages of the errors in `source`, none when it is accepted.
+fn errors_of(source: &str) -> Vec<String> {
+    type_check_source(source, None)
+        .err()
+        .unwrap_or_default()
+        .iter()
+        .map(|error| error.to_string())
+        .collect()
+}
+
+/// A variable a branch, a loop or a `try` assigns is the function's (#1327).
+#[test]
+fn a_variable_assigned_in_a_branch_is_read_after_it() {
+    for body in [
+        "if n > 1\n    v = 1\n  else\n    v = 2\n  end",
+        "unless n > 1\n    v = 1\n  end",
+        "case n\n  when 1 then v = 1\n  else v = 2\n  end",
+        "for i in 1..n\n    v = i\n  end",
+        "while n > 9\n    v = n\n    break\n  end",
+        "try\n    v = n\n  catch e\n    v = 0\n  finally\n    print(n)\n  end",
+        "if n > 1\n    if n > 2\n      v = 1\n    end\n  end",
+    ] {
+        let source = format!("def read(n: Int)\n  {body}\n  v\nend\nprint(read(3))\n");
+        assert_eq!(errors_of(&source), Vec::<String>::new(), "{source}");
+        let source = format!("n = 3\n{body}\nprint(v)\n");
+        assert_eq!(errors_of(&source), Vec::<String>::new(), "{source}");
+    }
+}
+
+/// What stays in its block, at run time too.
+#[test]
+fn a_variable_of_a_block_is_not_read_after_it() {
+    for (body, name) in [
+        ("if n > 1\n    let v = 1\n  end", "v"),
+        ("for v in 1..n\n    print(v)\n  end", "v"),
+        ("try\n    print(n)\n  catch v\n    print(v)\n  end", "v"),
+        ("[n].each { |i| v = i }", "v"),
+        ("later = fn() { v = 1 }", "v"),
+    ] {
+        let source = format!("def read(n: Int)\n  {body}\n  {name}\nend\nprint(read(3))\n");
+        let errors = errors_of(&source);
+        assert!(
+            errors.iter().any(|e| e.contains("Undefined variable 'v'")),
+            "{source}: {errors:?}"
+        );
+    }
+}
+
+/// `next` gives a value or none, and is no value itself.
+#[test]
+fn next_with_a_value_type_checks() {
+    let source = "for x in [1, 2]\n  next 0 if x == 1\n  y = match x { 2 => next, n => n }\n  \
+                  z = x > 1 ? next : x + 1\n  w = nil || next\n  print(y, z, w)\nend\n\
+                  print([1, 2].map { |i| next [i, i] if i == 1; i })\n";
+    assert_eq!(errors_of(source), Vec::<String>::new());
+}

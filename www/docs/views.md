@@ -73,6 +73,33 @@ Over an array, the same two names are the element and its index, as with
 `<% for item, i in items %>`. A `for` over a hash gives `[key, value]` pairs,
 and its second name is still an index.
 
+`.each_with_index do |item, i|` and `.times do |i|` open a block of markup too:
+
+```erb
+<% items.each_with_index do |item, i| %>
+  <li><%= i + 1 %>. <%= item.name %></li>
+<% end %>
+
+<% 3.times do |i| %><span>★</span><% end %>
+```
+
+No other method does (`map`, `select`…): prepare the list first, then loop over
+it. A `{ |item| … }` block has to end inside its tag.
+
+`case`, `if`, `unless` and `try` give a value to an output tag when the whole
+statement is in the tag:
+
+```erb
+<%= case order.status
+    when "paid" then "Paid"
+    when "sent", "delivered" then "On its way"
+    else "Pending"
+    end %>
+```
+
+A constant declared at the top level of an app file (`const PAGE_SIZE = 20` in
+a model or a service) is read by its name in a view, as a class is.
+
 `unless` is a block here too — the guard form, for the branch you want when a
 condition is *not* met, without writing `if !(...)`:
 

@@ -789,3 +789,11 @@ def o_extends_and_a_void_method # => animal:[null]:
   cat = MxCat.new("Tom")
   "#{cat.kind}:[#{cat.purr}]:"
 end
+
+def o_top_level_constant # => 4
+  MX_LIMIT + 1
+end
+
+def o_static_from_the_class_constants # => a3 b3 6
+  "#{MxConfig.marks.join(" ")} #{MxConfig.widest}"
+end

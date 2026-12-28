@@ -139,7 +139,7 @@ impl Compiler {
             // The subject and the bindings are the whole stack here: a block
             // body needs no frame of its own.
             self.resync_stack_height();
-            self.compile_expr(&arm.body)?;
+            self.compile_branch(&arm.body)?;
 
             // A binding a closure in the guard or the body captured is closed
             // as it leaves the stack, as `end_scope` closes a block's locals:
@@ -541,7 +541,7 @@ impl Compiler {
             self.emit(Op::Pop, line);
 
             // Compile the arm body
-            self.compile_expr(&arm.body)?;
+            self.compile_branch(&arm.body)?;
 
             // Jump to end of match
             end_jumps.push(self.emit_jump(Op::Jump(0), line));

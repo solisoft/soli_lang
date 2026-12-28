@@ -94,6 +94,16 @@ pub enum FunctionType {
     Lambda,
 }
 
+/// How control leaves an expression wrapper ([`Compiler::wrap_in_lambda`])
+/// other than with the expression's value. The number is the entry
+/// `Op::LeaveExpression` takes in [`Compiler::emit_ways_out`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Leave {
+    Return = 1,
+    Next = 2,
+    Break = 3,
+}
+
 /// A set of global names shared, read-only, between compilers — see
 /// [`Compiler::base_globals`].
 pub type GlobalNames = Rc<HashSet<String>>;
@@ -1393,24 +1403,115 @@ impl Compiler {
         body(self)?;
         self.emit(Op::Return, line);
         let proto = self.finish_function(line);
-        let returns = proto
-            .chunk
-            .code
-            .iter()
-            .any(|op| matches!(op, Op::ReturnFromTry(_)));
+        let ways: Vec<Leave> = [Leave::Return, Leave::Next, Leave::Break]
+            .into_iter()
+            .filter(|way| {
+                let taken = |op: &Op| matches!(op, Op::LeaveExpression(_, w) if *w == *way as u8);
+                proto.chunk.code.iter().any(taken)
+            })
+            .collect();
         let idx = self.add_constant(Constant::Function(Arc::new(proto)));
         self.emit(Op::Closure(idx), line);
         self.emit(Op::Call(0), line);
-        if returns {
-            let height = self.stack_height;
-            let normal = self.emit_jump(Op::Jump(0), line);
-            if self.function_type == FunctionType::Constructor {
-                self.emit(Op::Pop, line);
-                self.emit_default_return_value(line);
+        if !ways.is_empty() {
+            self.emit_ways_out(&ways, line)?;
+        }
+        Ok(())
+    }
+
+    /// What follows the call of an expression wrapper that a `return`, `next`
+    /// or `break` may leave: a jump over the ways out, then one jump per way,
+    /// in the order of [`Leave`] — `Op::LeaveExpression` picks one. Each way
+    /// starts with this frame's locals and the value given to `return` or
+    /// `next` on the stack.
+    fn emit_ways_out(&mut self, ways: &[Leave], line: usize) -> CompileResult<()> {
+        let height = self.stack_height;
+        let normal = self.emit_jump(Op::Jump(0), line);
+        let entries = [Leave::Return, Leave::Next, Leave::Break]
+            .map(|way| (way, self.emit_jump(Op::Jump(0), line)));
+        for (way, entry) in entries {
+            self.patch_jump(entry);
+            if !ways.contains(&way) {
+                continue;
             }
-            self.emit_explicit_return(line)?;
-            self.patch_jump(normal);
-            self.stack_height = height;
+            self.stack_height = self.locals.len() + 1;
+            match way {
+                Leave::Return => {
+                    if self.function_type == FunctionType::Constructor {
+                        self.emit(Op::Pop, line);
+                        self.emit_default_return_value(line);
+                    }
+                    self.emit_explicit_return(line)?;
+                }
+                Leave::Next => self.emit_next_with_value(line)?,
+                Leave::Break => {
+                    self.emit(Op::Pop, line);
+                    if !self.emit_break(line) {
+                        return Err(self.jump_refused("break", line));
+                    }
+                }
+            }
+        }
+        self.patch_jump(normal);
+        self.stack_height = height;
+        Ok(())
+    }
+
+    /// A `finally` run on the way out of a `next` or `break` failed to compile.
+    pub(super) fn jump_refused(&self, word: &str, line: usize) -> CompileError {
+        CompileError::new(
+            format!("`{word}` cannot leave this `try`"),
+            crate::span::Span::new(0, 0, line, self.column.max(1) as usize),
+        )
+    }
+
+    /// Whether a `next` or `break` written here has something to leave: a
+    /// loop, or the function around it. The top level of a script has neither,
+    /// also from within an expression wrapper.
+    pub(super) fn has_way_out(&self) -> bool {
+        if self.loop_context.is_some() {
+            return true;
+        }
+        match self.enclosing.as_ref().filter(|_| self.expr_wrapper) {
+            Some(outer) => outer.has_way_out(),
+            None => self.function_type != FunctionType::Script,
+        }
+    }
+
+    /// `next`, with its value alone above the locals: a loop drops the value
+    /// and goes on with its next turn; a block or a function returns it.
+    pub(super) fn emit_next_with_value(&mut self, line: usize) -> CompileResult<()> {
+        if self.loop_context.is_some() {
+            self.emit(Op::Pop, line);
+            return if self.emit_continue(line) {
+                Ok(())
+            } else {
+                Err(self.jump_refused("next", line))
+            };
+        }
+        if self.function_type == FunctionType::Constructor {
+            self.emit(Op::Pop, line);
+            self.emit_default_return_value(line);
+        }
+        // The `finally` of every `try` it leaves runs first, as for a
+        // `return`: through 3.3.0 a `next` in a block's `try` skipped it.
+        self.emit_leave(Leave::Next, line)
+    }
+
+    /// Leave the function being compiled, its value on the stack: from an
+    /// expression wrapper, `way` goes on in the frame around it.
+    pub(super) fn emit_leave(&mut self, way: Leave, line: usize) -> CompileResult<()> {
+        self.emit_return_finallys(line)?;
+        self.emit_template_unwind(0, line);
+        let wrapped = self.expr_wrapper && (way == Leave::Return || self.has_way_out());
+        match self.enclosing.as_ref().filter(|_| wrapped) {
+            Some(outer) => {
+                let locals = outer.locals.len() as u16;
+                self.emit(Op::LeaveExpression(locals, way as u8), line);
+            }
+            None => {
+                self.emit(Op::Return, line);
+            }
         }
         Ok(())
     }
@@ -1448,12 +1549,9 @@ impl Compiler {
     /// skipped iteration would leave its locals behind and the stack would grow
     /// for the life of the loop.
     ///
-    /// Returns `false` for a `next` inside a `try` the loop does not enclose,
-    /// for the same reason `break` refuses one.
-    pub fn emit_continue(&mut self, line: usize) -> bool {
-        if self.loop_context.is_none() {
-            return self.emit_loopless_next(line);
-        }
+    /// Returns `false` outside a loop ([`Self::emit_next_with_value`] leaves
+    /// the function there), and when a `finally` it runs does not compile.
+    fn emit_continue(&mut self, line: usize) -> bool {
         let Some(ctx) = self.loop_context.as_ref() else {
             return false;
         };
@@ -1487,30 +1585,6 @@ impl Compiler {
         for patch in patches {
             self.patch_jump(patch);
         }
-    }
-
-    /// `next` with no enclosing loop *in this function*: the block is done
-    /// with this element, and the iterator that called it goes on to the
-    /// next one. So it is a return of `nil` from the block — never the
-    /// `BlockBreak` a `break` emits, which stops the iterator. From #651 until
-    /// this was split from `emit_loopless_exit`, a `next` in a block ended the
-    /// whole iteration on the VM.
-    ///
-    /// At script top level there is nothing to return from; see
-    /// `emit_loopless_exit`.
-    fn emit_loopless_next(&mut self, line: usize) -> bool {
-        if self.function_type == FunctionType::Script {
-            return true;
-        }
-        self.emit_default_return_value(line);
-        // The `finally` of every `try` it leaves runs first, as for a
-        // `return`: through 3.3.0 a `next` in a block's `try` skipped it.
-        if self.emit_return_finallys(line).is_err() {
-            return false;
-        }
-        self.emit_template_unwind(0, line);
-        self.emit(Op::Return, line);
-        true
     }
 
     /// `break` with no enclosing loop *in this function*.
@@ -1548,12 +1622,7 @@ impl Compiler {
             return true;
         }
         self.emit_default_return_value(line);
-        if self.emit_return_finallys(line).is_err() {
-            return false;
-        }
-        self.emit_template_unwind(0, line);
-        self.emit(Op::Return, line);
-        true
+        self.emit_leave(Leave::Break, line).is_ok()
     }
 
     /// Leave the captures and component blocks a jump goes past, down to
@@ -1858,7 +1927,7 @@ fn stack_effect(op: Op) -> i32 {
         // [receiver, args…] collapse to the result, as for CallMethod.
         CallMethodNamed(_, argc, _) => -(argc as i32),
         Closure(_) => 1,
-        Return | ReturnFromTry(_) => 0,
+        Return | LeaveExpression(..) => 0,
         // In place of `Null; Return`.
         BlockBreak => 1,
         ThisOutsideClass => 1,

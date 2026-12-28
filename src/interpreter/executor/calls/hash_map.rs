@@ -111,7 +111,7 @@ fn never_gives_a_pair(proto: &FunctionProto) -> bool {
             | Op::Constant(_) => makes_no_pair = true,
             Op::Array(n) => makes_no_pair = *n != 2,
             // Where a branch lands, the op before is not the only way in.
-            Op::Loop(_) | Op::ReturnFromTry(_) => return false,
+            Op::Loop(_) | Op::LeaveExpression(..) => return false,
             op if branches(op) => return false,
             _ => makes_no_pair = false,
         }

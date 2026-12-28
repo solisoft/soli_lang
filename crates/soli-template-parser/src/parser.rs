@@ -153,16 +153,37 @@ fn exit_template_block() {
     BLOCK_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
 }
 
-/// The names and the iterable of a Ruby-style block-iteration opener —
-/// `xs.each do |x|` or `xs.each do |x, i|` —, which becomes a `For` node.
+/// The `for` a Ruby-style iteration opener is sugar for: `xs.each do |x|`,
+/// `xs.each_with_index do |x, i|` and `n.times do |i|`.
+///
+/// Not `xs.each do |a, b|`: over a hash the two names are the key and the
+/// value, so it stays the call it is (`parse_for_block`).
+fn for_loop_of(code: &str) -> Option<String> {
+    if let Some((names, iterable)) = block_opener_parts(code, ".each") {
+        return (names.len() == 1).then(|| format!("for {} in {iterable}", names[0]));
+    }
+    if let Some((names, iterable)) = block_opener_parts(code, ".each_with_index") {
+        return Some(format!("for {} in {iterable}", names.join(", ")));
+    }
+    let (names, count) = block_opener_parts(code, ".times")?;
+    (names.len() == 1).then(|| format!("for {} in 0...({count})", names[0]))
+}
+
+/// The names and the iterable of `xs.each do |x|` or `xs.each do |x, i|`,
+/// which becomes a `For` node.
+fn each_block_parts(code: &str) -> Option<(Vec<&str>, &str)> {
+    block_opener_parts(code, ".each")
+}
+
+/// The block's names and the receiver of `<receiver><method> do |a, b|`.
 /// `None` when the code isn't that shape (a complete inline statement ends
 /// with `end`, not `|param|`, so only multi-tag block openers match).
-fn each_block_parts(code: &str) -> Option<(Vec<&str>, &str)> {
+fn block_opener_parts<'a>(code: &'a str, method: &str) -> Option<(Vec<&'a str>, &'a str)> {
     let rest = code.trim().strip_suffix('|')?;
     let bar = rest.rfind('|')?;
     let params = rest[bar + 1..].trim();
     let head = rest[..bar].trim_end().strip_suffix("do")?.trim_end();
-    let iterable = head.strip_suffix(".each")?.trim_end();
+    let iterable = head.strip_suffix(method)?.trim_end();
     if iterable.is_empty() || params.is_empty() {
         return None;
     }
@@ -424,15 +445,7 @@ fn tokenize(source: &str) -> Result<Vec<Token>, String> {
             } else if is_output {
                 tokens.push(Token::OutputEscaped(tag_content, tag_line));
             } else {
-                // Ruby-style iteration: `<% xs.each do |x| %>` is sugar for
-                // `<% for x in xs %>`. With two names it is not: over a hash
-                // they are the key and the value (`parse_for_block`).
-                let tag_content = match each_block_parts(&tag_content) {
-                    Some((names, iterable)) if names.len() == 1 => {
-                        format!("for {} in {}", names[0], iterable)
-                    }
-                    _ => tag_content,
-                };
+                let tag_content = for_loop_of(&tag_content).unwrap_or(tag_content);
                 tokens.push(Token::Code(tag_content, tag_line));
             }
 
@@ -1400,8 +1413,32 @@ fn parse_core_code(code: &str, line: usize) -> Result<Vec<crate::ast::stmt::Stmt
         .map_err(|e| format!("Syntax error at line {}: {}", line, e))?;
     let program = soli_syntax::parser::Parser::new(tokens)
         .parse()
-        .map_err(|e| format!("Parse error at line {}: {}", line, e))?;
+        .map_err(|e| match leaves_a_block_open(code) {
+            true => format!(
+                "Parse error at line {line}: this block has no `end` in its tag, and only \
+                 `.each`, `.each_with_index` and `.times` (with `do |x|`), `form_with`, \
+                 `fields_for`, `component` and its slots, and `content_for` take the markup \
+                 between two tags as their body"
+            ),
+            false => format!("Parse error at line {}: {}", line, e),
+        })?;
     Ok(program.statements)
+}
+
+/// Whether the code ends where a block begins: `do`, `do |x|`, `{` or `{ |x|`.
+fn leaves_a_block_open(code: &str) -> bool {
+    let code = code.trim_end();
+    let head = match code
+        .strip_suffix('|')
+        .and_then(|rest| rest.rsplit_once('|'))
+    {
+        Some((head, _params)) => head.trim_end(),
+        None => code,
+    };
+    head.ends_with('{')
+        || head
+            .strip_suffix("do")
+            .is_some_and(|rest| rest.ends_with(char::is_whitespace))
 }
 
 /// Parse an expression through the core language parser.
@@ -1409,10 +1446,8 @@ fn parse_core_code(code: &str, line: usize) -> Result<Vec<crate::ast::stmt::Stmt
 fn parse_core_expr(code: &str, line: usize) -> Result<crate::ast::expr::Expr, String> {
     let stmts = parse_core_code(code, line)?;
     match stmts.into_iter().next() {
-        Some(stmt) => match stmt.kind {
-            crate::ast::stmt::StmtKind::Expression(expr) => Ok(expr),
-            _ => Err(format!("Expected expression at line {}", line)),
-        },
+        Some(stmt) => soli_syntax::parser::Parser::value_of(stmt)
+            .ok_or_else(|| format!("Expected expression at line {}", line)),
         None => Err(format!("Empty expression at line {}", line)),
     }
 }
@@ -2267,5 +2302,62 @@ mod tests {
         assert_eq!(name, "s");
         assert!(matches!(body.as_slice(), [TemplateNode::Component { .. }]));
         Ok(())
+    }
+
+    #[test]
+    fn an_output_tag_takes_a_statement_that_has_a_value() -> Result<(), String> {
+        for source in [
+            "<%= case a when 1 then \"x\" else \"y\" end %>",
+            "<%= case a\n  when 1 then \"x\"\nend %>",
+            "<%= if a\n  \"x\"\nelse\n  \"y\"\nend %>",
+            "<%- unless a\n  \"x\"\nend %>",
+        ] {
+            let nodes = parse_template(source).map_err(|e| format!("{source}: {e}"))?;
+            assert!(
+                matches!(nodes.as_slice(), [TemplateNode::CoreOutput { .. }]),
+                "{source}: {nodes:?}"
+            );
+        }
+        let refused = parse_template("<%= while a\n  b\nend %>").err();
+        assert_eq!(refused.as_deref(), Some("Expected expression at line 1"));
+        Ok(())
+    }
+
+    #[test]
+    fn each_with_index_and_times_open_a_block() -> Result<(), String> {
+        for (source, names) in [
+            (
+                "<% xs.each_with_index do |x, i| %>.<% end %>",
+                ("x", Some("i")),
+            ),
+            ("<% 3.times do |n| %>.<% end %>", ("n", None)),
+            ("<% (a + 1).times do |n| %>.<% end %>", ("n", None)),
+        ] {
+            let nodes = parse_template(source).map_err(|e| format!("{source}: {e}"))?;
+            let [TemplateNode::For { var, index_var, .. }] = nodes.as_slice() else {
+                return Err(format!("{source}: {nodes:?}"));
+            };
+            assert_eq!((var.as_str(), index_var.as_deref()), names, "{source}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_block_no_tag_can_hold_open_says_which_ones_can() {
+        for source in [
+            "<% xs.map do |x| %>.<% end %>",
+            "<% xs.each { |x| %>.<% } %>",
+            "<% later do %>.<% end %>",
+        ] {
+            let error = parse_template(source).err().unwrap_or_default();
+            assert!(
+                error.contains("this block has no `end` in its tag"),
+                "{source}: {error}"
+            );
+            assert!(error.contains("line 1"), "{source}: {error}");
+        }
+        // Another mistake keeps its own message.
+        let error = parse_template("<% x = = 2 %>").err().unwrap_or_default();
+        assert!(!error.contains("this block has no `end`"), "{error}");
     }
 }

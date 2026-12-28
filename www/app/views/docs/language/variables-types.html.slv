@@ -252,22 +252,23 @@ const PI = 3.14159265359
     <!-- Scope -->
     <section id="section-scope" class="scroll-mt-20 mb-12">
         <h2 class="text-2xl font-bold text-white mb-4">Scope</h2>
-        <p class="text-gray-400 mb-4">A variable belongs to the block where it is first assigned. The blocks inside that one read and change it:</p>
+        <p class="text-gray-400 mb-4">A variable belongs to the function where it is first assigned, or to the file outside any function. An <code>if</code>, a <code>case</code>, a loop or a <code>try</code> is not a scope of its own: what it assigns can be read after it. A <code>do &hellip; end</code> or <code>{ &hellip; }</code> block reads and changes the variables around it, and keeps the ones it creates:</p>
         <div class="rounded-xl bg-[#0C0A09] ring-1 ring-white/10 overflow-hidden shadow-xl mb-6">
             <div class="p-4 overflow-x-auto">
-<pre><code class="language-soli text-sm">x = 1
+<pre><code class="language-soli text-sm">def price_of(member)
+  if member
+    rate = 8                       # born in the `if`
+  else
+    rate = 10
+  end
+  [1, 2].each { |i| rate += i; step = i }
 
-if true
-  y = 2                          # born here: only visible in this block
-  x = 3                          # the outer x
-  [1, 2].each { |i| y = y + i }  # a nested block changes the same y
-  print(y)                       # Output: 5
-end
-
-print(x)                         # Output: 3
-# print(y)                       # Error: Undefined variable &#39;y&#39;</code></pre>
+  rate                             # 11 or 13
+  # step                           # Error: Undefined variable &#39;step&#39;
+end</code></pre>
             </div>
         </div>
+        <p class="text-gray-400 mb-4">When the branch did not run, the variable is <code>nil</code> in a function; at the top level of a script, reading it raises &ldquo;Undefined variable&rdquo;. A variable declared with <code>let</code>, the variable of a <code>for</code> and the one of a <code>catch</code> stay in their block.</p>
         <h3 class="text-xl font-semibold text-white mt-8 mb-3">Shadowing</h3>
         <p class="text-gray-400 mb-4">A bare assignment changes the outer variable. <code>let</code> makes another one of the same name, for the block only:</p>
         <div class="rounded-xl bg-[#0C0A09] ring-1 ring-white/10 overflow-hidden shadow-xl mb-6">

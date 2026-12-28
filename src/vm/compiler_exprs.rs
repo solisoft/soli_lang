@@ -130,15 +130,22 @@ impl Compiler {
             }
             ExprKind::Call { callee, arguments } => {
                 // Only statement_as_value gives the lambda and its single
-                // try statement identical spans. A user lambda owns its returns.
+                // statement (`try`, `if`, `unless`, `case`) identical spans. A
+                // user lambda owns its returns.
                 if let ExprKind::Lambda { params, body, .. } = &callee.kind {
                     if arguments.is_empty()
                         && params.is_empty()
                         && body.len() == 1
                         && callee.span == body[0].span
-                        && matches!(body[0].kind, StmtKind::Try { .. })
+                        && matches!(
+                            body[0].kind,
+                            StmtKind::Try { .. }
+                                | StmtKind::If { .. }
+                                | StmtKind::Unless { .. }
+                                | StmtKind::Case { .. }
+                        )
                     {
-                        return self.compile_try_value(&body[0], line);
+                        return self.compile_statement_value(&body[0], line);
                     }
                 }
                 self.compile_call(callee, arguments, line)?;
@@ -261,21 +268,21 @@ impl Compiler {
                 self.compile_expr(left)?;
                 let jump = self.emit_jump(Op::JumpIfFalseNoPop(0), line);
                 self.emit(Op::Pop, line);
-                self.compile_expr(right)?;
+                self.compile_branch(right)?;
                 self.patch_jump(jump);
             }
             ExprKind::LogicalOr { left, right } => {
                 self.compile_expr(left)?;
                 let jump = self.emit_jump(Op::JumpIfTrueNoPop(0), line);
                 self.emit(Op::Pop, line);
-                self.compile_expr(right)?;
+                self.compile_branch(right)?;
                 self.patch_jump(jump);
             }
             ExprKind::NullishCoalescing { left, right } => {
                 self.compile_expr(left)?;
                 let jump = self.emit_jump(Op::NullishJump(0), line);
                 self.emit(Op::Pop, line);
-                self.compile_expr(right)?;
+                self.compile_branch(right)?;
                 self.patch_jump(jump);
             }
             ExprKind::Lambda {
@@ -530,16 +537,18 @@ impl Compiler {
                 // `debug()` signals through a sentinel `Value` that the
                 // tree-walker recognises in a statement position and this
                 // engine has no handling for: it evaluated the call and popped
-                // `next` as a statement compiles natively as a jump (see
-                // `is_builtin_next`), so it is refused *here* only in an
-                // expression position (`let x = next`) where it is not control
-                // flow. `debug()` as an expression returns `Value::Breakpoint`
+                // `next` compiles as a jump where it is a whole statement or a
+                // whole branch (`compile_next`, `compile_branch`): read
+                // anywhere else, as in `let x = next` or `next - 1`, it has no
+                // value to give. `debug()` as an expression returns `Value::Breakpoint`
                 // directly via the builtin, and as a statement emits
                 // `Op::DebugBreak`.
                 if name == "next" && !self.program_globals.borrow().contains(name.as_str()) {
                     return Err(CompileError::new(
-                        format!("`{name}` is not supported in compiled mode"),
-                        crate::span::Span::new(0, 0, line, 1),
+                        "`next` has no value of its own: it ends a statement, a `match` arm, \
+                         a branch of `? :` or the right side of `||` and `&&`, with at most \
+                         one value (`next 0`)",
+                        crate::span::Span::new(0, 0, line, self.column.max(1) as usize),
                     ));
                 }
                 let idx = self.add_string_constant(&name);
@@ -1538,7 +1547,7 @@ impl Compiler {
         // Above a temporary (`1 + { … }`) a local would name the wrong slot:
         // run the block in a frame of its own, as a `try` value does.
         if self.stack_height != self.locals.len() {
-            return self.compile_try_value(&body, line);
+            return self.compile_statement_value(&body, line);
         }
         self.compile_value_in_slot(body, line)
     }
@@ -1769,13 +1778,13 @@ impl Compiler {
         // the second.
         let below = self.stack_height;
 
-        self.compile_expr(then_branch)?;
+        self.compile_branch(then_branch)?;
 
         if let Some(else_expr) = else_branch {
             let else_jump = self.emit_jump(Op::Jump(0), line);
             self.patch_jump(then_jump);
             self.stack_height = below;
-            self.compile_expr(else_expr)?;
+            self.compile_branch(else_expr)?;
             self.patch_jump(else_jump);
         } else {
             let else_jump = self.emit_jump(Op::Jump(0), line);
@@ -2048,6 +2057,8 @@ impl Compiler {
         self.resync_stack_height();
 
         let loop_start = self.current_offset();
+        // `next` in the element leaves it out; `break` keeps what is there.
+        self.begin_loop(loop_start, true);
         let exit_jump = if is_range {
             self.emit_jump(Op::ForIterRange(0), line)
         } else {
@@ -2056,6 +2067,7 @@ impl Compiler {
 
         self.begin_scope();
         self.add_local(variable.to_string(), false); // loop var = yielded element
+        self.set_continue_target();
         self.resync_stack_height(); // body entry: height == locals.len()
 
         // Append `element` to the result array: GetLocal(result); element;
@@ -2074,9 +2086,11 @@ impl Compiler {
             self.emit_comprehension_pop(is_range, result_slot, iterable, line);
         }
 
+        self.patch_continues();
         self.end_scope(line); // pop loop var (closes upvalue if a closure captured it)
         self.emit_loop(loop_start, line);
         self.patch_jump(exit_jump);
+        self.end_loop();
 
         // The result array stays on the stack as the expression's value; drop
         // only its compiler-side local bookkeeping (no Pop op).
@@ -2134,6 +2148,8 @@ impl Compiler {
         self.resync_stack_height();
 
         let loop_start = self.current_offset();
+        // `next` in the element leaves it out; `break` keeps what is there.
+        self.begin_loop(loop_start, true);
         let exit_jump = if is_range {
             self.emit_jump(Op::ForIterRange(0), line)
         } else {
@@ -2142,6 +2158,7 @@ impl Compiler {
 
         self.begin_scope();
         self.add_local(variable.to_string(), false);
+        self.set_continue_target();
         self.resync_stack_height();
 
         // Insert key=>value into the result hash: GetLocal(result); key; value;
@@ -2163,9 +2180,11 @@ impl Compiler {
             self.emit_comprehension_pop(is_range, result_slot, iterable, line);
         }
 
+        self.patch_continues();
         self.end_scope(line);
         self.emit_loop(loop_start, line);
         self.patch_jump(exit_jump);
+        self.end_loop();
 
         self.locals.pop();
         self.stack_height = result_slot as usize + 1;

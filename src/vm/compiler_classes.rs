@@ -12,11 +12,20 @@ use super::opcode::Op;
 /// compiles to: `__soli_action_route(class, "POST", "/path")`.
 pub(crate) const ACTION_ROUTE_NATIVE: &str = "__soli_action_route";
 
+/// A static field whose value is computed as the class is defined, and may
+/// read one of its constants.
+fn computes_a_static(field: &FieldDecl) -> bool {
+    field.is_static
+        && field.initializer.as_ref().is_some_and(|init| {
+            !crate::interpreter::executor::access::member::is_literal_default(init)
+        })
+}
+
 impl Compiler {
     /// Compile a class declaration.
     pub fn compile_class_decl(&mut self, decl: &ClassDecl, line: usize) -> CompileResult<()> {
         // A nested class is its parent's member (`Billing::Invoice`): no
-        // global, no local; its value is left for the parent to store.
+        // global, no local; it is stored on the parent below it on the stack.
         let nested = std::mem::take(&mut self.compiling_nested_class);
         let top_level = self.scope_depth == 0 && !nested;
         let qualified = match (nested, self.class_namespace.last()) {
@@ -59,12 +68,17 @@ impl Compiler {
         // unit-variant static consts reference the class by name during init
         // (`static const Active = __enum_construct(Status, "Active", {})`).
         // Method/field attachments below remain visible through the global
-        // because `Class` uses interior mutability. (Top-level only; nested
-        // classes bind to a local at the end, as before.)
+        // because `Class` uses interior mutability.
         if top_level {
             let gname = self.add_string_constant(&decl.name);
             self.emit(Op::Dup, line);
             self.emit(Op::DefineGlobal(gname), line);
+        }
+        // A nested one is its parent's member as early, for the same reason:
+        // `[parent, nested]` → SetProperty → `[nested]`.
+        if nested {
+            let member = self.add_string_constant(&decl.name);
+            self.emit(Op::SetProperty(member), line);
         }
 
         // Its methods read names in its namespace (`Billing::PayInvoice`
@@ -87,9 +101,22 @@ impl Compiler {
         // Declare the fields. An instance field's literal default (or nil) is
         // kept by `Op::Field`; the others are evaluated for each new
         // instance by one method (see `FIELD_DEFAULTS_METHOD`).
-        for field in &decl.fields {
-            self.compile_field(field, line)?;
-        }
+        //
+        // `static LIST = KINDS` reads the class's own constant, declared
+        // above it: from the class being built, on top of the stack.
+        let consts: std::collections::HashSet<String> = decl
+            .fields
+            .iter()
+            .filter(|field| field.is_const)
+            .map(|field| field.name.clone())
+            .collect();
+        let reads_consts = !consts.is_empty() && decl.fields.iter().any(computes_a_static);
+        self.compile_class_body(consts.clone(), reads_consts, line, |compiler| {
+            for field in &decl.fields {
+                compiler.compile_field(field, line)?;
+            }
+            Ok(())
+        })?;
         let computed: Vec<(String, crate::ast::Expr)> = decl
             .fields
             .iter()
@@ -209,25 +236,10 @@ impl Compiler {
         // Class-level DSL calls (`belongs_to`, `validates`, `column`,
         // `enum_field`, `translate`, `state_machine`…). The class sits on top
         // of the stack throughout.
-        let consts: std::collections::HashSet<String> = decl
-            .fields
-            .iter()
-            .filter(|field| field.is_const)
-            .map(|field| field.name.clone())
-            .collect();
         let reads_consts = !consts.is_empty() && !decl.class_statements.is_empty();
-        if reads_consts {
-            self.emit(Op::EnterClassBody, line);
-        }
-        let outer_consts =
-            std::mem::replace(&mut self.class_body_consts, reads_consts.then_some(consts));
-        let compiled =
-            self.compile_class_statements(&decl.class_statements, decl.superclass.is_some());
-        self.class_body_consts = outer_consts;
-        compiled?;
-        if reads_consts {
-            self.emit(Op::LeaveClassBody, line);
-        }
+        self.compile_class_body(consts, reads_consts, line, |compiler| {
+            compiler.compile_class_statements(&decl.class_statements, decl.superclass.is_some())
+        })?;
 
         if decl.is_struct {
             // Like model attributes, pass the field metadata through a reserved
@@ -258,9 +270,8 @@ impl Compiler {
             self.emit(Op::EndModelBody, line);
         }
 
-        // Compile nested classes: each is stored on its parent
-        // (`[parent, parent, nested]` → SetProperty → `[parent, nested]`),
-        // then the copy is dropped.
+        // Compile nested classes: each stores itself on the parent below it
+        // and stays on the stack, where it is dropped.
         for nested in decl.nested_declarations().iter() {
             self.emit(Op::Dup, line); // parent class on stack
             self.compiling_nested_class = true;
@@ -268,11 +279,10 @@ impl Compiler {
             let compiled = self.compile_class_decl(nested, line);
             self.class_namespace.pop();
             compiled?;
-            let nested_name_idx = self.add_string_constant(&nested.name);
-            self.emit(Op::SetProperty(nested_name_idx), line);
             self.emit(Op::Pop, line);
             // `private class`: recorded on the parent, now back on top.
             if nested.is_private {
+                let nested_name_idx = self.add_string_constant(&nested.name);
                 self.emit(Op::MarkPrivate(nested_name_idx), line);
             }
         }
@@ -283,7 +293,7 @@ impl Compiler {
 
         // Bind the class name. Top-level classes were bound to their global
         // early (above); just discard the working copy left on the stack. A
-        // nested class stays on the stack for its parent.
+        // nested class's copy is dropped by its parent.
         if top_level {
             self.emit(Op::Pop, line);
         }
@@ -365,6 +375,28 @@ impl Compiler {
         self.compile_expr(&Expr::new(ExprKind::Array(rows), decl.span))?;
         let name_idx = self.add_string_constant(crate::interpreter::domain::INVARIANTS_FIELD);
         self.emit(Op::StaticField(name_idx), line);
+        Ok(())
+    }
+
+    /// Compile code of a class's body, the class on top of the stack. With
+    /// `reads_consts`, a bare name of `consts` there is the class's constant.
+    fn compile_class_body(
+        &mut self,
+        consts: std::collections::HashSet<String>,
+        reads_consts: bool,
+        line: usize,
+        body: impl FnOnce(&mut Self) -> CompileResult<()>,
+    ) -> CompileResult<()> {
+        if reads_consts {
+            self.emit(Op::EnterClassBody, line);
+        }
+        let outer = std::mem::replace(&mut self.class_body_consts, reads_consts.then_some(consts));
+        let compiled = body(self);
+        self.class_body_consts = outer;
+        compiled?;
+        if reads_consts {
+            self.emit(Op::LeaveClassBody, line);
+        }
         Ok(())
     }
 

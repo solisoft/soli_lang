@@ -132,7 +132,7 @@ fn a_refusal_inside_nested_functions_is_a_compile_error() -> Done {
             Err(error) => error,
         };
         assert!(
-            error.contains("not supported in compiled mode"),
+            error.contains("`next` has no value of its own"),
             "{source:?}: {error}"
         );
     }

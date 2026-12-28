@@ -256,6 +256,23 @@ impl Parser {
                     ));
                 }
 
+                // `next 0`, `next [key, value]`, `next -1`: one value, so the
+                // comma after it is what surrounds the `next` (a `match` arm).
+                if name == "next" && self.at_next_value() {
+                    let value = self.expression()?;
+                    let span = start_span.merge(&self.previous_span());
+                    return Ok(Expr::new(
+                        ExprKind::Call {
+                            callee: Box::new(Expr::new(
+                                ExprKind::Variable(name.clone()),
+                                start_span,
+                            )),
+                            arguments: vec![Argument::Positional(value)],
+                        },
+                        span,
+                    ));
+                }
+
                 // Command-style calls with named args: greet name: "Alice"
                 // Same-line requirement matches the positional command-call branch below
                 // and prevents swallowing `name: ...` from the next line.
@@ -556,6 +573,21 @@ impl Parser {
     fn try_expression(&mut self) -> ParseResult<Expr> {
         let stmt = self.try_statement()?;
         Ok(Self::statement_as_value(stmt))
+    }
+
+    /// The value of a statement that has one: an expression, or an `if`,
+    /// `unless`, `case` or `try`, which is worth its last expression. For a
+    /// caller that parsed statements where one value stands (`<%= case … %>`).
+    pub fn value_of(stmt: crate::ast::Stmt) -> Option<Expr> {
+        use crate::ast::StmtKind;
+        match stmt.kind {
+            StmtKind::Expression(expr) => Some(expr),
+            StmtKind::If { .. }
+            | StmtKind::Unless { .. }
+            | StmtKind::Case { .. }
+            | StmtKind::Try { .. } => Some(Self::statement_as_value(stmt)),
+            _ => None,
+        }
     }
 
     /// A statement used where a value is expected (`x = try … end`,
@@ -2139,6 +2171,25 @@ impl Parser {
                 self.tokens.get(self.current + 1).map(|t| &t.kind),
                 Some(TokenKind::Colon)
             )
+    }
+
+    /// Whether the value of a `next` just read follows on its line. Wider than
+    /// [`Self::at_command_arg_start`], which leaves out what an operator may
+    /// be: `next [a, b]` and `next -1` give a value where `next[0]` and
+    /// `next - 1` read a variable of that name, as spacing tells in Ruby.
+    fn at_next_value(&self) -> bool {
+        let (name, token) = (self.previous_span(), self.peek());
+        if token.span.line != name.line {
+            return false;
+        }
+        match token.kind {
+            TokenKind::LeftBracket => token.span.start > name.end,
+            TokenKind::Minus => {
+                token.span.start > name.end && self.peek_nth(1).span.start == token.span.end
+            }
+            TokenKind::Bang => true,
+            _ => self.at_command_arg_start(),
+        }
     }
 
     /// `log.push 5`: arguments on the line of the member's name make it a call.

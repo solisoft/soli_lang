@@ -1651,6 +1651,37 @@ mod parser_tests {
     }
 
     #[test]
+    fn a_postfix_condition_ends_with_its_line() {
+        for statement in [
+            "foo(1)",
+            "next 1",
+            "x = 1",
+            "break",
+            "return 1",
+            "throw \"e\"",
+        ] {
+            for word in ["if", "unless"] {
+                for condition in ["a < b", "(a + 1) == b"] {
+                    let source = format!("{statement} {word} {condition}\n-1\n");
+                    let stmts = parse_stmts(&source);
+                    assert!(
+                        matches!(
+                            stmts.as_slice(),
+                            [
+                                StmtKind::If { .. } | StmtKind::Unless { .. },
+                                StmtKind::Expression(_)
+                            ]
+                        ),
+                        "{source}: {stmts:?}"
+                    );
+                }
+            }
+        }
+        // An operator at the end of the line still continues it.
+        assert_eq!(parse_stmts("foo(1) if a &&\n  b\n").len(), 1);
+    }
+
+    #[test]
     fn test_expression_followed_by_if_block_end_style() {
         // Expression on one line followed by if/end block on next lines
         // must NOT be treated as postfix-if
@@ -1890,6 +1921,53 @@ mod parser_tests {
         let source = "class Seat < Model {\n  table: String;\n  connection: String;\n}";
         let tokens = Scanner::new(source).scan_tokens().expect("lex");
         Parser::new(tokens).parse().expect("annotated fields parse");
+    }
+
+    /// How many arguments the last `next` called in `source` takes.
+    fn next_arguments(source: &str) -> Result<usize, String> {
+        let tokens = Scanner::new(source)
+            .scan_tokens()
+            .map_err(|e| e.to_string())?;
+        let program = Parser::new(tokens).parse().map_err(|e| e.to_string())?;
+        let mut found = None;
+        crate::ast::walk::walk_stmts(&program.statements, &mut |_| {}, &mut |expr| {
+            if let ExprKind::Call { callee, arguments } = &expr.kind {
+                if matches!(&callee.kind, ExprKind::Variable(name) if name == "next") {
+                    found = Some(arguments.len());
+                }
+            }
+        });
+        found.ok_or_else(|| format!("no call of `next` in {:?}", program.statements))
+    }
+
+    #[test]
+    fn next_takes_one_value_on_its_line() -> Result<(), String> {
+        for source in [
+            "next 0 if a",
+            "next [k, v] if a",
+            "next -1 if a",
+            "next !a",
+            "next a ? b : c",
+            "x = match a { 1 => next 0, n => n }",
+            "x = match a { 1 => next a, n => n }",
+            "x = a ? next b : c",
+            "x = a || next 0",
+        ] {
+            let count = next_arguments(source).map_err(|e| format!("{source}: {e}"))?;
+            assert_eq!(count, 1, "{source}");
+        }
+        // A variable of that name, and a `next` alone on its line.
+        for source in [
+            "next[0]",
+            "next - 1",
+            "next-1",
+            "next\n0",
+            "next\n[1]",
+            "next if a",
+        ] {
+            assert!(next_arguments(source).is_err(), "{source}");
+        }
+        Ok(())
     }
 }
 

@@ -2,7 +2,18 @@
 
 ## [Unreleased]
 
-The benchmarks page measures Soli 3.11.3 again, and adds Emery, a language that is translated to Rust.
+Code that reads like Ruby and was refused now runs: a value after `next`, a `case` in an output tag, a class constant in a static field. `soli check` accepts a variable assigned in an `if` and read after it, and a view reads the constants of the app. The benchmarks page measures Soli 3.11.3 again, and adds Emery, a language that is translated to Rust.
+
+### Fixes
+
+- **`next` takes a value.** `next 0 if n == 2` gives `0` for that element of a `map`; it was refused at compile time. `next` also stands as an arm of a `match`, a branch of `? :`, or after `||`, `&&` and `??`: `email = row["email"] || next`. [Next with a value](https://soli.solisoft.net/docs/language/control-flow#next-value)
+- **`return`, `next` and `break` leave the method or the loop from a statement used as a value.** In `x = if n > 1 … return 0 … end`, `return` gave `0` to `x` and the method went on; `unless` and `case` did the same. In a loop, a `next` or a `break` inside `v = try … end` gave `nil` to `v` and the rest of the turn still ran. In a comprehension, `next` now leaves the element out. [Values from `if` and `try`](https://soli.solisoft.net/docs/language/control-flow#leaving-a-value)
+- **A line starting with `-` after a postfix `if` is a statement of its own.** `print("low") if n < 10`, then `-1` on the next line, was read as `n < 10 - 1`: the method gave `nil` instead of `-1`. `return` and `throw` were right; every postfix `if` and `unless` now ends with its line. `break if (a + 1) == b` parses too. [Postfix conditions](https://soli.solisoft.net/docs/language/control-flow#section-postfix)
+- **`soli check` accepts a variable assigned in an `if` and read after it.** The program ran, in an app as with `--no-type-check`, but the checker said "Undefined variable". An `if`, a `case`, a loop or a `try` no longer hides the variables it assigns. A `let`, the variable of a `for` or of a `catch`, and what a block creates are still refused after it. [Scope](https://soli.solisoft.net/docs/language/variables-types#section-scope)
+- **A class reads its own constants everywhere in its body.** `static LIST = KINDS`, `size: Int = LIMIT` and the block of a `scope` failed with "Undefined variable" when the constant was declared in the class. They now read it, in a class of a module too. [Class constants](https://soli.solisoft.net/docs/language/classes-oop#kw-class-const)
+- **A view reads the constants of the app.** `const PAGE_SIZE = 20` at the top level of a model or a service was `nil` in a view, a component and a LiveView template, and `PAGE_SIZE + 1` answered a 500. [Constants in views](https://soli.solisoft.net/docs/core-concepts/views#app-constants)
+- **`<%= case … end %>` prints the value of the `case`.** It failed with "Expected expression", as did `if`, `unless` and `try` written whole in an output tag. [Values in an output tag](https://soli.solisoft.net/docs/core-concepts/views#case-in-output)
+- **`.each_with_index do |item, i|` and `3.times do |i|` open a block in a view.** Only `.each` did. For another method, such as `map`, the error now says which blocks can hold the markup between two tags. [Blocks in views](https://soli.solisoft.net/docs/core-concepts/views#block-methods)
 
 ### Documentation
 

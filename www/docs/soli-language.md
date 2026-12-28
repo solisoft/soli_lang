@@ -86,9 +86,7 @@ so and runs on the VM (see [Configuration](configuration.md#script-engine)).
 A function's declared return type is checked, methods and lambdas included (`function 'f' expected
 to return Int, got null`; `soli serve` in production runs apps without that check, as it always
 has). An Int returned where a `Float` is declared is that number as a Float, checked or not:
-`def total -> Float` ending on `[].sum` returns `0.0`. A variable first assigned inside an `if` or a `while` body can be read after it — `nil` inside
-a function when the branch did not run. The type checker refuses that read, so it only shows under
-`--no-type-check`.
+`def total -> Float` ending on `[].sum` returns `0.0`.
 
 ---
 
@@ -345,27 +343,36 @@ const PI = 3.14159265359;
 
 ### Scope
 
-A variable belongs to the block where it is first assigned. The blocks inside
-that one read and change it:
+A variable belongs to the function where it is first assigned, or to the file
+outside any function. An `if`, a `case`, a loop or a `try` is not a scope of its
+own: what it assigns can be read after it. A `do … end` or `{ … }` block reads
+and changes the variables around it, and keeps the ones it creates:
 
 ```soli
-x = 1
+def price_of(member)
+  if member
+    rate = 8                       # born in the `if`
+  else
+    rate = 10
+  end
+  [1, 2].each { |i| rate += i; step = i }
 
-if true
-  y = 2                          # born here: only visible in this block
-  x = 3                          # the outer x
-  [1, 2].each { |i| y = y + i }  # a nested block changes the same y
-  print(y)                       # Output: 5
+  rate                             # 11 or 13
+  # step                           # Error: Undefined variable 'step'
 end
+```
 
-print(x)                         # Output: 3
-# print(y)                       # Error: Undefined variable 'y'
+When the branch did not run, the variable is `nil` in a function; at the top
+level of a script, reading it raises "Undefined variable".
 
-# Loop scope
+Some names stay in their block: a variable declared with `let`, the variable of
+a `for`, and the one of a `catch`.
+
+```soli
 for i in range(0, 3)
-  print(i);       # i is visible only within the loop
+  print(i)
 end
-# print(i);         # Error: i is not defined
+# print(i)          # Error: Undefined variable 'i'
 ```
 
 ### Shadowing
@@ -821,8 +828,23 @@ end
 
 Used as a value (`x = if … end`, an argument, a hash value), an `if` or
 `unless` is worth its taken branch's last expression, or `nil` when no branch
-ran. Like `x = try … end`, it runs as a block called on the spot: it reads and
-assigns the enclosing locals, and a `return` inside it leaves that block only.
+ran. It reads and assigns the enclosing locals. A `return` inside it leaves the
+method, and a `next` or a `break` acts on the loop or the block around it, as
+for `try` and `case` used as values: the assignment is skipped.
+
+```soli
+def shipping_for(order)
+  weight = if order.items.empty?
+    return 0
+  else
+    order.items.map { |item| item.weight }.sum
+  end
+
+  5 + weight * 2
+end
+```
+
+Through 3.11.4, that `return` gave `0` to `weight` and the method went on.
 
 ### Unless
 
@@ -1075,6 +1097,9 @@ print("Account locked") unless (status != "banned");
 items = [];
 print("Empty") if (len(items) == 0);
 ```
+
+The condition ends with its line, unless the line ends with an operator: under
+`return 1 if a < b`, a line `-1` is the next statement.
 
 ### Ternary Operator
 
@@ -3603,9 +3628,9 @@ print(MathUtils.calculation_count);  # 3
 
 #### Class constants
 
-A `const` in a class body is a constant of the class. Its methods, and the calls
-of its body (`validates("kind", {"inclusion": KINDS})`), read it by its bare
-name; outside the class it reads as `Klass.NAME` or `Klass::NAME`:
+A `const` in a class body is a constant of the class. Its methods and its body
+(`static LIST = KINDS`, `validates("kind", {"inclusion": KINDS})`) read it by
+its bare name; outside the class it reads as `Klass.NAME` or `Klass::NAME`:
 
 ```soli
 class Upload
@@ -3628,8 +3653,10 @@ Upload.MAX_BYTES                   # 5000000
 ```
 
 - A bare name resolves to the class that declares it, in instance methods,
-  static methods, the constructor and the blocks and lambdas inside them. A
-  nested class reads its own (`Outer::Inner::DEPTH` from outside).
+  static methods, the constructor, the default of a field, `static { … }` and
+  the blocks and lambdas inside them. A nested class reads its own
+  (`Outer::Inner::DEPTH` from outside).
+- In the class body, a constant is read after the line that declares it.
 - A parameter or local of the same name wins inside its method.
 - The instance still reads it as `@MAX_BYTES`, as before.
 - A constant cannot be reassigned. `static const NAME = …` declares a class

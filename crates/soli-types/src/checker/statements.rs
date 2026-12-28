@@ -103,7 +103,7 @@ impl TypeChecker {
                 if body.is_empty() {
                     self.check_nil_tail(branch);
                 }
-                self.env.push_scope();
+                self.env.push_block_scope();
                 self.check_tail(body);
                 self.env.pop_scope();
             } else {
@@ -279,7 +279,7 @@ impl TypeChecker {
             }
 
             StmtKind::Block(statements) => {
-                self.env.push_scope();
+                self.env.push_block_scope();
                 self.check_body(statements);
                 self.env.pop_scope();
                 Ok(())
@@ -369,7 +369,7 @@ impl TypeChecker {
 
                 let alias = matches!(elem_type, Type::Array(_) | Type::Hash { .. })
                     && self.declared_collection(iterable);
-                self.env.push_scope();
+                self.env.push_block_scope();
                 self.env.define(variable.clone(), elem_type);
                 self.env.set_collection_alias(
                     variable,
@@ -490,7 +490,7 @@ impl TypeChecker {
 
                 for clause in catch_clauses {
                     if let Some(ref var_name) = clause.var_name {
-                        self.env.push_scope();
+                        self.env.push_block_scope();
                         self.env.define(var_name.clone(), Type::Any);
                         let result = self.check_stmt(&clause.body);
                         self.env.pop_scope();
@@ -618,7 +618,7 @@ impl TypeChecker {
                 if let ExprKind::Assign { target, .. } = &expr.kind {
                     if let ExprKind::Variable(name) = &target.kind {
                         if self.env.get(name).is_none() {
-                            self.env.define(name.clone(), Type::Unknown);
+                            self.env.define_assigned(name.clone(), Type::Unknown);
                         }
                     }
                 }

@@ -175,6 +175,10 @@ pub(crate) enum CollectionAlias {
 #[derive(Debug, Clone)]
 pub struct TypeEnvironment {
     scopes: Vec<HashMap<String, Type>>,
+    /// Per scope, whether it is a block of the one around it (a branch, a
+    /// loop, a `try`) rather than a function: a bare assignment that makes a
+    /// variable there makes it in the function, as at run time.
+    blocks: Vec<bool>,
     /// Per scope, the bindings whose type was written down (`let x: Int`, a
     /// parameter): a reassignment may widen any other binding, not these.
     annotated: Vec<HashSet<String>>,
@@ -194,6 +198,7 @@ impl TypeEnvironment {
     pub fn new() -> Self {
         Self {
             scopes: vec![HashMap::new()],
+            blocks: vec![false],
             annotated: vec![HashSet::new()],
             function_aliases: vec![HashMap::new()],
             collection_aliases: vec![HashMap::new()],
@@ -1470,11 +1475,12 @@ impl TypeEnvironment {
         // via zero-arg auto-invoke, and `next()`). It is implemented in both
         // engines and compiled by the VM, but was reachable only from a server
         // handler, because `serve` does not type-check and every other entry
-        // point rejected the program before running it.
+        // point rejected the program before running it. It may give a value
+        // (`next 0`); read bare, see `check_variable_value`.
         self.functions.insert(
             "next".to_string(),
             Type::Function {
-                params: vec![],
+                params: vec![Type::Any],
                 return_type: Box::new(Type::Any),
             },
         );
@@ -3573,7 +3579,19 @@ impl TypeEnvironment {
 
     /// Enter a new scope.
     pub fn push_scope(&mut self) {
+        self.push_scope_of(false);
+    }
+
+    /// Enter the body of a branch, a loop or a `try`. A `let` lives and dies
+    /// there; what a bare assignment makes outlives it
+    /// ([`Self::define_assigned`]).
+    pub fn push_block_scope(&mut self) {
+        self.push_scope_of(true);
+    }
+
+    fn push_scope_of(&mut self, block: bool) {
         self.scopes.push(HashMap::new());
+        self.blocks.push(block);
         self.annotated.push(HashSet::new());
         self.function_aliases.push(HashMap::new());
         self.collection_aliases.push(HashMap::new());
@@ -3582,6 +3600,7 @@ impl TypeEnvironment {
     /// Exit the current scope.
     pub fn pop_scope(&mut self) {
         self.scopes.pop();
+        self.blocks.pop();
         self.annotated.pop();
         self.function_aliases.pop();
         self.collection_aliases.pop();
@@ -3649,16 +3668,27 @@ impl TypeEnvironment {
 
     /// Define a variable in the current scope.
     pub fn define(&mut self, name: String, ty: Type) {
-        if let Some(functions) = self.function_aliases.last_mut() {
+        self.define_at(self.scopes.len().saturating_sub(1), name, ty);
+    }
+
+    /// Define the variable a bare `name = value` makes: in the function (or
+    /// the top level) around the branches and loops it is written in.
+    pub fn define_assigned(&mut self, name: String, ty: Type) {
+        let function = self.blocks.iter().rposition(|block| !block);
+        self.define_at(function.unwrap_or_default(), name, ty);
+    }
+
+    fn define_at(&mut self, depth: usize, name: String, ty: Type) {
+        if let Some(functions) = self.function_aliases.get_mut(depth) {
             functions.remove(&name);
         }
-        if let Some(aliases) = self.collection_aliases.last_mut() {
+        if let Some(aliases) = self.collection_aliases.get_mut(depth) {
             aliases.remove(&name);
         }
-        if let Some(annotated) = self.annotated.last_mut() {
+        if let Some(annotated) = self.annotated.get_mut(depth) {
             annotated.remove(&name);
         }
-        if let Some(scope) = self.scopes.last_mut() {
+        if let Some(scope) = self.scopes.get_mut(depth) {
             scope.insert(name, ty);
         }
     }

@@ -945,6 +945,15 @@ impl Printer<'_> {
             }
             _ => false,
         };
+        // `next value` as it is written: like `return`, without parentheses.
+        if let (ExprKind::Variable(name), [Argument::Positional(value)]) = (&callee.kind, arguments)
+        {
+            if name == "next" && !source_has_parens_after(self.source, callee.span.end_usize()) {
+                self.write(" ");
+                self.print_expr(value);
+                return;
+            }
+        }
         // Preserve () for zero-arg calls so the linter can distinguish
         // function calls (.all(), .keys()) from variable reads (.all).
         // But don't ADD parens to bare DSL forms like `soft_delete`

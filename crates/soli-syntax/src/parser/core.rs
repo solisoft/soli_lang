@@ -196,8 +196,9 @@ impl Parser {
         result
     }
 
-    /// Parse a condition that may span lines because a delimiter closes it —
-    /// the postfix modifiers, where `stmt if cond` has no body to confuse it.
+    /// Parse the condition of a postfix modifier (`stmt if cond`). It ends with
+    /// its line, as every condition does: under `next 1 if a < b`, a line `-1`
+    /// is the next statement, not `b - 1`. A brace opens a block argument.
     pub(crate) fn expression_condition_inline(&mut self) -> ParseResult<Expr> {
         let old_cond = self.condition_context;
         self.condition_context = true;
