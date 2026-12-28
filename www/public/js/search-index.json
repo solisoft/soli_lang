@@ -19670,6 +19670,24 @@
       ]
     },
     {
+      "title": "Zeus.load",
+      "type": "method",
+      "category": "Language Reference",
+      "path": "/docs/language/zeus",
+      "signature": "Zeus.load(name) -> Class",
+      "description": "Opens a library compiled by Zeus and gives a class with one method for each function it exports. Arrays are copied in, and copied back when the function may change them; a failure in the library raises in Soli.",
+      "keywords": [
+        "zeus",
+        "native",
+        "shared library",
+        "ffi",
+        "performance",
+        "compiled",
+        "so",
+        "dylib"
+      ]
+    },
+    {
       "title": "Script engine",
       "type": "option",
       "category": "Configuration",

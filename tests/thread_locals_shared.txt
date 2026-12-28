@@ -256,6 +256,9 @@ src/vm/global_cache.rs NEXT_EPOCH
 src/interpreter/builtins/lazy.rs LOADED
 src/interpreter/builtins/lazy.rs INDEXING
 
+# The class of each library `Zeus.load` opened: what the library exports, the same for every request
+src/interpreter/builtins/zeus.rs CLASSES
+
 # The number this thread drew, for what is split between threads.
 crates/soli-ctx/src/own_lines.rs NUMBER
 

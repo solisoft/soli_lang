@@ -170,7 +170,8 @@ def docs_nav_sections()
         { "path": "/docs/language/pipeline-operator", "label": "Pipeline Operator" },
         { "path": "/docs/language/modules", "label": "Modules" },
         { "path": "/docs/language/metaprogramming", "label": "Metaprogramming" },
-        { "path": "/docs/language/native-kernels", "label": "Native Kernels" }
+        { "path": "/docs/language/native-kernels", "label": "Native Kernels" },
+        { "path": "/docs/language/zeus", "label": "Zeus Libraries" }
       ]
     },
     {
