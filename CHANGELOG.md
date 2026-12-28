@@ -2,7 +2,9 @@
 
 ## [Unreleased]
 
-Five places where Soli gave a wrong value without an error now give the right one, `soli lint` and `soli check` read an application once instead of once per file, and a script's loops over arrays and the methods of its classes can run as machine code.
+## [3.11.4] - 2026-12-28
+
+Five places where Soli gave a wrong value without an error now give the right one, `soli lint` and `soli check` read an application once instead of once per file, and a script's loops over arrays and the methods of its classes can run as machine code. An app that had worked around one of these values should read the fixes below.
 
 ### Fixes
 
