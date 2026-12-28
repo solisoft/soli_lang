@@ -1,0 +1,1 @@
+<% @items.each do |item, i| %><%= i %>:<%= item["name"] %> <% end %><% [[1, 2], [3, 4]].each do |pair, i| %><%= i %>:<%= pair %> <% end %>

@@ -10,6 +10,8 @@ use crate::span::Span;
 
 use crate::interpreter::value::HashPairs;
 
+use super::hash_map::MapResults;
+
 impl Interpreter {
     /// Handle hash methods.
     pub(crate) fn call_hash_method(
@@ -107,21 +109,20 @@ impl Interpreter {
             }
         };
 
-        let mut result: HashPairs = HashPairs::default();
+        let (mut pairs, mut values, mut nils) = (HashPairs::default(), Vec::new(), 0);
+        let mut results = MapResults {
+            pairs: &mut pairs,
+            values: &mut values,
+            nils: &mut nils,
+        };
         for (key, value) in entries {
-            let v = self.invoke_hash_kv(&func, key.to_value(), value.clone(), span)?;
-            if let Value::Array(arr) = v {
-                let arr = arr.borrow();
-                if arr.len() == 2 {
-                    let hash_key = arr[0].to_hash_key().ok_or_else(|| {
-                        RuntimeError::type_error("hash key must be hashable", span)
-                    })?;
-                    result.insert(hash_key, arr[1].clone());
-                }
+            let result = self.invoke_hash_kv(&func, key.to_value(), value.clone(), span)?;
+            if let Some(message) = results.push(result) {
+                return Err(RuntimeError::type_error(message, span));
             }
         }
 
-        Ok(Value::Hash(Rc::new(RefCell::new(result))))
+        Ok(results.finish(None))
     }
 
     fn hash_filter(

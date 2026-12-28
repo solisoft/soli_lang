@@ -291,6 +291,7 @@ fn disassemble_op(op: &Op, chunk: &Chunk, out: &mut String) {
         Op::JsonParse => out.push_str("JSON_PARSE"),
         Op::JsonStringify => out.push_str("JSON_STRINGIFY"),
         Op::TemplateIter => out.push_str("TEMPLATE_ITER"),
+        Op::TemplateIsHash => out.push_str("TEMPLATE_IS_HASH"),
         Op::TemplateCaptureStart => out.push_str("TEMPLATE_CAPTURE_START"),
         Op::TemplateCaptureEnd => out.push_str("TEMPLATE_CAPTURE_END"),
         Op::TemplateComponent => out.push_str("TEMPLATE_COMPONENT"),

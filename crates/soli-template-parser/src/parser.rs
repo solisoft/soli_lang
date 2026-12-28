@@ -50,6 +50,10 @@ pub enum TemplateNode {
     For {
         var: String,
         index_var: Option<String>,
+        /// Written `xs.each do |a, b|`: over a hash, the two names are the
+        /// key and the value, as in a script. `for a, b in xs` always gives
+        /// the element and its index.
+        each_pair: bool,
         iterable: crate::ast::expr::Expr,
         body: Vec<TemplateNode>,
         line: usize,
@@ -149,12 +153,11 @@ fn exit_template_block() {
     BLOCK_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
 }
 
-/// Rewrite a Ruby-style block-iteration opener — `xs.each do |x|` or
-/// `xs.each do |x, i|` — into the engine's `for` form (`for x in xs` /
-/// `for x, i in xs`). Returns `None` when the code isn't that shape (a
-/// complete inline statement ends with `end`, not `|param|`, so only
-/// multi-tag block openers match).
-fn rewrite_each_opener(code: &str) -> Option<String> {
+/// The names and the iterable of a Ruby-style block-iteration opener —
+/// `xs.each do |x|` or `xs.each do |x, i|` —, which becomes a `For` node.
+/// `None` when the code isn't that shape (a complete inline statement ends
+/// with `end`, not `|param|`, so only multi-tag block openers match).
+fn each_block_parts(code: &str) -> Option<(Vec<&str>, &str)> {
     let rest = code.trim().strip_suffix('|')?;
     let bar = rest.rfind('|')?;
     let params = rest[bar + 1..].trim();
@@ -172,7 +175,7 @@ fn rewrite_each_opener(code: &str) -> Option<String> {
     if idents.len() > 2 || !idents.iter().all(|p| valid_ident(p)) {
         return None;
     }
-    Some(format!("for {} in {}", idents.join(", "), iterable))
+    Some((idents, iterable))
 }
 
 /// Split a builder block opener — `form_with(...) do [|var|]` or
@@ -421,12 +424,15 @@ fn tokenize(source: &str) -> Result<Vec<Token>, String> {
             } else if is_output {
                 tokens.push(Token::OutputEscaped(tag_content, tag_line));
             } else {
-                // Ruby-style iteration: `<% xs.each do |x| %>` (and the
-                // `|x, i|` form) is sugar for `<% for x in xs %>` —
-                // normalize here so every block-dispatch site (top
-                // level, if/for bodies) resolves it via the same For
-                // node machinery.
-                let tag_content = rewrite_each_opener(&tag_content).unwrap_or(tag_content);
+                // Ruby-style iteration: `<% xs.each do |x| %>` is sugar for
+                // `<% for x in xs %>`. With two names it is not: over a hash
+                // they are the key and the value (`parse_for_block`).
+                let tag_content = match each_block_parts(&tag_content) {
+                    Some((names, iterable)) if names.len() == 1 => {
+                        format!("for {} in {}", names[0], iterable)
+                    }
+                    _ => tag_content,
+                };
                 tokens.push(Token::Code(tag_content, tag_line));
             }
 
@@ -666,7 +672,7 @@ fn parse_node(tokens: &[Token], slots: Option<&str>) -> Result<(TemplateNode, us
         parse_if_block(tokens, condition, line, slots)
     } else if let Some(rest) = code.strip_prefix("unless ") {
         parse_unless_block(tokens, rest, line, slots)
-    } else if code.starts_with("for ") {
+    } else if code.starts_with("for ") || each_block_parts(code).is_some() {
         parse_for_block(tokens, line, slots)
     } else if is_content_for_code(code) {
         parse_content_for_block(tokens, line, slots)
@@ -854,16 +860,20 @@ fn parse_for_block_inner(
     for_line: usize,
     slots: Option<&str>,
 ) -> Result<(TemplateNode, usize), String> {
-    // First token should be the `for` code
-    let (var, index_var, iterable) = match &tokens[0] {
-        Token::Code(code, _line) => {
-            let code = code.trim();
-            if !code.starts_with("for ") {
-                return Err(format!("Expected 'for' statement at line {}", for_line));
-            }
-            parse_for_statement(&code[4..], for_line)?
-        }
-        _ => return Err(format!("Expected 'for' statement at line {}", for_line)),
+    // First token should be the `for` code, or a two-name `.each do`
+    let Token::Code(code, _line) = &tokens[0] else {
+        return Err(format!("Expected 'for' statement at line {}", for_line));
+    };
+    let code = code.trim();
+    let each = each_block_parts(code);
+    let each_pair = each.is_some();
+    let (var, index_var, iterable) = if let Some((names, iterable)) = each {
+        let header = format!("{} in {}", names.join(", "), iterable);
+        parse_for_statement(&header, for_line)?
+    } else if let Some(header) = code.strip_prefix("for ") {
+        parse_for_statement(header, for_line)?
+    } else {
+        return Err(format!("Expected 'for' statement at line {}", for_line));
     };
 
     let (body, consumed) = parse_block_body(tokens, slots, "for", for_line)?;
@@ -871,6 +881,7 @@ fn parse_for_block_inner(
         TemplateNode::For {
             var,
             index_var,
+            each_pair,
             iterable,
             body,
             line: for_line,
@@ -1801,6 +1812,47 @@ mod tests {
             }
             _ => panic!("Expected For node"),
         }
+    }
+
+    /// `.each do |a, b|` keeps that it was one, since over a hash its names
+    /// are the key and the value; with one name it is a plain `for`.
+    #[test]
+    fn test_parse_each_with_two_names() {
+        let each = |source: &str| match parsed(source).remove(0) {
+            TemplateNode::For {
+                var,
+                index_var,
+                each_pair,
+                ..
+            } => (var, index_var, each_pair),
+            other => panic!("Expected For node, got {:?}", other),
+        };
+        let second = |name: &str| Some(name.to_string());
+        assert_eq!(
+            each("<% prices.each do |name, price| %>x<% end %>"),
+            ("name".to_string(), second("price"), true)
+        );
+        assert_eq!(
+            each("<% prices.each do |pair| %>x<% end %>"),
+            ("pair".to_string(), None, false)
+        );
+        assert_eq!(
+            each("<% for name, i in prices %>x<% end %>"),
+            ("name".to_string(), second("i"), false)
+        );
+        let err = parse_template("<% xs.each do |fn, i| %>x<% end %>").unwrap_err();
+        assert!(err.contains("reserved keyword"), "{err}");
+    }
+
+    /// A two-name `.each` stays the call it is in the code `soli lint` and
+    /// `soli check` read: as a `for`, its second name would be an index.
+    #[test]
+    fn test_extract_lintable_code_keeps_a_two_name_each() {
+        let code = extract_lintable_code("<% prices.each do |name, price| %><%= price %><% end %>")
+            .unwrap();
+        assert!(code.starts_with("prices.each do |name, price|"), "{code}");
+        let code = extract_lintable_code("<% xs.each do |x| %><%= x %><% end %>").unwrap();
+        assert!(code.starts_with("for x in xs"), "{code}");
     }
 
     #[test]

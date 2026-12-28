@@ -1903,7 +1903,7 @@ fn stack_effect(op: Op) -> i32 {
         JsonParse | JsonStringify => 0,
         TemplateWrite(_) | TemplateAttrCall => -1,
         TemplateWriteConst(_) => 0,
-        TemplateIter => 0,
+        TemplateIter | TemplateIsHash => 0,
         TemplateCaptureStart | TemplateCaptureEnd => 1,
         TemplateComponent => -2,
         TemplatePartial => -1,
@@ -4358,7 +4358,7 @@ let result = [unless_block, bang_block, guard, postfix, double_bang, ternary].ma
             ),
             (
                 "def f()\n  h = {}\n  xs = [1, 2]\n  [h[\"k\"] = 7, {x: x * 2 for x in xs}]\nend\nlet result = f()",
-                "[7, {x => 4}]",
+                "[7, {1 => 2, 2 => 4}]",
             ),
             (
                 "def f()\n  h = {}\n  xs = [1, 2]\n  [h[\"k\"] = 1, match xs { [p, q] => p + q, _ => 0 }]\nend\nlet result = f()",
@@ -4672,6 +4672,7 @@ mod stack_effect_tests {
             (&[], TemplateWriteConst(STR)),
             (&[Constant(INT)], TemplateWrite(true)),
             (&[GetLocal(KEYS)], TemplateIter),
+            (&[GetLocal(KEYS)], TemplateIsHash),
             (&[], TemplateCaptureStart),
             (&[TemplateCaptureStart, Pop], TemplateCaptureEnd),
             (&[], TemplateSlotsStart),

@@ -17,5 +17,3 @@ TemplateNode::ContentFor — fills a slot only a layout's `yield "name"` prints,
 TemplateNode::FormWith — needs a model record to build its form
 TemplateNode::Component — needs a component class and its view in the app
 TemplateNode::Partial — `render "name"` needs a partial file next to the view
-ExprKind::Block — bug #1331: `{ let a = 1 … a + 5 }` is worth its first statement; the card holds the case to add
-ExprKind::HashComprehension — bug #1332: the key is not evaluated; the card holds the case to add

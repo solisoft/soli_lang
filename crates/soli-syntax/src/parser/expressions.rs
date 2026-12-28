@@ -732,6 +732,7 @@ impl Parser {
                 self.expect_hash_separator()?;
 
                 // Convert variable keys to string literals (shorthand syntax: {name: value} => {"name": value})
+                let bare_key = matches!(key.kind, ExprKind::Variable(_)).then(|| key.clone());
                 let key = if let ExprKind::Variable(name) = &key.kind {
                     Expr::new(ExprKind::StringLiteral(name.clone()), key.span)
                 } else {
@@ -751,7 +752,10 @@ impl Parser {
 
                 // Check if this is a comprehension
                 if self.match_token(&TokenKind::For) {
-                    // This is a hash comprehension with key and value already parsed
+                    // This is a hash comprehension with key and value already
+                    // parsed. A bare key is read here, `{x: x * 2 for x in xs}`:
+                    // as the string "x", every element would write one entry.
+                    let key = bare_key.unwrap_or(key);
                     return self.parse_hash_comprehension(start_span, None, Some((key, value)));
                 }
 

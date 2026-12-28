@@ -124,10 +124,9 @@ pub(crate) fn write_value_to_output(value: &Value, escaped: bool, output: &mut S
                 write_value_to_output(item, escaped, output);
             }
         }
-        Value::Hash(_) => output.push_str("[Hash]"),
         _ => {
-            // Instance / Function / … — Display can embed user data, so honor
-            // the escape flag.
+            // Hash / Instance / Function / … — Display can embed user data, so
+            // honor the escape flag.
             if escaped {
                 escape_into(output, &value.to_string());
             } else {
@@ -904,6 +903,51 @@ mod tests {
             parse_template("<% items.each do |item, i| %><%= i %>:<%= item %>;<% end %>").unwrap();
         let result = render_nodes(&nodes, &make_hash(vec![("items", items())]), None).unwrap();
         assert_eq!(result, "0:a;1:b;");
+    }
+
+    /// What `source` renders to, or its error, which no expected text equals.
+    fn render_source(source: &str, data: &Value) -> String {
+        parse_template(source)
+            .and_then(|nodes| render_nodes(&nodes, data, None))
+            .unwrap_or_else(|e| format!("error: {e}"))
+    }
+
+    /// Over a hash, `.each do |k, v|` gives the key and the value, as in a
+    /// script; `for a, b in` stays the pair and its index.
+    #[test]
+    fn each_do_block_over_a_hash_gives_key_and_value() {
+        let render = |source: &str| {
+            let prices = make_hash(vec![("tea", Value::Int(3)), ("ink", Value::Int(4))]);
+            let data = make_hash(vec![("prices", prices), ("k", Value::Int(9))]);
+            render_source(source, &data)
+        };
+        assert_eq!(
+            render("<% prices.each do |k, v| %><%= k %>=<%= v %>;<% end %><%= k %>"),
+            "tea=3;ink=4;9"
+        );
+        assert_eq!(
+            render("<% prices.each do |k, v| %><% next if v == 3 %><%= k %><% end %>"),
+            "ink"
+        );
+        assert_eq!(
+            render("<% for pair, i in prices %><%= i %><%= pair[0] %>;<% end %>"),
+            "0tea;1ink;"
+        );
+        assert_eq!(render("<% {}.each do |k, v| %>x<% end %>"), "");
+    }
+
+    /// A hash is written as it prints, escaped by `<%= %>`.
+    #[test]
+    fn a_hash_is_written_as_its_text() {
+        let render = |source: &str| {
+            let user = make_hash(vec![("name", Value::String("<b>".into()))]);
+            let data = make_hash(vec![("user", user)]);
+            render_source(source, &data)
+        };
+        assert_eq!(render("<%= user %>"), "{name =&gt; &lt;b&gt;}");
+        assert_eq!(render("<%- user %>"), "{name => <b>}");
+        assert_eq!(render("<%= [user, 1] %>"), "{name =&gt; &lt;b&gt;}, 1");
+        assert_eq!(render("<%= {} %>"), "{}");
     }
 
     #[test]

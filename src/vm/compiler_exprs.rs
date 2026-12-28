@@ -801,6 +801,7 @@ impl Compiler {
                 ("__tpl_component", 3) => Some(Op::TemplateComponent),
                 ("__tpl_partial", 2) => Some(Op::TemplatePartial),
                 ("__tpl_content_for", 2) => Some(Op::TemplateContentFor),
+                ("__tpl_is_hash", 1) => Some(Op::TemplateIsHash),
                 ("__tpl_yield", 1) => Some(Op::TemplateYield),
                 ("__tpl_yield_named", 1) => Some(Op::TemplateYieldNamed),
                 ("__tpl_slots_start", 0) => Some(Op::TemplateSlotsStart),
@@ -1523,28 +1524,23 @@ impl Compiler {
         Some(keys)
     }
 
+    /// `{ let a = 1 … a + 5 }` as a value: what its last statement is worth,
+    /// a branch's own last one included (`if … end`, `try … end`).
+    ///
+    /// The value sits in a slot below the block's locals. Left on top of them,
+    /// `end_scope` popped it and gave the first local instead.
     fn compile_block_expr(&mut self, stmts: &[Stmt], line: usize) -> CompileResult<()> {
-        self.begin_scope();
-        if stmts.is_empty() {
+        let Some(first) = stmts.first() else {
             self.emit(Op::Null, line);
-        } else {
-            let last_idx = stmts.len() - 1;
-            for (i, stmt) in stmts.iter().enumerate() {
-                if i == last_idx {
-                    // Last statement — if it's an expression, keep its value
-                    if let StmtKind::Expression(expr) = &stmt.kind {
-                        self.compile_expr(expr)?;
-                    } else {
-                        self.compile_stmt(stmt)?;
-                        self.emit(Op::Null, line);
-                    }
-                } else {
-                    self.compile_stmt(stmt)?;
-                }
-            }
+            return Ok(());
+        };
+        let body = Stmt::new(StmtKind::Block(stmts.to_vec()), first.span, None);
+        // Above a temporary (`1 + { … }`) a local would name the wrong slot:
+        // run the block in a frame of its own, as a `try` value does.
+        if self.stack_height != self.locals.len() {
+            return self.compile_try_value(&body, line);
         }
-        self.end_scope(line);
-        Ok(())
+        self.compile_value_in_slot(body, line)
     }
 
     fn compile_assign(&mut self, target: &Expr, value: &Expr, line: usize) -> CompileResult<()> {
@@ -1769,17 +1765,22 @@ impl Compiler {
         line: usize,
     ) -> CompileResult<()> {
         let then_jump = self.compile_condition_jump(condition, false, line)?;
+        // Both branches start from here: the first one's value is not under
+        // the second.
+        let below = self.stack_height;
 
         self.compile_expr(then_branch)?;
 
         if let Some(else_expr) = else_branch {
             let else_jump = self.emit_jump(Op::Jump(0), line);
             self.patch_jump(then_jump);
+            self.stack_height = below;
             self.compile_expr(else_expr)?;
             self.patch_jump(else_jump);
         } else {
             let else_jump = self.emit_jump(Op::Jump(0), line);
             self.patch_jump(then_jump);
+            self.stack_height = below;
             self.emit(Op::Null, line);
             self.patch_jump(else_jump);
         }

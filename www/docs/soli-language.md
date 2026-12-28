@@ -1003,6 +1003,11 @@ for name in prices
   print("#{name}: #{prices[name]}")
 end
 
+# The key and the value of each entry
+prices.each do |name, price|
+  print("#{name}: #{price}")
+end
+
 # Iterate with range
 for i in range(0, 5)
   print(i);  # 0, 1, 2, 3, 4
@@ -2508,11 +2513,12 @@ h.map(fn(pair) [pair[0], pair[1] * 2])
 ```soli
 scores = {"Alice": 90, "Bob": 85, "Charlie": 95, "Diana": 88};
 
-# map - transform entries
-# Returns a new hash. The function MUST return [key, value] (exactly 2 elements).
-# Returning fewer or more elements skips that entry.
+# map - a new hash when the function returns [key, value] pairs, an array of
+# the results when it returns anything else
 curved = scores.map(fn(k, v) [k, v + 5]);
-print(curved);  # {Alice: 95, Bob: 90, Charlie: 100, Diana: 93}
+print(curved);  # {Alice => 95, Bob => 90, Charlie => 100, Diana => 93}
+labels = scores.map { |k, v| "#{k}: #{v}" }
+print(labels.join(", "))  # Alice: 90, Bob: 85, Charlie: 95, Diana: 88
 
 # Transform only values (keep key unchanged)
 doubled = scores.map(fn(k, v) [k, v * 2]);
@@ -2539,22 +2545,29 @@ scores.each(fn(k, v) print(k + ": " + str(v)));
 - `.keep_if(fn)` / `.delete_if(fn)` — filter variants of select/reject
 - `.all?(fn)` / `.any?(fn)` — predicate tests on all/any entries; `h.any?` without a block is true when the hash has an entry
 
-**Important: map return value**
+<a id="hash-map"></a>
+**What `map` answers**
 
-Hash `.map()` expects your function to return exactly `[key, value]` with 2 elements:
+The first result that is not nil decides, as every result usually has the same shape:
 
 ```soli
-h = {"a": 1, "b": 2};
+h = {"a": 1, "b": 2}
 
-# ✓ Returns [key, value] - works correctly
-h.map(fn(k, v) [k, v * 10]);  # {a: 10, b: 20}
+# [key, value] pairs: a hash
+h.map { |k, v| [k, v * 10] }     # {a => 10, b => 20}
 
-# ✗ Returns [value] only - entry is skipped (not 2 elements!)
-h.map(fn(k, v) [v * 10]);      # {} (empty!)
+# Anything else: an array, in the order of the entries
+h.map { |k, v| v * 10 }          # [10, 20]
+h.map { |k, v| "#{k}=#{v}" }     # [a=1, b=2]
 
-# ✗ Returns single value - entry is skipped
-h.map(fn(k, v) v * 10);         # {} (empty!)
+# `next` leaves an entry out of the hash, and gives nil in the array
+h.map { |k, v| next if v == 1; [k, v] }  # {b => 2}
+h.map { |k, v| next if v == 1; k }       # [null, b]
 ```
+
+An array of exactly two elements is always read as a pair: for an array of couples, start from the array of entries, `h.flatten.map { |k, v| [v, v + 1] }`. With no result to go by (an empty hash, or only nil), the answer is `{}`, unless the block can give no pair at all: `{}.map { |k, v| "#{k}=#{v}" }` is `[]`, so `.join("&")` works.
+
+Up to 3.11.3, a result that was not a pair was dropped: `h.map { |k, v| v }` was `{}`.
 
 **Getting transformed values as an array**
 
@@ -4093,7 +4106,9 @@ summary = match arr {
 ```
 
 An arm is a single expression: `=> { … }` is read as a hash literal, so
-several statements belong in a method the arm calls. In a type-checked script
+several statements belong in a method the arm calls. The exception is a brace
+that opens on a statement word (`let`, `if`, `match`, `return`…): that is a
+block, worth its last statement (`2 => { let area = n * n; area + 1 }`). In a type-checked script
 (`soli file.sl`) an arm that uses the `...rest` binding is currently refused
 with *Undefined variable 'rest'*; it runs in a served app, in `soli test`,
 and with `--no-type-check`.

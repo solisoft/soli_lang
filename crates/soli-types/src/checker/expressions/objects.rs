@@ -151,11 +151,27 @@ impl TypeChecker {
     }
 
     /// Check block expression.
+    /// `{ let a = 1 … a + 5 }` as a value: the type of its last statement.
+    /// A branch's (`if … end`, `try … end`) is not worked out: `Any`.
     pub(crate) fn check_block_expr(&mut self, statements: &[Stmt]) -> TypeResult<Type> {
-        for stmt in statements {
+        let Some((last, before)) = statements.split_last() else {
+            return Ok(Type::Null);
+        };
+        for stmt in before {
             self.check_stmt(stmt)?;
         }
-        Ok(Type::Null)
+        if let StmtKind::Expression(expr) = &last.kind {
+            return self.check_expr(expr);
+        }
+        self.check_stmt(last)?;
+        Ok(match last.kind {
+            StmtKind::Block(_)
+            | StmtKind::If { .. }
+            | StmtKind::Unless { .. }
+            | StmtKind::Case { .. }
+            | StmtKind::Try { .. } => Type::Any,
+            _ => Type::Null,
+        })
     }
 
     pub(crate) fn array_method(&self, expr: &Expr) -> Option<&'static str> {

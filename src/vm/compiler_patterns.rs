@@ -136,6 +136,9 @@ impl Compiler {
                 None
             };
 
+            // The subject and the bindings are the whole stack here: a block
+            // body needs no frame of its own.
+            self.resync_stack_height();
             self.compile_expr(&arm.body)?;
 
             // A binding a closure in the guard or the body captured is closed
@@ -210,8 +213,12 @@ impl Compiler {
 
         // The subject's slot now holds the match's value, which is exactly what
         // an expression leaves behind — so drop the compiler's record of the
-        // slot without emitting a pop for it.
+        // slot without emitting a pop for it. The failure paths above pop what
+        // only they still hold, which the running count subtracted from this
+        // one: a comprehension later in the same expression then took the
+        // stack for clean and wrote over a value below it.
         self.locals.pop();
+        self.stack_height = self.locals.len() + 1;
 
         Ok(())
     }
@@ -500,11 +507,14 @@ impl Compiler {
         }
 
         // Evaluate the match subject
+        let below = self.stack_height;
         self.compile_expr(expression)?;
 
         let mut end_jumps = Vec::new();
 
         for arm in arms {
+            // Every arm is reached with the subject alone on top.
+            self.stack_height = below + 1;
             // Duplicate the match subject for testing
             self.emit(Op::Dup, line);
 

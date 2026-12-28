@@ -6751,6 +6751,14 @@ impl Vm {
                     };
                     self.stack.push(value);
                 }
+                Op::TemplateIsHash => {
+                    let value = match self.stack.pop().unwrap() {
+                        lazy @ Value::Deferred(_) => lazy.force_deferred(),
+                        other => other,
+                    };
+                    self.stack
+                        .push(Value::Bool(matches!(value, Value::Hash(_))));
+                }
                 Op::TemplateWriteConst(idx) => {
                     let frame = self.frames.last().unwrap();
                     if let Constant::String(text) =

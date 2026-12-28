@@ -586,6 +586,48 @@ fn lower_nodes(
                     else_branch,
                 }));
             }
+            // `hash.each do |k, v|`: the key and the value of each entry, as
+            // in a script; over an array, the element and its index, which a
+            // view has always given. Which one is known once the iterable is.
+            TemplateNode::For {
+                var,
+                index_var: Some(second),
+                each_pair: true,
+                iterable,
+                body,
+                ..
+            } => {
+                let name = |part: &str| format!("__tpl_each_{part}_{}", *saves);
+                let (source, pairs, item, index) =
+                    (name("source"), name("pairs"), name("item"), name("index"));
+                *saves += 1;
+                let entry = |at: i64, otherwise: &str| {
+                    expr(ExprKind::If {
+                        condition: Box::new(var_expr(&pairs)),
+                        then_branch: Box::new(expr(ExprKind::Index {
+                            object: Box::new(var_expr(&item)),
+                            index: Box::new(expr(ExprKind::IntLiteral(at))),
+                        })),
+                        else_branch: Some(Box::new(var_expr(otherwise))),
+                    })
+                };
+                let mut inner = vec![
+                    let_stmt(var, entry(0, &item)),
+                    let_stmt(second, entry(1, &index)),
+                ];
+                inner.extend(lower_nodes(body, true, assigned, all_assigned, saves)?);
+                let is_hash = call_expr("__tpl_is_hash", vec![var_expr(&source)]);
+                out.push(block(vec![
+                    let_stmt(&source, iterable.clone()),
+                    let_stmt(&pairs, is_hash),
+                    stmt(StmtKind::For {
+                        variable: item.clone(),
+                        index_variable: Some(index.clone()),
+                        iterable: call_expr("__tpl_iter", vec![var_expr(&source)]),
+                        body: Box::new(block(inner)),
+                    }),
+                ]));
+            }
             TemplateNode::For {
                 var,
                 index_var,
@@ -964,7 +1006,11 @@ fn bare_name_assigned(stmt: &Stmt) -> Option<String> {
 }
 
 fn var_expr(name: &str) -> Expr {
-    Expr::new(ExprKind::Variable(name.to_string()), Span::default())
+    expr(ExprKind::Variable(name.to_string()))
+}
+
+fn expr(kind: ExprKind) -> Expr {
+    Expr::new(kind, Span::default())
 }
 
 fn let_stmt(name: &str, value: Expr) -> Stmt {

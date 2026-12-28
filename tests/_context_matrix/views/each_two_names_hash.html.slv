@@ -1,0 +1,1 @@
+<% prices = {"tea": 3, "ink": 4} %><% prices.each do |name, price| %><%= name %>=<%= price %>;<% end %>

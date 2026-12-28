@@ -666,16 +666,39 @@ impl Compiler {
             crate::ast::ExprKind::Variable("next".into()),
             stmt.span,
         ));
-        set_tail_value(&mut body, keep_next, Some(TRY_RESULT));
+        set_tail_value(&mut body, keep_next, Some(TAIL_VALUE));
         self.wrap_in_lambda(line, |inner| {
             inner.begin_scope();
             inner.emit(Op::Null, line);
             let slot = inner.locals.len() as u16;
-            inner.add_local(TRY_RESULT.into(), false);
+            inner.add_local(TAIL_VALUE.into(), false);
             inner.compile_function_body(std::slice::from_ref(&body), None)?;
             inner.emit(Op::GetLocal(slot), line);
             Ok(())
         })
+    }
+
+    /// Run `body` and leave what its last statement is worth on the stack.
+    /// The stack must hold nothing above the locals.
+    pub(super) fn compile_value_in_slot(
+        &mut self,
+        mut body: Stmt,
+        line: usize,
+    ) -> CompileResult<()> {
+        let keep_next = self.is_builtin_next(&crate::ast::Expr::new(
+            crate::ast::ExprKind::Variable("next".into()),
+            body.span,
+        ));
+        set_tail_value(&mut body, keep_next, Some(TAIL_VALUE));
+        self.begin_scope();
+        self.emit(Op::Null, line);
+        self.add_local(TAIL_VALUE.into(), false);
+        self.compile_stmt(&body)?;
+        // The slot stays, as the expression's value: only its name goes.
+        self.locals.pop();
+        self.end_scope(line);
+        self.stack_height = self.locals.len() + 1;
+        Ok(())
     }
 
     /// `try`/`catch` with no `finally` — the original straight-line layout.
@@ -943,7 +966,7 @@ impl Compiler {
         for stmt in init {
             self.compile_stmt(stmt)?;
         }
-        // A try expression stores its branch result in TRY_RESULT. Only
+        // A try expression stores its branch result in TAIL_VALUE. Only
         // explicit returns may leave the enclosing function.
         if self.expr_wrapper
             || self.function_type == FunctionType::Constructor
@@ -1194,7 +1217,9 @@ fn is_bare_next(expr: &crate::ast::Expr) -> bool {
     }
 }
 
-const TRY_RESULT: &str = "\0try_result";
+/// The slot a `try` or a block used as a value keeps its result in. No source
+/// name can hold a NUL.
+const TAIL_VALUE: &str = "\0tail_value";
 
 fn set_tail_value(stmt: &mut Stmt, keep_next: bool, result: Option<&str>) {
     use crate::ast::{Expr, ExprKind};

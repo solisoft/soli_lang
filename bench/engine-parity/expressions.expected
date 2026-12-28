@@ -1944,7 +1944,7 @@ Error: Type error: Type mismatch: expected Int, found Bool  --> <eval>:1:19
 1 
 Error: Runtime error: Type error: map expects a function argument  --> <eval>:1:7 
 Error: Runtime error: Type error: map expects a function argument  --> <eval>:1:7 
-{} 
+[a]
 {a => [1]} 
 Error: Runtime error: Type error: map expects a function argument  --> <eval>:1:7 
 Error: Runtime error: Type error: map expects a function argument  --> <eval>:1:7 

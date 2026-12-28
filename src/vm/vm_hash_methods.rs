@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::error::RuntimeError;
+use crate::interpreter::executor::calls::hash_map::MapResults;
 use crate::interpreter::executor::calls::hash_pure::hash_method_borrowed;
 use crate::interpreter::value::{hash_set_value, HashKey, HashPairs, Value};
 use crate::span::Span;
@@ -172,7 +173,12 @@ impl Vm {
                 let cb = Self::single_callback(args, name, span)?;
                 let two = callback_wants_two_args(&cb);
                 let len = hash.borrow().len();
-                let mut result = new_hash(len);
+                let (mut pairs, mut values, mut nils) = (new_hash(len), Vec::new(), 0);
+                let mut results = MapResults {
+                    pairs: &mut pairs,
+                    values: &mut values,
+                    nils: &mut nils,
+                };
                 let batch = self.enter_callable_batch();
                 let outcome: Result<(), RuntimeError> = (|| {
                     for i in 0..len {
@@ -180,21 +186,19 @@ impl Vm {
                             break;
                         };
                         let r = self.hash_invoke_kv(&batch, &cb, two, k.to_value(), v, span)?;
-                        if let Value::Array(arr) = r {
-                            let arr = arr.borrow();
-                            if arr.len() == 2 {
-                                let nk = arr[0].to_hash_key().ok_or_else(|| {
-                                    RuntimeError::type_error("hash key must be hashable", span)
-                                })?;
-                                result.insert(nk, arr[1].clone());
-                            }
+                        if let Some(message) = results.push(r) {
+                            return Err(RuntimeError::type_error(message, span));
                         }
                     }
                     Ok(())
                 })();
                 self.exit_callable_batch(batch);
                 outcome?;
-                Ok(Value::Hash(Rc::new(RefCell::new(result))))
+                let proto = match &cb {
+                    Value::VmClosure(closure) => Some(&*closure.proto),
+                    _ => None,
+                };
+                Ok(results.finish(proto))
             }
             "filter" | "select" | "reject" | "keep_if" | "delete_if" => {
                 let cb = Self::single_callback(args, name, span)?;

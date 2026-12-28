@@ -422,9 +422,13 @@ print(nested.dig("items", 5));  # null (index out of bounds)</code></pre>
 parameters.</p>
 <pre data-filename="Example"><code class="language-soli text-sm">scores = {Alice: 90, Bob: 85, Charlie: 95}
 
-# map - transform entries, return new hash
+# map - [key, value] results make a new hash
 curved = scores.map(|k, v| [k, v + 5])
 # {Alice: 95, Bob: 90, Charlie: 100}
+
+# Anything else makes an array, in the order of the entries
+labels = scores.map { |k, v| "#{k}: #{v}" }
+# ["Alice: 90", "Bob: 85", "Charlie: 95"]
 
 # Trailing block syntax (equivalent)
 curved = scores.map |k, v| [k, v + 5] end
@@ -438,6 +442,7 @@ scores.each |k, v| print(k + ": " + str(v)) end
 # Output: Alice: 90
 #         Bob: 85
 #         Charlie: 95</code></pre>
+                    <p class="text-gray-400 mt-3">For <code>map</code>, the first result that is not nil decides: a <code>[key, value]</code> pair gives a hash, anything else an array of all the results. <code>next</code> leaves an entry out of the hash, and gives nil in the array. An array of exactly two elements is always read as a pair; for an array of couples, start from <code>scores.flatten</code>. With no result to go by (an empty hash, or only nil), the answer is <code>{}</code>, unless the block can give no pair at all: <code>{}.map { |k, v| "#{k}=#{v}" }</code> is <code>[]</code>. Up to 3.11.3, a result that was not a pair was dropped.</p>
                 </div>
             </section>
 

@@ -61,6 +61,18 @@ Controller instance fields are exposed as bare locals, but you can also referenc
 <% end %>
 ```
 
+A hash gives its keys and values to a two-name `.each`, as in a script:
+
+```erb
+<% prices.each do |name, price| %>
+  <li><%= name %>: <%= price %></li>
+<% end %>
+```
+
+Over an array, the same two names are the element and its index, as with
+`<% for item, i in items %>`. A `for` over a hash gives `[key, value]` pairs,
+and its second name is still an index.
+
 `unless` is a block here too — the guard form, for the branch you want when a
 condition is *not* met, without writing `if !(...)`:
 
@@ -1570,7 +1582,8 @@ The rules:
 - A zero-argument helper or builtin read without `()` is called where the view reads it — `<% if signed_in? %>`, `<%= current_user %>`. A lambda written bare (`<%= callback %>`) is called too, and its result written. Before 2.29.4 a compiled view read the function itself, which is always truthy.
 - A layout compiles as a view does. It reads what its view assigned, then its data.
 - `defined("title")` answers for what the view is given and what it assigns: a name the data leaves out, or sets to nil, is not defined. A computed name (`defined("ti" + "tle")`, or one passed to `const_get`) does not compile: the render fails and says so.
-- A `for` over a hash yields `[key, value]` pairs.
+- A `for` over a hash yields `[key, value]` pairs; `prices.each do |name, price|` gives the key and the value.
+- `<%= settings %>` writes a hash as it prints, `{theme => dark}`, escaped.
 - A helper from `app/helpers` runs on the VM, whatever calls it. The names it reads from its closure — builtins, the other helpers, component classes, `req`, `params`, `session`, `cookies`, `headers` — are read from that closure on every call, so a helper still sees the current request (`req` is nil before a request binds it). A name its closure does not hold (a model class, an app function) is read from the app's globals. A name it assigns, even one its closure holds (`req = …`), is a local of that call. A zero-argument function it reads without parentheses — a helper, a builtin, a parameter given one, a `def` inside it — is called (`site_name` as `site_name()`); a lambda read bare is not. A helper the VM cannot compile fails where it is called, and the error names it.
 - A function the view calls that returns a value its declared return type does not admit (`def label(n) -> String` returning nil) raises, as anywhere else.
 

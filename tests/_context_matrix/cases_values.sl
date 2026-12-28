@@ -832,6 +832,41 @@ def v_hash_map_returns_hash # => {a => 2, b => 4}
   {"a": 1, "b": 2}.map { |k, v| [k, v * 2] }
 end
 
+def v_hash_map_texts_returns_array # => [a=1, b=2] a=1&b=2
+  h = {"a": 1, "b": 2}
+  texts = h.map { |k, v| "#{k}=#{v}" }
+  "#{texts} #{texts.join("&")}"
+end
+
+def v_hash_map_next # => {b => 2} [null, b]
+  h = {"a": 1, "b": 2}
+  pairs = h.map do |k, v|
+    next if v == 1
+
+    [k, v]
+  end
+  names = h.map do |k, v|
+    next if v == 1
+
+    k
+  end
+  "#{pairs} #{names}"
+end
+
+def v_hash_map_empty # => {} []
+  "#{{}.map { |k, v| [k, v] }} #{{}.map { |k, v| "#{k}=#{v}" }}"
+end
+
+def v_hash_comprehension_bare_key # => {ab => 2, c => 1}
+  {word: word.length for word in ["ab", "c"]}
+end
+
+def v_hash_comprehension_keys # => {1 => 1, 3 => 9} {k1 => 1, k2 => 2}
+  odd = {n => n * n for n in [1, 2, 3] if n != 2}
+  named = {"k#{n}": n for n in 1..2}
+  "#{odd} #{named}"
+end
+
 def v_hash_filter # => {b => 2}
   {"a": 1, "b": 2}.filter { |k, v| v > 1 }
 end

@@ -129,9 +129,24 @@
   &lt;% for post in posts %&gt
     &lt;li&gt;&lt;%= post["title"] %&gt;&lt;/li&gt
   &lt;% end %&gt
+&lt;/ul&gt;
+
+&lt;!-- A hash: its keys and values --&gt;
+&lt;ul&gt;
+  &lt;% prices.each do |name, price| %&gt;
+    &lt;li&gt;&lt;%= name %&gt;: &lt;%= price %&gt;&lt;/li&gt;
+  &lt;% end %&gt;
 &lt;/ul&gt;</code></pre>
         </div>
     </div>
+
+    <p id="each-with-two-names" class="text-gray-400 mb-4 scroll-mt-24">
+        Over an array, the two names of
+        <code class="text-orange-300">.each do |item, i|</code> are the element and its index, as with
+        <code class="text-orange-300">&lt;% for item, i in items %&gt;</code>. A
+        <code class="text-orange-300">for</code> over a hash gives
+        <code class="text-orange-300">[key, value]</code> pairs, and its second name is still an index.
+    </p>
 
     <p class="text-gray-400 mb-12">
         <code class="text-orange-300">else</code> follows an
@@ -1542,7 +1557,8 @@ end</code></pre>
         <li>A zero-argument helper or builtin read without <code>()</code> is called where the view reads it &mdash; <code>&lt;% if signed_in? %&gt;</code>, <code>&lt;%= current_user %&gt;</code>. A lambda written bare (<code>&lt;%= callback %&gt;</code>) is called too, and its result written.</li>
         <li>A layout compiles as a view does. It reads what its view assigned, then its data.</li>
         <li><code>defined("title")</code> answers for what the view is given and what it assigns: a name the data leaves out, or sets to nil, is not defined. A computed name (<code>defined("ti" + "tle")</code>, or one passed to <code>const_get</code>) does not compile: the render fails and says so.</li>
-        <li>A <code>for</code> over a hash yields <code>[key, value]</code> pairs.</li>
+        <li>A <code>for</code> over a hash yields <code>[key, value]</code> pairs; <code>prices.each do |name, price|</code> gives the key and the value.</li>
+        <li><code>&lt;%= settings %&gt;</code> writes a hash as it prints, <code>{theme =&gt; dark}</code>, escaped.</li>
         <li>A helper from <code>app/helpers</code> runs on the VM, whatever calls it. The names it reads from its closure &mdash; builtins, the other helpers, component classes, <code>req</code>, <code>params</code>, <code>session</code>, <code>cookies</code>, <code>headers</code> &mdash; are read from that closure on every call, so a helper still sees the current request (<code>req</code> is nil before a request binds it). A name its closure does not hold (a model class, an app function) is read from the app&rsquo;s globals. A name it assigns, even one its closure holds (<code>req = &hellip;</code>), is a local of that call. A zero-argument function it reads without parentheses &mdash; a helper, a builtin, a parameter given one, a <code>def</code> inside it &mdash; is called (<code>site_name</code> as <code>site_name()</code>); a lambda read bare is not. A helper the VM cannot compile fails where it is called, and the error names it.</li>
         <li>A function the view calls that returns a value its declared return type does not admit (<code>def label(n) -&gt; String</code> returning nil) raises, as anywhere else.</li>
     </ul>

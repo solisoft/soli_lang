@@ -2,7 +2,15 @@
 
 ## [Unreleased]
 
-A script's loops over arrays, and the methods of its classes, can run as machine code: a Sudoku solver written as a class goes from 47.7 s to 0.56 s.
+Five places where Soli gave a wrong value without an error now give the right one, and a script's loops over arrays and the methods of its classes can run as machine code: a Sudoku solver written as a class goes from 47.7 s to 0.56 s.
+
+### Fixes
+
+- **A block used as a value gives its last expression.** `x = { let a = 2; a * 3 }` gave `2`, its first variable, and so did a `match` arm written as a block. It now gives `6`. `return` and `next` work inside such a block, and `soli check` knows the type of its last line. [Blocks in match arms](https://soli.solisoft.net/docs/language/pattern-matching#arm-blocks)
+- **A comprehension after a `match` in the same expression leaves its value alone.** In `[match v { [a, b] => a, n if n > 3 => n }, [y * 2 for y in ys]]`, the comprehension could write over what the `match` had given, which ended in a wrong value or a type error. [Pattern matching](https://soli.solisoft.net/docs/language/pattern-matching#arm-blocks)
+- **`{x: x * 2 for x in xs}` uses the variable as the key.** The key was the text `x`, so the hash kept one entry whatever the list: `{x => 4}` for `[1, 2]`. It is now `{1 => 2, 2 => 4}`, as the documentation says. [Comprehensions](https://soli.solisoft.net/docs/language/control-flow#section-for)
+- **`hash.map` no longer drops results.** A result that was not a `[key, value]` pair disappeared: `{"a": 1, "b": 2}.map { |k, v| k }` gave `{}`. It now gives `["a", "b"]`. A block that gives pairs still builds a hash. [Hash map](https://soli.solisoft.net/docs/language/hashes#method-map-filter-each)
+- **In a view, `.each do |key, value|` on a hash gives the key and the value.** It gave the pair and an index. On an array, the two names are still the element and its index. A hash printed with `<%= %>` shows its text, escaped, instead of `[Hash]`. [Loops in views](https://soli.solisoft.net/docs/core-concepts/views#each-with-two-names)
 
 ### Performance
 

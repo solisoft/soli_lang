@@ -121,11 +121,18 @@ describe("Hash comprehensions") do
     assert_eq(squares[3], 9)
   end
 
-  test("a bare name key is the string of that name, as in a hash literal") do
-    lengths = {word: word.length for word in ["ab", "c"]}
-    assert_eq(lengths, {"word": 1})
-    by_word = {(word): word.length for word in ["ab", "c"]}
-    assert_eq(by_word, {"ab": 2, "c": 1})
+  test("a bare name key is what the name holds, in parentheses or not") do
+    assert_eq({word: word.length for word in ["ab", "c"]}, {"ab": 2, "c": 1})
+    assert_eq({(word): word.length for word in ["ab", "c"]}, {"ab": 2, "c": 1})
+    assert_eq({n => n * n for n in [1, 2, 3] if n != 2}, {1: 1, 3: 9})
+    prefix = "all"
+    assert_eq({prefix: n for n in [1, 2]}, {"all": 2})
+  end
+
+  test("a string key is that string, and a literal keeps its bare names") do
+    word = "ignored"
+    assert_eq({"word": n for n in [1, 2]}, {"word": 2})
+    assert_eq({word: 1}, {"word": 1})
   end
 
   test("a later element overwrites an earlier one with the same key") do

@@ -320,6 +320,15 @@ for name in prices
   print("#{name}: #{prices[name]}")
 end
 
+# The key and the value of each entry
+prices.each do |name, price|
+  print("#{name}: #{price}")
+end
+
+# A comprehension builds an array or a hash; the key is an expression too
+squares = [n * n for n in 1..3]                    # [1, 4, 9]
+lengths = {word: word.length for word in ["ab", "c"]}  # {ab => 2, c => 1}
+
 # Nested loops
 for i in range(1, 4)
   for j in range(1, 4)

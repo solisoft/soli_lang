@@ -390,6 +390,10 @@ pub enum Op {
     /// pops a value and pushes a hash as an array of `[key, value]` pairs, a
     /// `grouped {}` placeholder as its rows, anything else as is.
     TemplateIter,
+    /// Whether a template loop's iterable is a hash (a `grouped {}`
+    /// placeholder is its rows): pops it, pushes a Bool. `hash.each do
+    /// |k, v|` in a view asks it once, before the loop.
+    TemplateIsHash,
     /// Start capturing a template's output: the page so far is set aside and
     /// writes go to a fresh buffer. Pushes Null.
     TemplateCaptureStart,

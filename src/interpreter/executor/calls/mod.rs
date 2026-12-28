@@ -7,6 +7,7 @@ pub(crate) mod datetime_methods;
 pub(crate) mod decimal_methods;
 pub(crate) mod float_methods;
 pub(crate) mod function;
+pub(crate) mod hash_map;
 mod hash_methods;
 pub mod hash_pure;
 pub(crate) mod int_methods;

@@ -40,6 +40,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::error::RuntimeError;
+use crate::interpreter::executor::calls::hash_map::{MapResults, UNHASHABLE_KEY};
 use crate::interpreter::value::{HashKey, HashPairs, Value};
 
 use super::upvalue::VmClosure;
@@ -54,7 +55,8 @@ pub(crate) enum LoopKind {
     /// `each_with_index`, and `Int#times` / `upto` / `downto`: the result is
     /// ignored and the method returns its receiver.
     Each,
-    /// `map`: a `[key, value]` result becomes an entry of the new hash.
+    /// `map`: a hash of the `[key, value]` results, or an array of the
+    /// results when they are something else (`MapResults`).
     HashMap,
     /// `filter` / `select` / `keep_if` (keep when truthy) and `reject` /
     /// `delete_if` (keep when falsy): a new hash of the kept entries.
@@ -299,6 +301,16 @@ fn truthy_fast(value: &Value) -> bool {
     }
 }
 
+/// `hash.map`'s results so far, in the loop's own fields.
+#[inline]
+fn map_results(state: &mut CallbackLoop) -> MapResults<'_> {
+    MapResults {
+        pairs: &mut state.out_hash,
+        values: &mut state.out_array,
+        nils: &mut state.count,
+    }
+}
+
 /// Fold one callback result into the loop; the message of the error that
 /// fails the method (a `map` pair or transformed key that cannot be a hash
 /// key, as in the native driver), if any. Scalar results are dropped inline.
@@ -311,19 +323,7 @@ fn record(state: &mut CallbackLoop, result: Value) -> Option<&'static str> {
             super::vm::discard(result);
             None
         }
-        LoopKind::HashMap => match &result {
-            Value::Array(pair) if pair.borrow().len() == 2 => {
-                let pair = pair.borrow();
-                match pair[0].to_hash_key() {
-                    Some(key) => {
-                        state.out_hash.insert(key, pair[1].clone());
-                        None
-                    }
-                    None => Some("hash key must be hashable"),
-                }
-            }
-            _ => None,
-        },
+        LoopKind::HashMap => map_results(state).push(result),
         LoopKind::HashFilter { keep_when_truthy } => {
             if truthy_fast(&result) == keep_when_truthy {
                 let (key, value) = state.current.take().expect("filter keeps its entry");
@@ -1274,25 +1274,17 @@ fn run_kernel(
                         return Ok(KernelRun::Fallback);
                     };
                     *index += 1;
-                    match out {
-                        KernelOut::Pair(k, v) => match HashKey::from_value_owned(k) {
-                            Some(k) => {
-                                out_hash.insert(k, v);
-                            }
-                            None => return Err("hash key must be hashable"),
-                        },
-                        KernelOut::Value(Value::Array(pair)) => {
-                            let pair = pair.borrow();
-                            if pair.len() == 2 {
-                                match pair[0].to_hash_key() {
-                                    Some(k) => {
-                                        out_hash.insert(k, pair[1].clone());
-                                    }
-                                    None => return Err("hash key must be hashable"),
-                                }
-                            }
-                        }
-                        KernelOut::Value(_) => {}
+                    let mut results = MapResults {
+                        pairs: out_hash,
+                        values: out_array,
+                        nils: count,
+                    };
+                    let failed = match out {
+                        KernelOut::Pair(k, v) => results.push_pair(k, v),
+                        KernelOut::Value(v) => results.push(v),
+                    };
+                    if let Some(message) = failed {
+                        return Err(message);
                     }
                     continue;
                 }
@@ -1919,7 +1911,8 @@ impl Vm {
             // references: move the entry out instead of cloning it, and keep
             // the emptied array for the next `Op::Array`.
             (LoopKind::HashMap, Value::Array(pair))
-                if Rc::strong_count(&pair) == 1
+                if state.out_array.is_empty()
+                    && Rc::strong_count(&pair) == 1
                     && Rc::weak_count(&pair) == 0
                     && pair.borrow().len() == 2 =>
             {
@@ -1935,7 +1928,7 @@ impl Vm {
                         pooled = Some(pair);
                         None
                     }
-                    None => Some("hash key must be hashable"),
+                    None => Some(UNHASHABLE_KEY),
                 }
             }
             (_, result) => record(state, result),
@@ -2010,8 +2003,13 @@ impl Vm {
                 Source::Empty => unreachable!("a running loop has a source"),
             },
             LoopKind::AnyAll { .. } | LoopKind::ArrayOne => Value::Bool(state.answer),
-            LoopKind::HashMap
-            | LoopKind::HashFilter { .. }
+            LoopKind::HashMap => {
+                let closure = state.closure.take();
+                let answer = map_results(&mut state).finish(closure.as_deref().map(|c| &*c.proto));
+                state.closure = closure;
+                answer
+            }
+            LoopKind::HashFilter { .. }
             | LoopKind::HashTransformValues
             | LoopKind::HashTransformKeys => {
                 Value::Hash(Rc::new(RefCell::new(std::mem::take(&mut state.out_hash))))
@@ -2336,6 +2334,33 @@ mod tests {
             // The block-less `each_with_index` builds the pairs natively; the
             // `map` over them destructures in the loop.
             ("let x = \"#{[5, 6].each_with_index.map { |v, i| v * i }}\"", "[0, 6]"),
+        ]);
+    }
+
+    /// `hash.map`: the first result that is not nil says whether the answer
+    /// is a hash of pairs or an array, for a template (no frame) and for a
+    /// block that runs one.
+    #[test]
+    fn hash_map_answers_a_hash_or_an_array() {
+        assert_looped(&[
+            (r##"let x = "#{{"a": 1, "b": 2}.map { |k, v| [k, v * 2] }}""##, "{a => 2, b => 4}"),
+            (r##"let x = "#{{"a": 1, "b": 2}.map { |k, v| v }}""##, "[1, 2]"),
+            (r##"let x = "#{{"a": 1, "b": 2}.map { |p| p }}""##, "{a => 1, b => 2}"),
+            (r##"let x = "#{{"a": 1, "b": 2}.map { |k, v| "#{k}#{v}" }}""##, "[a1, b2]"),
+            (
+                "let r = {\"a\": 1, \"b\": 2, \"c\": 3}.map do |k, v|\n  next if v == 1\n  w = v * 2\n  [k, w]\nend\nlet x = \"#{r}\"",
+                "{b => 4, c => 6}",
+            ),
+            (
+                "let r = {\"a\": 1, \"b\": 2, \"c\": 3}.map do |k, v|\n  next if v == 1\n  w = v * 2\n  w\nend\nlet x = \"#{r}\"",
+                "[null, 4, 6]",
+            ),
+            (
+                "let r = {\"a\": 1, \"b\": 2}.map do |k, v|\n  if v == 1\n    \"one\"\n  else\n    [k, v]\n  end\nend\nlet x = \"#{r}\"",
+                "[one, [b, 2]]",
+            ),
+            (r##"let x = "#{{}.map { |k, v| [k, v] }}""##, "{}"),
+            (r##"let x = "#{{}.map { |k, v| "#{k}" }}""##, "[]"),
         ]);
     }
 

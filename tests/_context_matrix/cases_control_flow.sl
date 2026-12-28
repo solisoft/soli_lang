@@ -318,6 +318,52 @@ def match_patterns # => [empty, first 1, Al is 3, positive, other]
   end
 end
 
+def block_value # => 3
+  sum = {
+    let a = 1
+    let b = 2
+    a + b
+  }
+  sum
+end
+
+def block_value_in_match_arm # => 30 big 9
+  worth = fn(n) {
+    match n {
+      1 => {
+        let a = 10
+        let b = a + 5
+        b * 2
+      },
+      2 => {
+        let c = 7
+        if c > 3
+          "big"
+        else
+          "small"
+        end
+      },
+      _ => { let other = n; other }
+    }
+  }
+  "#{worth(1)} #{worth(2)} #{worth(9)}"
+end
+
+def block_value_in_operation # => 4 [1, 5, 3]
+  "#{1 + { let q = 1; q + 2 }} #{[1, { let q = 2; q + 3 }, 3]}"
+end
+
+def block_value_next_and_return # => [10, 30]
+  out = []
+  for i in 1..4
+    tens = { let d = i; next if d == 2; d * 10 }
+    out.push(tens)
+    seen = { let d = i; return out if d == 3; d }
+    out.push(0) if seen > 3
+  end
+  "not reached"
+end
+
 # --- errors ---------------------------------------------------------------
 
 def try_catch_value # => caught boom

@@ -1,0 +1,1 @@
+<% name = "before" %><% {"a": {"x": 1}, "b": {"y": 2, "z": 3}}.each do |name, group| %><% next if group.empty? %><% group.each do |key, n| %><%= name %><%= key %><%= n %> <% end %><% end %><%= name %>
