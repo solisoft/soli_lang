@@ -47,6 +47,12 @@
   document.querySelectorAll('[data-sidebar-toggle]').forEach(function (btn) {
     btn.addEventListener('click', toggleSidebar);
   });
+  // The page on screen stays in sight in a sidebar longer than the window.
+  document.querySelectorAll('.sidebar nav [aria-current="page"]').forEach(function (link) {
+    var nav = link.closest('nav');
+    var above = link.getBoundingClientRect().top - nav.getBoundingClientRect().top;
+    if (above + link.offsetHeight > nav.clientHeight) nav.scrollTop += above - nav.clientHeight / 2;
+  });
   var backdrop = document.getElementById('sb-backdrop');
   if (backdrop) {
     backdrop.addEventListener('click', function () { root.dataset.sidebar = ''; });
