@@ -1,0 +1,56 @@
+<div class="space-y-12">
+    <div class="border-b border-white/10 pb-8">
+        <h1 class="text-4xl font-extrabold tracking-tight lg:text-5xl mb-4">
+            <span class="text-transparent bg-clip-text bg-gradient-to-r from-amber-400 via-orange-400 to-rose-400">Zeus Libraries</span>
+        </h1>
+        <p class="text-xl text-gray-400 max-w-2xl leading-relaxed">Call functions compiled by Zeus, for the work that is too slow in Soli.</p>
+    </div>
+        <p class="text-gray-400 mb-4 leading-relaxed"><code class="text-amber-400">Zeus.load</code> opens a library compiled by <a href="https://github.com/solisoft/zeus" class="text-amber-400 hover:underline">Zeus</a> and gives a class with one method for each function it exports. Zeus is a typed, compiled language with Soli's syntax, for the work that is too slow in Soli: loops over large arrays, parsers, codecs, numeric code.</p>
+        <p class="text-gray-400 mb-4 leading-relaxed">Try <a href="/docs/language/native-kernels" class="text-amber-400 hover:underline">native kernels</a> first. A typed Soli function over numbers and arrays of numbers is compiled when it loads, with nothing to build. Zeus is for the rest: bytes and text, structs, scratch memory, or a function that a C program calls too.</p>
+        <pre class="mb-6"><code class="language-soli text-sm"># native/stats.zs, built with: zeus build native/stats.zs --lib
+#
+# export def summary(xs: Float[], out: Float[]) -&gt; Bool
+
+stats = Zeus.load("stats")
+out = [0.0, 0.0]
+stats.summary([2, 4, 4, 4, 5, 5, 7, 9], out)
+print(out)</code></pre>
+    <section>
+        <h2 id="loading" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Loading</h2>
+        <p class="text-gray-400 mb-4 leading-relaxed"><code class="text-amber-400">Zeus.load("stats")</code> opens <code class="text-amber-400">native/libstats.so</code> of the application (<code class="text-amber-400">libstats.dylib</code> on macOS). A name with a slash or a dot is a path, which has to stay inside the application under <code class="text-amber-400">soli serve</code>.</p>
+        <p class="text-gray-400 mb-4 leading-relaxed">A library is loaded once for the whole process, however many workers call it, and is never unloaded. After building it again, restart the server.</p>
+        <p class="text-gray-400 mb-4 leading-relaxed">Loading a library runs native code with the rights of the process, like <code class="text-amber-400">System.run</code>. Never build the name from a request.</p>
+        <p class="text-gray-400 mb-4 leading-relaxed">The library describes its own functions, so there is nothing to declare in Soli. A file that is not a Zeus library, or one built for another version of the calling convention, is refused with a message that says so.</p>
+        <p class="text-gray-400 mb-4 leading-relaxed"><code class="text-amber-400">Zeus.load</code> works on Linux and macOS. It raises on Windows and on the edge build.</p>
+    </section>
+    <section>
+        <h2 id="what-crosses" class="text-2xl font-bold text-white mb-6 scroll-mt-24">What crosses</h2>
+        <div class="overflow-x-auto mb-6"><table class="w-full text-sm text-left">
+            <thead><tr class="border-b border-white/10"><th class="py-3 px-4 text-white">Zeus</th><th class="py-3 px-4 text-white">Soli gives</th><th class="py-3 px-4 text-white">Soli receives</th></tr></thead>
+            <tbody>
+                <tr class="border-b border-white/5"><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">Int</code></td><td class="py-3 px-4 text-gray-400">an int</td><td class="py-3 px-4 text-gray-400">an int</td></tr>
+                <tr class="border-b border-white/5"><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">Float</code></td><td class="py-3 px-4 text-gray-400">a float or an int</td><td class="py-3 px-4 text-gray-400">a float</td></tr>
+                <tr class="border-b border-white/5"><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">Bool</code></td><td class="py-3 px-4 text-gray-400">a bool</td><td class="py-3 px-4 text-gray-400">a bool</td></tr>
+                <tr class="border-b border-white/5"><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">Byte</code></td><td class="py-3 px-4 text-gray-400">an int from 0 to 255</td><td class="py-3 px-4 text-gray-400">an int</td></tr>
+                <tr class="border-b border-white/5"><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">String</code></td><td class="py-3 px-4 text-gray-400">a string</td><td class="py-3 px-4 text-gray-400">a string</td></tr>
+                <tr class="border-b border-white/5"><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">Int[]</code>, <code class="text-amber-400">Float[]</code>, <code class="text-amber-400">Bool[]</code></td><td class="py-3 px-4 text-gray-400">an array</td><td class="py-3 px-4 text-gray-400">not possible</td></tr>
+                <tr class="border-b border-white/5"><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">Byte[]</code></td><td class="py-3 px-4 text-gray-400">an array, or a string or <code class="text-amber-400">Bytes</code> that the function only reads</td><td class="py-3 px-4 text-gray-400">not possible</td></tr>
+            </tbody></table></div>
+        <p class="text-gray-400 mb-4 leading-relaxed">A wrong argument raises an error that names it: <code class="text-amber-400">Stats.summary: `xs[1]` must be a Float, got string</code>.</p>
+    </section>
+    <section>
+        <h2 id="arrays-are-copied" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Arrays are copied</h2>
+        <p class="text-gray-400 mb-4 leading-relaxed">A Soli array holds values of any type and a Zeus array is a flat block of memory, so each call copies its arrays in. The ones that the function may change are copied back when it returns; the library says which.</p>
+        <p class="text-gray-400 mb-4 leading-relaxed">One call over an array is faster than one call for each of its elements. For binary data, pass a string or <code class="text-amber-400">Bytes</code>, which are not converted element by element.</p>
+    </section>
+    <section>
+        <h2 id="when-the-function-fails" class="text-2xl font-bold text-white mb-6 scroll-mt-24">When the function fails</h2>
+        <p class="text-gray-400 mb-4 leading-relaxed">An index out of bounds, a division by zero, an overflow or a <code class="text-amber-400">panic</code> in the library raises an error in Soli, with the place in the Zeus source. The arrays keep the values they had before the call.</p>
+        <pre class="mb-6"><code class="language-soli text-sm">try
+  stats.summary([1.0], [0.0])
+catch e
+  print(e)
+end</code></pre>
+        <p class="text-gray-400 mb-4 leading-relaxed">A recursion that never ends is the exception: it stops the process.</p>
+    </section>
+</div>

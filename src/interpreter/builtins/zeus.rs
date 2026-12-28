@@ -1,0 +1,545 @@
+//! `Zeus`: functions compiled by Zeus, the compiled language that goes with Soli,
+//! called from Soli.
+//!
+//! ```soli
+//! stats = Zeus.load("stats")           # native/libstats.so
+//! stats.summary(samples, out)
+//! ```
+//!
+//! `zeus build stats.zs --lib` makes a shared library that describes itself:
+//! `zeus_manifest` lists its functions with the types of their arguments, and
+//! `zeus_call` runs one of them from an array of 16-byte slots. Four C symbols
+//! are all this file needs, whatever the functions take.
+//!
+//! A Soli array is a list of tagged values and a Zeus array is a flat buffer,
+//! so arrays are copied on the way in — and on the way out for the ones the
+//! manifest says the function may write. An index out of bounds, a division by
+//! zero or an overflow in the library comes back as an error, which Soli
+//! raises; nothing is copied back then.
+//!
+//! Loading runs native code with the rights of the process, like `System.run`:
+//! the path belongs to the application, never to a request.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use crate::interpreter::environment::Environment;
+use crate::interpreter::value::{Class, NativeFunction, Value};
+
+pub fn register_zeus_class(env: &mut Environment) {
+    let mut methods: HashMap<String, Rc<NativeFunction>> = HashMap::new();
+    methods.insert(
+        "load".to_string(),
+        Rc::new(NativeFunction::new("Zeus.load", Some(1), |args| {
+            let Some(Value::String(name)) = args.first() else {
+                let got = args.first().map_or("nothing".into(), Value::type_name);
+                return Err(format!("Zeus.load() expects a name or a path, got {got}"));
+            };
+            host::load(name).map(Value::Class)
+        })),
+    );
+    let class = Class {
+        name: "Zeus".to_string(),
+        native_static_methods: methods,
+        ..Default::default()
+    };
+    env.define("Zeus".to_string(), Value::Class(Rc::new(class)));
+}
+
+#[cfg(not(unix))]
+mod host {
+    use super::{Class, Rc};
+
+    pub fn load(_name: &str) -> Result<Rc<Class>, String> {
+        #[cfg(target_arch = "wasm32")]
+        return Err(crate::platform::unsupported_on_edge("Zeus.load"));
+        #[cfg(not(target_arch = "wasm32"))]
+        Err("Zeus.load() works on Linux and macOS only".to_string())
+    }
+}
+
+#[cfg(unix)]
+mod host {
+    use std::ffi::{c_char, c_void, CStr, CString};
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Mutex, PoisonError};
+    use std::time::SystemTime;
+
+    use serde_json::Value as Json;
+
+    use super::*;
+
+    /// The version of `zeus_call` and of the manifest this file speaks.
+    const ABI: i64 = 1;
+
+    /// One argument or result: a number, or an address and a length.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Slot {
+        bits: u64,
+        len: i64,
+    }
+
+    type Text = unsafe extern "C" fn() -> *const c_char;
+    type Call = unsafe extern "C" fn(i32, *const Slot, *mut Slot) -> i32;
+    type Free = unsafe extern "C" fn(*mut c_void);
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Scalar {
+        Int,
+        Float,
+        Bool,
+        Byte,
+    }
+
+    #[derive(Clone, Copy)]
+    enum Type {
+        Scalar(Scalar),
+        String,
+        Array { of: Scalar, written: bool },
+    }
+
+    struct Param {
+        name: String,
+        ty: Type,
+    }
+
+    struct Function {
+        name: String,
+        index: i32,
+        params: Vec<Param>,
+        returns: Option<Type>,
+        /// It prints or calls C: a cached page may not stand for the call.
+        outside: bool,
+    }
+
+    /// A loaded library. It is never unloaded, as closures keep pointing at it.
+    struct Library {
+        module: String,
+        functions: Vec<Function>,
+        call: Call,
+        error: Text,
+        free: Free,
+        /// The file as it was when it was loaded.
+        stamp: Option<(SystemTime, u64)>,
+    }
+
+    /// Every library of the process: one is loaded once, whoever asks.
+    static LIBRARIES: Mutex<Vec<(PathBuf, &'static Library)>> = Mutex::new(Vec::new());
+
+    thread_local! {
+        /// The class of each library, which holds `Rc`s and so is per thread.
+        static CLASSES: RefCell<HashMap<PathBuf, Rc<Class>>> = RefCell::new(HashMap::new());
+    }
+
+    pub fn load(name: &str) -> Result<Rc<Class>, String> {
+        let path = locate(name)?;
+        if let Some(class) = CLASSES.with(|c| c.borrow().get(&path).cloned()) {
+            return Ok(class);
+        }
+        let library = library(&path)?;
+        let class = Rc::new(class_of(library));
+        CLASSES.with(|c| c.borrow_mut().insert(path, class.clone()));
+        Ok(class)
+    }
+
+    /// `"stats"` is `native/libstats.so` of the application (`.dylib` on
+    /// macOS); anything with a slash or a dot is a path.
+    fn locate(name: &str) -> Result<PathBuf, String> {
+        let short = !name.is_empty() && !name.contains(['/', '.']);
+        let path = if short {
+            format!("native/lib{name}{}", std::env::consts::DLL_SUFFIX)
+        } else {
+            name.to_string()
+        };
+        let full = super::super::file::resolve_readable_path(&path, "Zeus.load")?;
+        // The canonical path, so one library is not loaded under two names —
+        // and has a slash in it: `dlopen` searches the system for a bare name.
+        std::fs::canonicalize(&full).map_err(|e| {
+            let hint = if short {
+                format!(" — build it with `zeus build native/{name}.zs --lib`")
+            } else {
+                String::new()
+            };
+            format!("Zeus.load() cannot find {path}: {e}{hint}")
+        })
+    }
+
+    fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
+        let meta = std::fs::metadata(path).ok()?;
+        Some((meta.modified().ok()?, meta.len()))
+    }
+
+    fn library(path: &Path) -> Result<&'static Library, String> {
+        let mut all = LIBRARIES.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, library)) = all.iter().find(|(p, _)| p == path) {
+            if library.stamp != stamp(path) {
+                eprintln!(
+                    "warning: {} changed after it was loaded; restart to use the new one",
+                    path.display()
+                );
+            }
+            return Ok(library);
+        }
+        let library: &'static Library = Box::leak(Box::new(open(path)?));
+        all.push((path.to_path_buf(), library));
+        Ok(library)
+    }
+
+    fn open(path: &Path) -> Result<Library, String> {
+        let shown = path.display();
+        let c_path = CString::new(path.as_os_str().as_bytes())
+            .map_err(|_| format!("Zeus.load(): {shown} is not a path"))?;
+        // SAFETY: a valid C string. Loading runs the library's constructors,
+        // which is what asking for native code means (see the module doc).
+        let handle = unsafe { libc::dlopen(c_path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+        if handle.is_null() {
+            // SAFETY: `dlerror` returns null or a string that is valid until
+            // the next `dl*` call of this thread, and it is copied before.
+            let why = unsafe { text(libc::dlerror()) };
+            return Err(format!("Zeus.load() cannot load {shown}: {why}"));
+        }
+        let symbol = |name: &CStr| {
+            // SAFETY: a handle that was just opened and is never closed.
+            let found = unsafe { libc::dlsym(handle, name.as_ptr()) };
+            if found.is_null() {
+                return Err(format!(
+                    "Zeus.load(): {shown} is not a Zeus library this Soli can call (no `{}`) — \
+                     build it with `zeus build FILE.zs --lib`",
+                    name.to_string_lossy()
+                ));
+            }
+            Ok(found)
+        };
+        let (manifest, call) = (symbol(c"zeus_manifest")?, symbol(c"zeus_call")?);
+        let (error, free) = (symbol(c"zeus_error")?, symbol(c"zeus_free")?);
+        // SAFETY: the four symbols of the Zeus ABI, with the types it gives
+        // them. The manifest is a constant of the library.
+        let (manifest, call, error, free) = unsafe {
+            (
+                std::mem::transmute::<*mut c_void, Text>(manifest),
+                std::mem::transmute::<*mut c_void, Call>(call),
+                std::mem::transmute::<*mut c_void, Text>(error),
+                std::mem::transmute::<*mut c_void, Free>(free),
+            )
+        };
+        // SAFETY: see above.
+        let manifest = unsafe { text(manifest()) };
+        let (module, functions) =
+            describe(&manifest).map_err(|e| format!("Zeus.load(): {shown}: {e}"))?;
+        Ok(Library {
+            module,
+            functions,
+            call,
+            error,
+            free,
+            stamp: stamp(path),
+        })
+    }
+
+    /// # Safety
+    /// `p` is null or a C string.
+    unsafe fn text(p: *const c_char) -> String {
+        if p.is_null() {
+            return "unknown error".to_string();
+        }
+        CStr::from_ptr(p).to_string_lossy().into_owned()
+    }
+
+    // ---- the manifest ------------------------------------------------------
+
+    fn describe(manifest: &str) -> Result<(String, Vec<Function>), String> {
+        let json: Json =
+            serde_json::from_str(manifest).map_err(|e| format!("its manifest is not JSON: {e}"))?;
+        let abi = json["abi"].as_i64().unwrap_or(0);
+        if abi != ABI {
+            return Err(format!(
+                "it was built for version {abi} of the calling convention, and this Soli uses \
+                 version {ABI}: update the older of the two"
+            ));
+        }
+        let word = |v: &Json, what: &str| {
+            v.as_str()
+                .map(str::to_string)
+                .ok_or_else(|| format!("its manifest has no {what}"))
+        };
+        let list = |v: &Json| v.as_array().cloned().unwrap_or_default();
+        let mut functions = Vec::new();
+        for (index, f) in list(&json["functions"]).iter().enumerate() {
+            let mut params = Vec::new();
+            for p in list(&f["params"]) {
+                params.push(Param {
+                    name: word(&p["name"], "parameter name")?,
+                    ty: type_of(&word(&p["type"], "parameter type")?, p["writes"] != false)?,
+                });
+            }
+            functions.push(Function {
+                name: word(&f["name"], "function name")?,
+                index: i32::try_from(index).map_err(|e| e.to_string())?,
+                params,
+                returns: match &f["returns"] {
+                    Json::Null => None,
+                    t => Some(type_of(&word(t, "return type")?, false)?),
+                },
+                outside: list(&f["effects"]).iter().any(|e| e != "allocates"),
+            });
+        }
+        Ok((word(&json["module"], "module")?, functions))
+    }
+
+    fn type_of(name: &str, written: bool) -> Result<Type, String> {
+        let scalar = |name: &str| match name {
+            "Int" => Some(Scalar::Int),
+            "Float" => Some(Scalar::Float),
+            "Bool" => Some(Scalar::Bool),
+            "Byte" => Some(Scalar::Byte),
+            _ => None,
+        };
+        let found = match name.strip_suffix("[]") {
+            Some(of) => scalar(of).map(|of| Type::Array { of, written }),
+            None if name == "String" => Some(Type::String),
+            None => scalar(name).map(Type::Scalar),
+        };
+        found.ok_or_else(|| format!("this Soli does not know its type `{name}`"))
+    }
+
+    fn class_of(library: &'static Library) -> Class {
+        let mut chars = library.module.chars();
+        let name: String = chars
+            .next()
+            .map(|c| c.to_uppercase().chain(chars).collect())
+            .unwrap_or_default();
+        let methods = library.functions.iter().map(|f| {
+            let title = format!("{name}.{}", f.name);
+            let label = title.clone();
+            let native = NativeFunction::new_with_auto(
+                title,
+                Some(f.params.len()),
+                f.params.is_empty(),
+                move |args| invoke(library, f, args).map_err(|e| format!("{label}: {e}")),
+            );
+            (f.name.clone(), Rc::new(native))
+        });
+        Class {
+            native_static_methods: methods.collect(),
+            name: name.clone(),
+            ..Default::default()
+        }
+    }
+
+    // ---- a call ------------------------------------------------------------
+
+    enum Buffer {
+        Int(Vec<i64>),
+        Float(Vec<f64>),
+        Byte(Vec<u8>),
+    }
+
+    impl Buffer {
+        fn slot(&mut self) -> Slot {
+            let (p, len) = match self {
+                Buffer::Int(v) => (v.as_mut_ptr() as u64, v.len()),
+                Buffer::Float(v) => (v.as_mut_ptr() as u64, v.len()),
+                Buffer::Byte(v) => (v.as_mut_ptr() as u64, v.len()),
+            };
+            Slot {
+                bits: p,
+                len: len as i64,
+            }
+        }
+    }
+
+    /// A buffer lent to the library, and the array to copy it back to.
+    struct Lent {
+        buffer: Buffer,
+        of: Scalar,
+        source: Option<Rc<RefCell<Vec<Value>>>>,
+        written: bool,
+    }
+
+    fn invoke(library: &Library, f: &Function, args: &[Value]) -> Result<Value, String> {
+        if args.len() != f.params.len() {
+            return Err(format!(
+                "expected {} arguments, got {}",
+                f.params.len(),
+                args.len()
+            ));
+        }
+        if f.outside {
+            soli_ctx::render_reads::note_outside();
+        }
+        let mut lent: Vec<Lent> = Vec::new();
+        // Which buffer each argument uses, for the ones that use one.
+        let mut uses: Vec<Option<usize>> = Vec::with_capacity(args.len());
+        for (p, arg) in f.params.iter().zip(args) {
+            uses.push(match p.ty {
+                Type::Array { of, written } => Some(lend(&mut lent, p, of, written, arg)?),
+                _ => None,
+            });
+        }
+        let mut slots = Vec::with_capacity(args.len());
+        for ((p, arg), used) in f.params.iter().zip(args).zip(&uses) {
+            slots.push(match (p.ty, used) {
+                (_, Some(i)) => lent[*i].buffer.slot(),
+                (Type::Scalar(of), _) => Slot {
+                    bits: scalar(of, arg).ok_or_else(|| wrong(&p.name, name_of(of), arg))?,
+                    len: 0,
+                },
+                _ => match arg {
+                    Value::String(s) => Slot {
+                        bits: s.as_ptr() as u64,
+                        len: s.len() as i64,
+                    },
+                    _ => return Err(wrong(&p.name, "a String", arg)),
+                },
+            });
+        }
+        let mut result = Slot { bits: 0, len: 0 };
+        // SAFETY: the manifest inside the library gives the type of each slot,
+        // and each was filled to match. Buffers and strings outlive the call,
+        // the lengths are theirs, and Zeus checks every index against them.
+        let failed = unsafe { (library.call)(f.index, slots.as_ptr(), &mut result) };
+        if failed != 0 {
+            // SAFETY: a string of this thread, valid until its next call.
+            return Err(unsafe { text((library.error)()) });
+        }
+        for l in lent.iter().filter(|l| l.written) {
+            if let Some(source) = &l.source {
+                copy_back(l, &mut source.borrow_mut());
+            }
+        }
+        Ok(match f.returns {
+            None => Value::Null,
+            Some(Type::Scalar(Scalar::Float)) => Value::Float(f64::from_bits(result.bits)),
+            Some(Type::Scalar(Scalar::Bool)) => Value::Bool(result.bits != 0),
+            Some(Type::Scalar(_)) => Value::Int(result.bits as i64),
+            Some(_) => {
+                let p = result.bits as *mut u8;
+                // SAFETY: the library allocated `len` bytes there for this
+                // caller, who releases them once, after the copy.
+                let bytes = unsafe { std::slice::from_raw_parts(p, result.len as usize) }.to_vec();
+                unsafe { (library.free)(p.cast()) };
+                let s = String::from_utf8(bytes)
+                    .map_err(|_| "it returned a String that is not valid UTF-8".to_string())?;
+                Value::String(s.into())
+            }
+        })
+    }
+
+    /// The buffer for an array argument. One array given twice is one buffer,
+    /// so the function sees them as the same array, as Zeus code would.
+    fn lend(
+        lent: &mut Vec<Lent>,
+        p: &Param,
+        of: Scalar,
+        written: bool,
+        arg: &Value,
+    ) -> Result<usize, String> {
+        let wanted = || format!("an array of {}", name_of(of).trim_start_matches("a "));
+        let (buffer, source) = match arg {
+            Value::Array(array) => {
+                let same = |l: &Lent| {
+                    l.of == of && l.source.as_ref().is_some_and(|s| Rc::ptr_eq(s, array))
+                };
+                if let Some(i) = lent.iter().position(same) {
+                    lent[i].written |= written;
+                    return Ok(i);
+                }
+                (flatten(&array.borrow(), p, of)?, Some(array.clone()))
+            }
+            // Binary data and text are bytes already, but cannot be changed.
+            _ if of == Scalar::Byte => {
+                let bytes = match arg {
+                    Value::String(s) => Some(s.as_bytes().to_vec()),
+                    _ => soli_stdlib::bytes::contents(arg),
+                };
+                let bytes = bytes.ok_or_else(|| wrong(&p.name, &wanted(), arg))?;
+                if written {
+                    return Err(format!(
+                        "it writes to `{}`, so pass an array: a {} cannot be changed",
+                        p.name,
+                        arg.type_name()
+                    ));
+                }
+                (Buffer::Byte(bytes), None)
+            }
+            _ => return Err(wrong(&p.name, &wanted(), arg)),
+        };
+        lent.push(Lent {
+            buffer,
+            of,
+            source,
+            written,
+        });
+        Ok(lent.len() - 1)
+    }
+
+    fn flatten(values: &[Value], p: &Param, of: Scalar) -> Result<Buffer, String> {
+        let read = |(i, v): (usize, &Value)| {
+            scalar(of, v).ok_or_else(|| wrong(&format!("{}[{i}]", p.name), name_of(of), v))
+        };
+        let bits = values.iter().enumerate().map(read);
+        Ok(match of {
+            Scalar::Int => Buffer::Int(
+                bits.map(|b| b.map(|b| b as i64))
+                    .collect::<Result<_, _>>()?,
+            ),
+            Scalar::Float => Buffer::Float(
+                bits.map(|b| b.map(f64::from_bits))
+                    .collect::<Result<_, _>>()?,
+            ),
+            _ => Buffer::Byte(bits.map(|b| b.map(|b| b as u8)).collect::<Result<_, _>>()?),
+        })
+    }
+
+    fn copy_back(l: &Lent, out: &mut [Value]) {
+        match &l.buffer {
+            Buffer::Int(v) => out.iter_mut().zip(v).for_each(|(o, x)| *o = Value::Int(*x)),
+            Buffer::Float(v) => out
+                .iter_mut()
+                .zip(v)
+                .for_each(|(o, x)| *o = Value::Float(*x)),
+            Buffer::Byte(v) if l.of == Scalar::Bool => {
+                out.iter_mut()
+                    .zip(v)
+                    .for_each(|(o, x)| *o = Value::Bool(*x != 0));
+            }
+            Buffer::Byte(v) => {
+                out.iter_mut()
+                    .zip(v)
+                    .for_each(|(o, x)| *o = Value::Int(i64::from(*x)));
+            }
+        }
+    }
+
+    /// The bits of a number, as the slot of a `zeus_call` holds them.
+    fn scalar(of: Scalar, v: &Value) -> Option<u64> {
+        match (of, v) {
+            (Scalar::Int, Value::Int(n)) => Some(*n as u64),
+            (Scalar::Float, Value::Float(x)) => Some(x.to_bits()),
+            (Scalar::Float, Value::Int(n)) => Some((*n as f64).to_bits()),
+            (Scalar::Bool, Value::Bool(b)) => Some(u64::from(*b)),
+            (Scalar::Byte, Value::Int(n)) => u8::try_from(*n).ok().map(u64::from),
+            _ => None,
+        }
+    }
+
+    fn name_of(of: Scalar) -> &'static str {
+        match of {
+            Scalar::Int => "an Int",
+            Scalar::Float => "a Float",
+            Scalar::Bool => "a Bool",
+            Scalar::Byte => "an Int from 0 to 255",
+        }
+    }
+
+    fn wrong(name: &str, wanted: &str, got: &Value) -> String {
+        let shown = match got {
+            Value::Int(n) => n.to_string(),
+            other => other.type_name().to_string(),
+        };
+        format!("`{name}` must be {wanted}, got {shown}")
+    }
+}

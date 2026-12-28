@@ -91,7 +91,7 @@ Also in `docs/`: `docs/introduction.md`, `docs/installation.md`, `docs/configura
 `docs/postgres.md`, `docs/mysql.md`, `docs/sqlite.md`, `docs/engines.md` (mountable sub-apps),
 `docs/error-pages.md`, `docs/error-codes.md` (`soli explain`), `docs/formatting.md`,
 `docs/linting.md`, `docs/live-reload.md`, `docs/static-server.md`, `docs/editor-integration.md`,
-`docs/metaprogramming.md`, `docs/native-kernels.md` (typed functions as machine code),
+`docs/metaprogramming.md`, `docs/native-kernels.md` (typed functions as machine code), `docs/zeus.md` (libraries compiled by Zeus),
 `docs/native-bridge.md`, `docs/desktop.md`, `docs/auto-update.md`, `docs/encoding.md`, `docs/base64.md`,
 `docs/roadmap.md`, `docs/benchmarks.md`, `docs/ai.md`, `docs/ai-agents.md`, `docs/ai-evals.md`; testing in
 `docs/testing.md`, `docs/testing-guide.md`, `docs/testing-e2e.md`, `docs/testing-assertions.md`,

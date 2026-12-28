@@ -161,6 +161,7 @@ get("/docs/language/modules", "docs#language_modules")
 get("/docs/language/blocks", "docs#language_blocks")
 get("/docs/language/metaprogramming", "docs#language_metaprogramming")
 get("/docs/language/native-kernels", "docs#language_native_kernels")
+get("/docs/language/zeus", "docs#language_zeus")
 
 # Builtins Reference
 get("/docs/builtins", "docs#builtins_index")
