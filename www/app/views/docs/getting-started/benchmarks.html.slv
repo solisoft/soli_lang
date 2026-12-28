@@ -1,9 +1,9 @@
 <link rel="stylesheet" href="<%= public_path("css/benchmarks.css") %>">
 <div class="bm" data-bm>
 <h1>Benchmarks</h1>
-<p class="bm-lead">The same small app, written for eleven web stacks and run on one machine with 16 threads each. Change any underlined word, or click a stack in the chart to compare it.</p>
+<p class="bm-lead">The same small app, written for twelve web stacks and run on one machine with 16 threads each. Change any underlined word, or click a stack in the chart to compare it.</p>
 
-<p class="bm-claim" aria-live="polite">While <label class="bm-pick" data-slot="a"><span data-bm-text="a">Soli</span><select data-bm-select="a" aria-label="First stack"></select></label> <span data-bm-verb>serves</span> a million <span class="bm-keep"><label class="bm-pick"><span data-bm-text="test">JSON responses</span><select data-bm-select="test" aria-label="Test"></select></label>,</span> <label class="bm-pick" data-slot="b"><span data-bm-text="b">Rails</span><select data-bm-select="b" aria-label="Second stack"></select></label> <span data-bm-verb>serves</span> <span data-bm-count>75,634</span>.</p>
+<p class="bm-claim" aria-live="polite">While <label class="bm-pick" data-slot="a"><span data-bm-text="a">Soli</span><select data-bm-select="a" aria-label="First stack"></select></label> <span data-bm-verb>serves</span> a million <span class="bm-keep"><label class="bm-pick"><span data-bm-text="test">JSON responses</span><select data-bm-select="test" aria-label="Test"></select></label>,</span> <label class="bm-pick" data-slot="b"><span data-bm-text="b">Rails</span><select data-bm-select="b" aria-label="Second stack"></select></label> <span data-bm-verb>serves</span> <span data-bm-count>63,788</span>.</p>
 
 <div class="bm-tools">
 <div class="bm-choice" data-bm-metrics role="group" aria-label="What the bars show"></div>
@@ -49,13 +49,13 @@
 <p class="bm-note">The four rows for Laravel on PHP run in containers and are measured by another method, so compare them with each other first. The test app also keeps every session in memory, which adds about 750 bytes per request to FrankenPHP and Cairo.</p>
 
 <h2 id="websockets">WebSockets</h2>
-<p>Only Soli and Express were measured, each on the same 16 threads. Express echoes 2% more messages with half the p99. Soli’s broadcasts reach every connection without Redis, because its workers share one process.</p>
+<p>Only Soli and Express were measured, each on the same 16 threads. Express echoes 7% more messages with less than half the p99. Soli’s broadcasts reach every connection without Redis, because its workers share one process.</p>
 <div class="bm-scroll"><table><thead><tr><th></th><th>Soli</th><th>Express + ws</th></tr></thead><tbody>
-<tr><td>Messages echoed per second, 1,000 connections</td><td>1,139,384</td><td>1,159,846</td></tr>
-<tr><td>Echo time, median and slowest 1%</td><td>0.70 and 3.69 ms</td><td>0.81 and 1.70 ms</td></tr>
-<tr><td>Connections reached by one broadcast</td><td>1,000 of 1,000</td><td>63 of 1,000</td></tr>
-<tr><td>Connections opened per second</td><td>644 after a start, 9,009 once warm</td><td>9,615</td></tr>
-<tr><td>Memory with 1,000 idle connections</td><td>153 MB, 23 MB of it for the connections</td><td>about 830 MB</td></tr>
+<tr><td>Messages echoed per second, 1,000 connections</td><td>1,054,035</td><td>1,123,063</td></tr>
+<tr><td>Echo time, median and slowest 1%</td><td>0.69 and 3.98 ms</td><td>0.84 and 1.73 ms</td></tr>
+<tr><td>Connections reached by one broadcast</td><td>1,000 of 1,000</td><td>65 of 1,000</td></tr>
+<tr><td>Connections opened per second</td><td>7,352 after a start, 8,929 once warm</td><td>8,892 after a start, 10,246 once warm</td></tr>
+<tr><td>Memory with 1,000 idle connections</td><td>123 MB, 37 MB of it for the connections</td><td>about 708 MB</td></tr>
 </tbody></table></div>
 
 <h2 id="how-it-was-measured">How it was measured</h2>
@@ -69,7 +69,7 @@
 <tr><td>System</td><td>Rocky Linux 10.2, kernel 6.12, no virtualization</td></tr>
 <tr><td>Cores for the stack</td><td>0 to 7, which is 16 threads</td></tr>
 <tr><td>Cores for the load generator</td><td>8 to 11, running <code>oha</code> 1.16. Giving it eight cores changed no result.</td></tr>
-<tr><td>Cores for the databases</td><td>12 to 15, running PostgreSQL 18.6 and SoliDB 2.9.3 (2.15.0 for updates)</td></tr>
+<tr><td>Cores for the databases</td><td>12 to 15, running PostgreSQL 18.6 and SoliDB 3.11.3</td></tr>
 </tbody></table></div>
 </div>
 </details>
@@ -91,13 +91,13 @@
 <div class="bm-scroll"><table><thead><tr><th>Date</th><th>Stacks</th><th>Largest drift of the machine</th></tr></thead><tbody>
 <tr><td>28 September 2026</td><td>Express, FastAPI, Phoenix, AdonisJS, Rails, Django</td><td>5.2%</td></tr>
 <tr><td>29 September 2026</td><td>Kemal</td><td>4.7%</td></tr>
-<tr><td>10 November 2026</td><td>Soli, Rails on Shuttlebay</td><td>2.3%</td></tr>
-<tr><td>11 November 2026</td><td>Soli with its query cache off</td><td>not checked</td></tr>
+<tr><td>10 November 2026</td><td>Rails on Shuttlebay</td><td>2.3%</td></tr>
 <tr><td>1 December 2026</td><td>Laravel Rust</td><td>5.7%</td></tr>
 <tr><td>24 December 2026</td><td>Laravel on php-fpm, FrankenPHP and Cairo</td><td>2.3%</td></tr>
 <tr><td>24 December 2026</td><td>Gin</td><td>4.1%</td></tr>
-<tr><td>24 December 2026</td><td>Updates on Soli, Gin and Laravel Rust</td><td>3.0%</td></tr>
-</tbody></table></div><p>Treat a gap of a few percent between stacks from different dates as a tie.</p><p>Gin’s figures are the middle one of three runs, except for updates. Its first run was slower on three tests: 16% on JSON, 7% on HTML and 40% on deletes.</p><p>The update figures of Soli, Gin and Laravel Rust are the mean of two runs, at most 1.2% apart, on 800,000 rows and with SoliDB 2.15.0. On 20 million rows, with SoliDB 2.9.3 for Soli, they were 191,551, 70,505 and 72,114 requests per second.</p>
+<tr><td>24 December 2026</td><td>Updates on Gin and Laravel Rust</td><td>3.0%</td></tr>
+<tr><td>28 December 2026</td><td>Soli, Emery, WebSockets</td><td>2.3%</td></tr>
+</tbody></table></div><p>Treat a gap of a few percent between stacks from different dates as a tie.</p><p>The figures of Soli and Emery are the mean of two runs, at most 4.3% apart. Emery’s deletes are the median of four, which went from 57,673 to 76,966 requests per second. The WebSocket figures are the mean of three runs, at most 0.7% apart for the messages echoed.</p><p>Gin’s figures are the middle one of three runs, except for updates. Its first run was slower on three tests: 16% on JSON, 7% on HTML and 40% on deletes.</p><p>The update figures of Gin and Laravel Rust are the mean of two runs, at most 1.2% apart, on 800,000 rows. On 20 million rows, they were 70,505 and 72,114 requests per second.</p>
 </div>
 </details>
 <details class="bm-fold">
@@ -106,7 +106,7 @@
 <ul>
 <li><strong>Response cache.</strong> Soli keeps a finished page and returns it when the same template gets the same data. It is always on, and is skipped for a request with a session or a layout with <code>csrf_meta_tag()</code>.</li>
 <li><strong>Query cache.</strong> SoliDB replays the result of a repeated read. PostgreSQL runs the query again each time. <code>SOLI_DB_NO_QUERY_CACHE=1</code> turns it off.</li>
-<li><strong>A crowded database.</strong> With 20 million other documents in the same SoliDB, the uncached read fell from 241,081 to 197,444 requests per second. PostgreSQL kept its large table beside the small one in every run.</li>
+<li><strong>A crowded database.</strong> In November, with Soli 2.34.0, 20 million other documents in the same SoliDB took the uncached read from 241,081 to 197,444 requests per second. PostgreSQL kept its large table beside the small one in every run.</li>
 <li><strong>Writes.</strong> PostgreSQL runs with <code>synchronous_commit=off</code>, which matches what SoliDB guarantees by default.</li>
 <li><strong>CPU.</strong> The figure covers the server’s processes, not the database.</li>
 </ul>
@@ -116,7 +116,7 @@
 <summary>Soli’s settings</summary>
 <div>
 <pre><code class="language-bash">SOLI_WS_WORKERS=0 SOLI_DB_DRIVER=1 soli serve . --port 5080 --workers 16</code></pre>
-<p>16 workers, none of them set aside for WebSockets, and SoliDB’s native driver, which is now the default. Everything else is as shipped. For the WebSocket tests, <code>SOLI_WS_MAX_CONNECTIONS_PER_IP</code> and <code>SOLI_WS_MAX_MESSAGES_PER_SEC</code> were set to 0, because the load comes from one address. Keep both limits in production.</p>
+<p>16 workers, none of them set aside for WebSockets, and SoliDB’s native driver, which is now the default. Everything else is as shipped. Soli’s slowest 1% was shorter in November, with version 2.34.0: 0.87 ms on JSON. Since 3.10 each worker has a network thread, which answers more requests and makes the slowest ones wait longer. With <a href="/docs/getting-started/configuration#fewer-network-threads"><code>SOLI_NET_RUNTIMES=8</code></a>, version 3.11.2 answered as many JSON requests with a p99 of 0.9 ms, but the shortest answers lost about 40% of their throughput. For the WebSocket tests, <code>SOLI_WS_MAX_CONNECTIONS_PER_IP</code> and <code>SOLI_WS_MAX_MESSAGES_PER_SEC</code> were set to 0, because the load comes from one address. Keep both limits in production.</p>
 </div>
 </details>
 <details class="bm-fold">

@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+The benchmarks page measures Soli 3.11.3 again, and adds Emery, a language that is translated to Rust.
+
+### Documentation
+
+- **Soli measured again.** Soli 3.11.3 on SoliDB 3.11.3 answers more requests on all seven tests than 2.34.0, which the page showed: 679,897 JSON responses per second, 299,382 database reads with the query cache off, 382,824 creates and 226,279 deletes. The slowest 1% takes longer on every test but creates, 2.58 ms on JSON against 0.87, and memory under load goes from 135 to 345 MB. WebSocket echoes go from 1,139,384 to 1,054,035 per second. [Every number](https://soli.solisoft.net/docs/getting-started/benchmarks#every-number)
+- **Emery in the benchmarks.** It is ahead of Soli without a database (806,826 JSON responses per second) and behind on the five tests that use one. Emery is not released yet: the app was translated by the compiler of its home page, and Axum, SeaORM and Askama do the work. [Head to head](https://soli.solisoft.net/docs/getting-started/benchmarks#head-to-head)
+
 ## [3.11.4] - 2026-12-28
 
 Five places where Soli gave a wrong value without an error now give the right one, `soli lint` and `soli check` read an application once instead of once per file, and a script's loops over arrays and the methods of its classes can run as machine code. An app that had worked around one of these values should read the fixes below.

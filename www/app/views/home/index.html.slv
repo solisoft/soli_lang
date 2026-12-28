@@ -607,15 +607,15 @@ post(<span class="str">"/privacy/erase"</span>,   <span class="str">"privacy#era
         <div>
           <div class="stat-row">
             <div class="stat-box">
-              <div class="stat-val">573k<span>/s</span></div>
+              <div class="stat-val">680k<span>/s</span></div>
               <div class="stat-lbl">JSON responses (16 threads)</div>
             </div>
             <div class="stat-box">
-              <div class="stat-val">241k<span>/s</span></div>
+              <div class="stat-val">299k<span>/s</span></div>
               <div class="stat-lbl">50-row DB read (cache off)</div>
             </div>
             <div class="stat-box">
-              <div class="stat-val">0.87<span>ms</span></div>
+              <div class="stat-val">2.58<span>ms</span></div>
               <div class="stat-lbl">p99 server latency (JSON)</div>
             </div>
           </div>
@@ -624,52 +624,56 @@ post(<span class="str">"/privacy/erase"</span>,   <span class="str">"privacy#era
             <div class="ramp-head">
               <div class="ramp-title">
                 <span data-ramp-label>DB read + HTML render (50 rows, ~3 KB page, uncached DB)</span>
-                <strong><span data-ramp-load>228,622</span> req/s</strong>
+                <strong><span data-ramp-load>298,020</span> req/s</strong>
               </div>
               <button type="button" class="btn btn-secondary btn-sm" id="replay-ramp-btn">Replay load ramp</button>
             </div>
 
             <div class="bar-chart">
-              <div class="bar-item is-soli" data-max="228622">
-                <div class="bar-meta"><span class="stack-name">Soli</span><strong><span data-served>228,622</span> req/s<span class="p99">p99 1.24 ms</span></strong></div>
+              <div class="bar-item is-soli" data-max="298020">
+                <div class="bar-meta"><span class="stack-name">Soli</span><strong><span data-served>298,020</span> req/s<span class="p99">p99 1.65 ms</span></strong></div>
                 <div class="bar-track"><div class="bar-fill soli" style="width: 100%;"></div></div>
               </div>
               <div class="bar-item" data-max="192564">
                 <div class="bar-meta"><span class="stack-name">Kemal (Crystal)</span><strong><span data-served>192,564</span> req/s<span class="p99">p99 1.28 ms</span></strong></div>
-                <div class="bar-track"><div class="bar-fill" style="width: 84.23%;"></div></div>
+                <div class="bar-track"><div class="bar-fill" style="width: 64.61%;"></div></div>
+              </div>
+              <div class="bar-item" data-max="187526">
+                <div class="bar-meta"><span class="stack-name">Emery (unreleased)</span><strong><span data-served>187,526</span> req/s<span class="p99">p99 1.43 ms</span></strong></div>
+                <div class="bar-track"><div class="bar-fill" style="width: 62.92%;"></div></div>
               </div>
               <div class="bar-item" data-max="72263">
                 <div class="bar-meta"><span class="stack-name">Elixir / Phoenix</span><strong><span data-served>72,263</span> req/s<span class="p99">p99 4.40 ms</span></strong></div>
-                <div class="bar-track"><div class="bar-fill" style="width: 31.61%;"></div></div>
+                <div class="bar-track"><div class="bar-fill" style="width: 24.25%;"></div></div>
               </div>
               <div class="bar-item" data-max="70143">
                 <div class="bar-meta"><span class="stack-name">Express (Node 26)</span><strong><span data-served>70,143</span> req/s<span class="p99">p99 4.04 ms</span></strong></div>
-                <div class="bar-track"><div class="bar-fill" style="width: 30.68%;"></div></div>
+                <div class="bar-track"><div class="bar-fill" style="width: 23.54%;"></div></div>
               </div>
               <div class="bar-item" data-max="53834">
                 <div class="bar-meta"><span class="stack-name">Gin (Go)</span><strong><span data-served>53,834</span> req/s<span class="p99">p99 14.61 ms</span></strong></div>
-                <div class="bar-track"><div class="bar-fill" style="width: 23.55%;"></div></div>
+                <div class="bar-track"><div class="bar-fill" style="width: 18.06%;"></div></div>
               </div>
               <div class="bar-item" data-max="48161">
                 <div class="bar-meta"><span class="stack-name">Laravel Rust (beta)</span><strong><span data-served>48,161</span> req/s<span class="p99">p99 6.28 ms</span></strong></div>
-                <div class="bar-track"><div class="bar-fill" style="width: 21.07%;"></div></div>
+                <div class="bar-track"><div class="bar-fill" style="width: 16.16%;"></div></div>
               </div>
               <div class="bar-item" data-max="25024">
                 <div class="bar-meta"><span class="stack-name">Rails 8 + Puma</span><strong><span data-served>25,024</span> req/s<span class="p99">p99 15.92 ms</span></strong></div>
-                <div class="bar-track"><div class="bar-fill" style="width: 10.95%;"></div></div>
+                <div class="bar-track"><div class="bar-fill" style="width: 8.40%;"></div></div>
               </div>
               <div class="bar-item" data-max="19689">
                 <div class="bar-meta"><span class="stack-name">Laravel on Cairo, fibers</span><strong><span data-served>19,689</span> req/s<span class="p99">p99 14.42 ms</span></strong></div>
-                <div class="bar-track"><div class="bar-fill" style="width: 8.61%;"></div></div>
+                <div class="bar-track"><div class="bar-fill" style="width: 6.61%;"></div></div>
               </div>
               <div class="bar-item" data-max="10896">
                 <div class="bar-meta"><span class="stack-name">Django 6</span><strong><span data-served>10,896</span> req/s<span class="p99">p99 19.72 ms</span></strong></div>
-                <div class="bar-track"><div class="bar-fill" style="width: 4.77%;"></div></div>
+                <div class="bar-track"><div class="bar-fill" style="width: 3.66%;"></div></div>
               </div>
             </div>
 
             <p class="ramp-caption">
-              One 32-thread machine, 16 threads per stack, pinned cores, SoliDB query cache off (9.1&times; Rails; 278,887 req/s with query cache on). Inserts, side by side: Soli 290,495 req/s, Gin 278,124 req/s.
+              One 32-thread machine, 16 threads per stack, pinned cores, SoliDB query cache off (11.9&times; Rails; 317,152 req/s with query cache on). Inserts: Soli 382,824 req/s, Gin 276,384 req/s.
             </p>
           </div>
         </div>
@@ -689,7 +693,7 @@ post(<span class="str">"/privacy/erase"</span>,   <span class="str">"privacy#era
           <ul class="honesty-list">
             <li><strong>Ecosystem size:</strong> Rails has 20 years of niche third-party gems; Soli covers the core 80% natively instead.</li>
             <li><strong>SQL parity ceiling:</strong> Composite primary keys aren&rsquo;t modeled in the ORM &mdash; drop down to <code>find_by_sql</code> when needed.</li>
-            <li><strong>Full protocol transparency:</strong> Kemal ties Soli on bare JSON (within 1.2% noise) and beats every uncached template engine; Gin nearly matches Soli on inserts; Express edges WebSocket echo by 2%. Every caveat and fixed measurement bug is published.</li>
+            <li><strong>Full protocol transparency:</strong> Emery, a new language that is translated to Rust, answers 1.2&times; as many bare JSON requests as Soli and 1.3&times; as many pages without a database; six stacks have a shorter p99 on bare JSON; Express echoes 7% more WebSocket messages. Every caveat and fixed measurement bug is published.</li>
           </ul>
         </div>
         <a href="/docs/getting-started/comparison" class="btn btn-secondary" style="width: fit-content;">Read &ldquo;How Soli Compares&rdquo; &rarr;</a>

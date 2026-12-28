@@ -10,8 +10,8 @@
 # phoenix/start-bench.sh for why that is the matched configuration.
 # Kemal (5105) is published but launched by hand: start kemal/start-bench.sh and
 # add it with STACKS=kemal.
-# Octane (5100), Laravel Rust (5107), Cairo (5108, 5109) and Gin (5110) start only
-# when STACKS names them.
+# Octane (5100), Laravel Rust (5107), Cairo (5108, 5109), Gin (5110) and Emery (5111)
+# start only when STACKS names them.
 set -u
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/lib.sh"
@@ -23,7 +23,7 @@ export PATH="$HOME/.local/share/gem/ruby/3.4.0/bin:$PATH"
 want() { [ -z "${STACKS:-}" ] || [[ " $STACKS " == *" $1 "* ]]; }
 declare -A PORT=([soli]=5080 [rails]=5096 [express]=5097 [laravel]=5098 [octane]=5100
                  [django]=5099 [fastapi]=5103 [phoenix]=5104 [shuttlebay]=5106 [lrust]=5107
-                 [cairo]=5108 [cairofib]=5109 [gin]=5110)
+                 [cairo]=5108 [cairofib]=5109 [gin]=5110 [emery]=5111)
 
 # Only ever kill the benchmark stacks — never a dev fleet sharing this box.
 for p in $(pgrep -x soli 2>/dev/null); do
@@ -36,7 +36,7 @@ done
 # Soli is killed by port as well: the pgrep above matches a binary named exactly
 # `soli`, so a SOLI_BIN called anything else survived every restart, the new
 # server lost the bind, and "freshly restarted" readings came from the old one.
-for port in 5080 5081 5096 5097 5103 5104 5106 5107 5110; do
+for port in 5080 5081 5096 5097 5103 5104 5106 5107 5110 5111; do
   lp=$(ss -ltnp 2>/dev/null | grep ":$port " | grep -oP 'pid=\K[0-9]+' | head -1)
   [ -n "$lp" ] && kill -9 -- -"$(ps -o pgid= -p "$lp" | tr -d ' ')" 2>/dev/null
 done
@@ -97,6 +97,8 @@ want phoenix && ( on_server_cpus setsid nohup "$HERE/phoenix/start-bench.sh" > /
 
 # Gin needs its binary built first (gin/README.md), so only when named as well.
 named gin && ( on_server_cpus setsid nohup "$HERE/gin/start-bench.sh" > /tmp/bench-gin.log 2>&1 </dev/null & )
+# So does Emery (emery/README.md).
+named emery && ( on_server_cpus setsid nohup "$HERE/emery/start-bench.sh" > /tmp/bench-emery.log 2>&1 </dev/null & )
 
 # Health: the seven matched stacks by default; with STACKS, exactly those named.
 if [ -n "${STACKS:-}" ]; then

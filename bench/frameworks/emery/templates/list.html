@@ -1,0 +1,6 @@
+{% extends "layout.html" %}
+{% block content %}<h1>{{ title }}</h1>
+<table>
+{% for row in items %}<tr><td>{{ row.id }}</td><td>{{ row.title }}</td><td>{{ row.views }}</td></tr>
+{% endfor %}</table>
+{% endblock %}

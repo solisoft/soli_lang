@@ -1,6 +1,6 @@
 # Benchmarks
 
-The same small app, written for eleven web stacks and run on one machine with 16 threads
+The same small app, written for twelve web stacks and run on one machine with 16 threads
 each. The [page on the site](https://soli.solisoft.net/docs/getting-started/benchmarks) lets
 you compare any two of them and shows their code.
 
@@ -10,11 +10,12 @@ More is better.
 
 | Stack | JSON | HTML | Database | Database + HTML | Create | Update | Delete |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Soli (with SoliDB) | 573,411 | 538,751 | 298,609 | 278,887 | 265,965 | 293,673 | 187,715 |
+| Emery (Rust, unreleased) | 806,826 | 853,731 | 184,995 | 187,526 | 182,698 | 160,388 | 60,095 |
+| Soli (with SoliDB) | 679,897 | 642,631 | 330,710 | 317,152 | 382,824 | 337,700 | 226,279 |
 | Kemal (Crystal) | 566,686 | 513,106 | 193,750 | 192,564 | 97,679 | 107,399 | 67,995 |
 | Gin (Go) | 475,822 | 79,219 | 127,672 | 53,834 | 276,384 | 245,649 | 85,819 |
 | Express (Node.js) | 306,503 | 149,354 | 94,755 | 70,143 | 91,537 | 85,882 | 74,373 |
-| Soli (query cache off) |  |  | 241,081 | 228,622 |  |  |  |
+| Soli (query cache off) |  |  | 299,382 | 298,020 |  |  |  |
 | Laravel Rust (Rust, beta) | 191,717 | 75,297 | 85,156 | 48,161 | 115,551 | 122,473 | 86,485 |
 | FastAPI (Python) | 176,502 | 71,775 | 23,958 | 19,497 | 29,035 | 27,576 | 30,031 |
 | Phoenix (Elixir) | 106,584 | 93,973 | 67,843 | 72,263 | 124,305 | 123,792 | 82,431 |
@@ -29,13 +30,13 @@ More is better.
 
 ### What each test does
 
-* **JSON.** 50 objects, 2,268 bytes, no database. This is what each framework costs by itself. Soli and Kemal are level: they are 1.2% apart and were measured six weeks apart.
+* **JSON.** 50 objects, 2,268 bytes, no database. This is what each framework costs by itself. Emery’s figure is a minimum: its 16 threads were about 70% busy, and so was the load generator.
 * **HTML.** A 50-row table in a layout, about 3 KB, no database. Soli’s figure comes from its response cache, which returns the finished page when the data has not changed. It does not apply to requests with a session. Every other stack renders the page each time.
-* **Database.** 50 rows read by an ORM and returned as JSON, 2,268 bytes. Soli runs on SoliDB, the others on PostgreSQL. SoliDB remembers the result of a repeated query, so use the row with the query cache off to compare databases.
+* **Database.** 50 rows read by an ORM and returned as JSON, 2,268 bytes. Soli runs on SoliDB, the others on PostgreSQL. SoliDB remembers the result of a repeated query, so use the row with the query cache off to compare databases. Emery waits for PostgreSQL, whose cores were 99% busy.
 * **Database + HTML.** 50 rows read by an ORM and rendered into a page, about 3 KB. With the query cache off, Soli runs the query every time but can still reuse the finished page, because the rows are the same.
-* **Create.** One new row per request. On both databases, a write survives a crash of the process but not a power cut. Gin and Soli are level here: their rows come from different days, and side by side on 24 December, with a newer SoliDB, Soli created 290,495 rows per second and Gin 278,124.
-* **Update.** One random row per request, by primary key. Laravel on PHP and Rails on Shuttlebay updated a table of 20 million rows, which is harder on PostgreSQL. The others updated one of 800,000. Soli, Gin and Laravel Rust were measured side by side on 24 December, with a newer SoliDB than for Soli’s other figures.
-* **Delete.** One random row per request, by primary key, from a table of 20 million. Some requests ask for a row that is already gone. Counting only rows really removed, Soli deletes about 163,000 per second and Phoenix 77,000.
+* **Create.** One new row per request. On both databases, a write survives a crash of the process but not a power cut.
+* **Update.** One random row per request, by primary key. Laravel on PHP and Rails on Shuttlebay updated a table of 20 million rows, which is harder on PostgreSQL. The others updated one of 800,000.
+* **Delete.** One random row per request, by primary key, from a table of 20 million. Some requests ask for a row that is already gone. Counting only rows really removed, Soli deletes about 192,000 per second and Phoenix 77,000.
 
 ## Slowest 1% of requests
 
@@ -43,13 +44,14 @@ The p99, in milliseconds. Less is better.
 
 | Stack | JSON | HTML | Database | Database + HTML | Create | Update | Delete |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Soli (with SoliDB) | 0.87 | 0.92 | 1.14 | 1.18 | 2.36 | 1.50 | 3.02 |
-| Soli (query cache off) |  |  | 1.16 | 1.24 |  |  |  |
+| Emery (Rust, unreleased) | 0.51 | 0.76 | 1.41 | 1.43 | 3.65 | 2.70 | 43.33 |
 | Kemal (Crystal) | 1.20 | 1.33 | 1.21 | 1.28 | 5.15 | 11.19 | 10.23 |
 | Express (Node.js) | 1.25 | 1.76 | 3.35 | 4.04 | 3.45 | 3.83 | 26.21 |
+| Soli (query cache off) |  |  | 1.67 | 1.65 |  |  |  |
 | Laravel Rust (Rust, beta) | 2.13 | 5.46 | 3.55 | 6.28 | 2.62 | 2.45 | 26.59 |
 | FastAPI (Python) | 2.16 | 5.37 | 21.87 | 27.48 | 20.69 | 20.27 | 18.84 |
 | Gin (Go) | 2.56 | 27.97 | 4.75 | 14.61 | 2.98 | 2.66 | 29.64 |
+| Soli (with SoliDB) | 2.58 | 2.73 | 2.33 | 2.41 | 2.00 | 2.16 | 4.01 |
 | Phoenix (Elixir) | 4.82 | 2.59 | 4.86 | 4.40 | 3.65 | 3.57 | 28.99 |
 | AdonisJS (Node.js) | 5.87 | 5.42 | 7.91 | 8.22 | 6.83 | 6.36 | 16.50 |
 | Rails on Shuttlebay | 10.43 | 13.82 | 13.31 | 16.35 | 14.34 | 25.01 | 14.81 |
@@ -66,24 +68,25 @@ In microseconds, for the server's own processes. Less is better.
 
 | Stack | JSON | HTML | Database | Database + HTML | Create | Update | Delete |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Soli (with SoliDB) | 22 | 24 | 36 | 39 | 27 | 27 | 30 |
+| Emery (Rust, unreleased) | 14 | 12 | 60 | 57 | 27 | 26 | 25 |
+| Soli (with SoliDB) | 20 | 21 | 39 | 41 | 30 | 34 | 49 |
 | Kemal (Crystal) | 24 | 27 | 57 | 59 | 27 | 15 | 14 |
 | Gin (Go) | 27 | 186 | 107 | 268 | 33 | 30 | 25 |
-| Soli (query cache off) |  |  | 37 | 41 |  |  |  |
+| Soli (query cache off) |  |  | 42 | 44 |  |  |  |
 | Express (Node.js) | 47 | 101 | 156 | 214 | 162 | 173 | 104 |
 | Laravel Rust (Rust, beta) | 75 | 203 | 167 | 305 | 119 | 112 | 103 |
 | FastAPI (Python) | 85 | 218 | 640 | 791 | 526 | 555 | 501 |
 | Phoenix (Elixir) | 140 | 162 | 220 | 208 | 114 | 114 | 117 |
 | AdonisJS (Node.js) | 228 | 234 | 341 | 358 | 282 | 259 | 274 |
 | Rails (Ruby, Puma) | 326 | 433 | 494 | 616 | 473 | 394 | 356 |
-| Django (Python) | 327 | 1,183 | 525 | 1,390 | 459 | 481 | 543 |
+| Django (Python) | 327 | 1183 | 525 | 1390 | 459 | 481 | 543 |
 | Rails on Shuttlebay | 363 | 471 | 517 | 624 | 528 | 429 | 412 |
 | Laravel on Cairo with fibers | 560 | 668 | 674 | 784 | 689 | 638 | 636 |
 | Laravel on Cairo | 744 | 890 | 848 | 973 | 906 | 804 | 842 |
-| Laravel on FrankenPHP | 1,070 | 1,247 | 1,262 | 1,337 | 1,176 | 1,138 | 1,130 |
-| Laravel (PHP, php-fpm) | 1,958 | 2,120 | 2,336 | 2,486 | 2,346 | 2,254 | 2,241 |
+| Laravel on FrankenPHP | 1070 | 1247 | 1262 | 1337 | 1176 | 1138 | 1130 |
+| Laravel (PHP, php-fpm) | 1958 | 2120 | 2336 | 2486 | 2346 | 2254 | 2241 |
 
-Databases are left out for every stack. With SoliDB's work included, Soli is at 45 (database), 48 (database + HTML), 41 (create), 45 (update), 62 (delete) µs.
+Databases are left out for every stack. With SoliDB's work included, Soli is at 48 (database), 50 (database + HTML), 46 (create), 53 (update), 78 (delete) µs.
 
 ## Memory
 
@@ -91,12 +94,13 @@ From a fresh start to the end of a 30-second run on the database page.
 
 | Stack | Processes | At rest | Under load |
 |---|---|---:|---:|
+| Emery (Rust, unreleased) | 1 (16 Tokio threads) | 4 MB | 23 MB |
 | Gin (Go) | 1 (GOMAXPROCS=16) | 22 MB | 51 MB |
 | Laravel Rust (Rust, beta) | 1 (16 Tokio threads) | 24 MB | 52 MB |
-| Soli (with SoliDB) | 1 × 16 threads | 105 MB | 135 MB |
 | Phoenix (Elixir) | 1 (16 BEAM schedulers) | 101 MB | 170 MB |
 | Laravel (PHP, php-fpm) | 17 (fpm + nginx) | 189 MB | 194 MB |
 | Kemal (Crystal) | 17 (16 processes + launcher) | 44 MB | 247 MB |
+| Soli (with SoliDB) | 1 × 16 threads | 92 MB | 345 MB |
 | Laravel on Cairo with fibers | 1 (16 threads) | 503 MB | 602 MB |
 | Laravel on FrankenPHP | 16 resident workers | 334 MB | 679 MB |
 | Django (Python) | 17 (fork + CoW) | 624 MB | 704 MB |
@@ -111,15 +115,15 @@ The four rows for Laravel on PHP run in containers and are measured by another m
 
 ## WebSockets
 
-Only Soli and Express were measured, each on the same 16 threads. Express echoes 2% more messages with half the p99. Soli’s broadcasts reach every connection without Redis, because its workers share one process.
+Only Soli and Express were measured, each on the same 16 threads. Express echoes 7% more messages with less than half the p99. Soli’s broadcasts reach every connection without Redis, because its workers share one process.
 
 |  | Soli | Express + ws |
 | --- | --- | --- |
-| Messages echoed per second, 1,000 connections | 1,139,384 | 1,159,846 |
-| Echo time, median and slowest 1% | 0.70 and 3.69 ms | 0.81 and 1.70 ms |
-| Connections reached by one broadcast | 1,000 of 1,000 | 63 of 1,000 |
-| Connections opened per second | 644 after a start, 9,009 once warm | 9,615 |
-| Memory with 1,000 idle connections | 153 MB, 23 MB of it for the connections | about 830 MB |
+| Messages echoed per second, 1,000 connections | 1,054,035 | 1,123,063 |
+| Echo time, median and slowest 1% | 0.69 and 3.98 ms | 0.84 and 1.73 ms |
+| Connections reached by one broadcast | 1,000 of 1,000 | 65 of 1,000 |
+| Connections opened per second | 7,352 after a start, 8,929 once warm | 8,892 after a start, 10,246 once warm |
+| Memory with 1,000 idle connections | 123 MB, 37 MB of it for the connections | about 708 MB |
 
 ## How it was measured
 
@@ -134,7 +138,7 @@ One route at a time, 200 connections, 30 seconds. The server, the load generator
 | System | Rocky Linux 10.2, kernel 6.12, no virtualization |
 | Cores for the stack | 0 to 7, which is 16 threads |
 | Cores for the load generator | 8 to 11, running `oha` 1.16. Giving it eight cores changed no result. |
-| Cores for the databases | 12 to 15, running PostgreSQL 18.6 and SoliDB 2.9.3 (2.15.0 for updates) |
+| Cores for the databases | 12 to 15, running PostgreSQL 18.6 and SoliDB 3.11.3 |
 
 ### Checks on every run
 
@@ -150,22 +154,23 @@ One route at a time, 200 connections, 30 seconds. The server, the load generator
 | --- | --- | --- |
 | 28 September 2026 | Express, FastAPI, Phoenix, AdonisJS, Rails, Django | 5.2% |
 | 29 September 2026 | Kemal | 4.7% |
-| 10 November 2026 | Soli, Rails on Shuttlebay | 2.3% |
-| 11 November 2026 | Soli with its query cache off | not checked |
+| 10 November 2026 | Rails on Shuttlebay | 2.3% |
 | 1 December 2026 | Laravel Rust | 5.7% |
 | 24 December 2026 | Laravel on php-fpm, FrankenPHP and Cairo | 2.3% |
 | 24 December 2026 | Gin | 4.1% |
-| 24 December 2026 | Updates on Soli, Gin and Laravel Rust | 3.0% |
+| 24 December 2026 | Updates on Gin and Laravel Rust | 3.0% |
+| 28 December 2026 | Soli, Emery, WebSockets | 2.3% |
 
 Treat a gap of a few percent between stacks from different dates as a tie.
+The figures of Soli and Emery are the mean of two runs, at most 4.3% apart. Emery’s deletes are the median of four, which went from 57,673 to 76,966 requests per second. The WebSocket figures are the mean of three runs, at most 0.7% apart for the messages echoed.
 Gin’s figures are the middle one of three runs, except for updates. Its first run was slower on three tests: 16% on JSON, 7% on HTML and 40% on deletes.
-The update figures of Soli, Gin and Laravel Rust are the mean of two runs, at most 1.2% apart, on 800,000 rows and with SoliDB 2.15.0. On 20 million rows, with SoliDB 2.9.3 for Soli, they were 191,551, 70,505 and 72,114 requests per second.
+The update figures of Gin and Laravel Rust are the mean of two runs, at most 1.2% apart, on 800,000 rows. On 20 million rows, they were 70,505 and 72,114 requests per second.
 
 ### Caches and databases
 
 * **Response cache.** Soli keeps a finished page and returns it when the same template gets the same data. It is always on, and is skipped for a request with a session or a layout with `csrf_meta_tag()`.
 * **Query cache.** SoliDB replays the result of a repeated read. PostgreSQL runs the query again each time. `SOLI_DB_NO_QUERY_CACHE=1` turns it off.
-* **A crowded database.** With 20 million other documents in the same SoliDB, the uncached read fell from 241,081 to 197,444 requests per second. PostgreSQL kept its large table beside the small one in every run.
+* **A crowded database.** In November, with Soli 2.34.0, 20 million other documents in the same SoliDB took the uncached read from 241,081 to 197,444 requests per second. PostgreSQL kept its large table beside the small one in every run.
 * **Writes.** PostgreSQL runs with `synchronous_commit=off`, which matches what SoliDB guarantees by default.
 * **CPU.** The figure covers the server’s processes, not the database.
 
@@ -175,7 +180,7 @@ The update figures of Soli, Gin and Laravel Rust are the mean of two runs, at mo
 SOLI_WS_WORKERS=0 SOLI_DB_DRIVER=1 soli serve . --port 5080 --workers 16
 ```
 
-16 workers, none of them set aside for WebSockets, and SoliDB’s native driver, which is now the default. Everything else is as shipped. For the WebSocket tests, `SOLI_WS_MAX_CONNECTIONS_PER_IP` and `SOLI_WS_MAX_MESSAGES_PER_SEC` were set to 0, because the load comes from one address. Keep both limits in production.
+16 workers, none of them set aside for WebSockets, and SoliDB’s native driver, which is now the default. Everything else is as shipped. Soli’s slowest 1% was shorter in November, with version 2.34.0: 0.87 ms on JSON. Since 3.10 each worker has a network thread, which answers more requests and makes the slowest ones wait longer. With [`SOLI_NET_RUNTIMES=8`](configuration.md#fewer-network-threads), version 3.11.2 answered as many JSON requests with a p99 of 0.9 ms, but the shortest answers lost about 40% of their throughput. For the WebSocket tests, `SOLI_WS_MAX_CONNECTIONS_PER_IP` and `SOLI_WS_MAX_MESSAGES_PER_SEC` were set to 0, because the load comes from one address. Keep both limits in production.
 
 ### Other ways to write the same handler
 
@@ -217,9 +222,10 @@ Every stack was restarted just before the reading. The figure is the proportiona
 
 ## How each stack ran
 
-* **Soli (with SoliDB).** Soli 2.34.0, one process with 16 worker threads, on SoliDB 2.9.3, or 2.15.0 for the update test. The query cache and the response cache are on, as they are by default.
+* **Soli (with SoliDB).** Soli 3.11.3, one process with 16 worker threads, on SoliDB 3.11.3. The query cache and the response cache are on, as they are by default.
 * **Soli (query cache off).** The same server with SoliDB’s query cache turned off, so every request runs its query. Compare this row with the PostgreSQL stacks.
 * **Kemal (Crystal).** Kemal 1.14.0 on Crystal 1.21.1, 16 single-threaded processes, Jennifer 0.13.0 and ECR views. It has no sessions, CSRF protection or security headers in the request path.
+* **Emery (Rust, unreleased).** Emery is a language that is translated to Rust. The app uses Axum 0.8, SeaORM 2.0 and Askama 0.16 on Rust 1.98.1, one process on 16 threads: these libraries do the work, and the figures are theirs. It has no sessions, CSRF protection or security headers in the request path. Emery is not released yet. The code was translated by the compiler that runs on its home page, so this row has to be measured again when the language is out.
 * **Express (Node.js).** Express 5.2.1 on Node 26.10, 16 cluster workers, with Sequelize 6.37.8 and EJS 6.0. Express ships neither an ORM nor views.
 * **Laravel Rust (Rust, beta).** Laravel Rust 0.1.2, a public beta, on Rust 1.100.0. One process with 16 Tokio threads and MiniJinja views, with its usual web middleware minus CSRF.
 * **Gin (Go).** Gin 1.12 on Go 1.27.5, one process on 16 threads, with GORM 1.31 and Go’s own html/template. It has no sessions, CSRF protection or security headers in the request path. GORM’s default transaction around each write is off, as Express, Laravel and Django send none; with it, Gin creates 161,859 rows per second.
