@@ -84,3 +84,31 @@ describe("Agent pilot") do
     assert_eq(retries.length, 6)
   end
 end
+
+describe("Console tour on the home page") do
+  test("answers each question with a page and its two pictures") do
+    body = res_body(get("/"))
+    tour = console_tour()
+    assert_eq(tour.length, 6)
+    for stop in tour
+      assert(body.includes?("id=\"answer-" + stop["id"] + "\""))
+      assert(body.includes?("aria-controls=\"answer-" + stop["id"] + "\""))
+      for file in [stop["id"] + ".webp", stop["id"] + "-small.webp"]
+        assert(body.includes?("images/console/" + file))
+        assert(File.exists("public/images/console/" + file))
+      end
+    end
+  end
+
+  test("opens on the first answer only") do
+    body = res_body(get("/"))
+    assert_eq(body.split("aria-selected=\"true\" tabindex=\"0\"").length, 2)
+    assert_eq(body.split("class=\"code-window ask-answer\"").length, 7)
+    assert_eq(body.split("\" hidden>").length, 6)
+  end
+
+  test("comes before the benchmarks") do
+    body = res_body(get("/"))
+    assert(body.index_of("id=\"tools\"") < body.index_of("id=\"benchmarks\""))
+  end
+end

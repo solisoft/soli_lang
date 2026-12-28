@@ -131,6 +131,61 @@ post(<span class="str">"/privacy/erase"</span>,   <span class="str">"privacy#era
   </div>
 </section>
 
+<!-- Built-in console: real pages of a demo app, one per question -->
+<section id="tools" class="lp-sec">
+  <div class="container">
+    <div class="section-head">
+      <span class="eyebrow">Built-in console</span>
+      <h2>Errors, slow queries, jobs and mail.<br />No extra service to run.</h2>
+      <p class="section-desc">
+        Every Soli app serves its own console at <code>/__soli/</code>. Pick a question: the answer is a real page, taken from a small invoicing app.
+      </p>
+    </div>
+
+    <div class="ask">
+      <div class="ask-list" role="tablist" aria-label="Questions the console answers">
+        <% for stop, position in console_tour() %>
+        <button type="button" class="ask-tab<% if position == 0 %> active<% end %>" role="tab" id="ask-<%= stop["id"] %>" aria-controls="answer-<%= stop["id"] %>" aria-selected="<%= position == 0 %>" tabindex="<%= position == 0 ? 0 : -1 %>">
+          <strong><%= stop["question"] %></strong>
+          <span><%= stop["page"] %></span>
+        </button>
+        <% end %>
+      </div>
+
+      <div class="ask-stage">
+        <% for stop, position in console_tour() %>
+        <figure class="code-window ask-answer" role="tabpanel" id="answer-<%= stop["id"] %>" aria-labelledby="ask-<%= stop["id"] %>"<% if position > 0 %> hidden<% end %>>
+          <div class="code-header">
+            <div class="code-header-left">
+              <div class="dots" aria-hidden="true"><i></i><i></i><i></i></div>
+              <span class="code-filename">localhost:5011<%= stop["path"] %></span>
+            </div>
+            <% if stop["production"] %>
+            <span class="win-pill green">dev and production</span>
+            <% else %>
+            <span class="win-pill">dev only</span>
+            <% end %>
+          </div>
+          <figcaption><%= stop["answer"] %></figcaption>
+          <picture>
+            <source media="(max-width: 700px)" srcset="<%= public_path("images/console/" + stop["id"] + "-small.webp") %>" width="860" height="1066" />
+            <img src="<%= public_path("images/console/" + stop["id"] + ".webp") %>" width="1736" height="1380" loading="lazy" decoding="async" alt="The <%= stop["page"] %> page of the Soli console, on a demo invoicing app" />
+          </picture>
+        </figure>
+        <% end %>
+      </div>
+    </div>
+
+    <div class="ask-foot">
+      <p>In production the console answers 404 until you set a user and password or a token for it.</p>
+      <div class="ask-links">
+        <a href="/docs/development-tools/debugging#developer-console" class="btn btn-secondary">Tools in development &rarr;</a>
+        <a href="/docs/development-tools/observability" class="btn btn-ghost">Errors and queries in production &rarr;</a>
+      </div>
+    </div>
+  </div>
+</section>
+
 <!-- Proof #1: Built for AI Coding Agents + Real Video Session -->
 <section id="ai-agents" class="lp-sec">
   <div class="container">
@@ -482,6 +537,60 @@ post(<span class="str">"/privacy/erase"</span>,   <span class="str">"privacy#era
   </div>
 </section>
 
+<!-- Production Proof & Engineering Rigor -->
+<section id="production" class="lp-sec">
+  <div class="container">
+    <div class="split-2">
+      <div class="card">
+        <div>
+          <span class="card-badge green">Dogfooded in Production</span>
+          <h3>Not a toy language. It runs our business.</h3>
+          <p>
+            Soli powers real multi-tenant production products built by Solisoft &mdash; including <strong>Bonfire</strong> (real-time project management SaaS in 9 languages), <strong>SoliCRM</strong>, and Factur-X invoicing apps. Every feature in the framework exists because a real product needed it in production.
+          </p>
+        </div>
+        <div style="margin-top: 22px; display: flex; gap: 12px; flex-wrap: wrap;">
+          <a href="https://bonfire-app.pro" target="_blank" rel="noopener" class="btn btn-secondary">Visit bonfire-app.pro &nearr;</a>
+          <a href="/demos" class="btn btn-ghost">See live demos &rarr;</a>
+        </div>
+      </div>
+
+      <div class="card">
+        <div>
+          <span class="card-badge hot">Hardened Every Day</span>
+          <h3>Tested, fuzzed, and audited before release.</h3>
+          <p>
+            Every lockfile (runtime, Edge Worker, PDF engine, fuzzer) runs <code>cargo audit --deny warnings</code> daily, RSA/PAdES signing runs constant-time via <code>ring</code>, and spreadsheets &amp; uploads stay confined inside the app&rsquo;s file jail.
+          </p>
+        </div>
+        <div style="margin-top: 22px; display: flex; gap: 12px; flex-wrap: wrap;">
+          <a href="/docs/getting-started/changelog" class="btn btn-secondary">Read the changelog &rarr;</a>
+          <a href="/docs/security/defaults" class="btn btn-ghost">Security defaults &rarr;</a>
+        </div>
+      </div>
+    </div>
+
+    <ul class="proof-strip" role="list">
+      <li>
+        <strong>10,000+ tests</strong>
+        <span>Rust and Soli specs on every commit against real PostgreSQL, MySQL, and SQLite servers.</span>
+      </li>
+      <li>
+        <strong>Real browsers</strong>
+        <span>End-to-end specs drive Chrome through LiveView, navigation, uploads, and the dev bar.</span>
+      </li>
+      <li>
+        <strong>Nightly fuzzing</strong>
+        <span>The lexer, parser, templates, and JSON reader take hostile input every night.</span>
+      </li>
+      <li>
+        <strong>Daily audits</strong>
+        <span><code>cargo audit --deny warnings</code> guards every Cargo.lock; known advisories never ship.</span>
+      </li>
+    </ul>
+  </div>
+</section>
+
 <!-- Honest Benchmarks & Transparency -->
 <section id="benchmarks" class="lp-sec">
   <div class="container">
@@ -586,60 +695,6 @@ post(<span class="str">"/privacy/erase"</span>,   <span class="str">"privacy#era
         <a href="/docs/getting-started/comparison" class="btn btn-secondary" style="width: fit-content;">Read &ldquo;How Soli Compares&rdquo; &rarr;</a>
       </div>
     </div>
-  </div>
-</section>
-
-<!-- Production Proof & Engineering Rigor -->
-<section id="production" class="lp-sec">
-  <div class="container">
-    <div class="split-2">
-      <div class="card">
-        <div>
-          <span class="card-badge green">Dogfooded in Production</span>
-          <h3>Not a toy language. It runs our business.</h3>
-          <p>
-            Soli powers real multi-tenant production products built by Solisoft &mdash; including <strong>Bonfire</strong> (real-time project management SaaS in 9 languages), <strong>SoliCRM</strong>, and Factur-X invoicing apps. Every feature in the framework exists because a real product needed it in production.
-          </p>
-        </div>
-        <div style="margin-top: 22px; display: flex; gap: 12px; flex-wrap: wrap;">
-          <a href="https://bonfire-app.pro" target="_blank" rel="noopener" class="btn btn-secondary">Visit bonfire-app.pro &nearr;</a>
-          <a href="/demos" class="btn btn-ghost">See live demos &rarr;</a>
-        </div>
-      </div>
-
-      <div class="card">
-        <div>
-          <span class="card-badge hot">Hardened Every Day</span>
-          <h3>Tested, fuzzed, and audited before release.</h3>
-          <p>
-            Every lockfile (runtime, Edge Worker, PDF engine, fuzzer) runs <code>cargo audit --deny warnings</code> daily, RSA/PAdES signing runs constant-time via <code>ring</code>, and spreadsheets &amp; uploads stay confined inside the app&rsquo;s file jail.
-          </p>
-        </div>
-        <div style="margin-top: 22px; display: flex; gap: 12px; flex-wrap: wrap;">
-          <a href="/docs/getting-started/changelog" class="btn btn-secondary">Read the changelog &rarr;</a>
-          <a href="/docs/security/defaults" class="btn btn-ghost">Security defaults &rarr;</a>
-        </div>
-      </div>
-    </div>
-
-    <ul class="proof-strip" role="list">
-      <li>
-        <strong>10,000+ tests</strong>
-        <span>Rust and Soli specs on every commit against real PostgreSQL, MySQL, and SQLite servers.</span>
-      </li>
-      <li>
-        <strong>Real browsers</strong>
-        <span>End-to-end specs drive Chrome through LiveView, navigation, uploads, and the dev bar.</span>
-      </li>
-      <li>
-        <strong>Nightly fuzzing</strong>
-        <span>The lexer, parser, templates, and JSON reader take hostile input every night.</span>
-      </li>
-      <li>
-        <strong>Daily audits</strong>
-        <span><code>cargo audit --deny warnings</code> guards every Cargo.lock; known advisories never ship.</span>
-      </li>
-    </ul>
   </div>
 </section>
 
@@ -800,7 +855,42 @@ post(<span class="str">"/privacy/erase"</span>,   <span class="str">"privacy#era
       });
     };
 
-    // 3. Benchmark load ramp replay
+    // 3. The console tour: one question, one page
+    var askTabs = Array.prototype.slice.call(document.querySelectorAll('.ask-tab'));
+    function ask(tab, focus) {
+      askTabs.forEach(function (other) {
+        var chosen = other === tab;
+        other.classList.toggle('active', chosen);
+        other.setAttribute('aria-selected', String(chosen));
+        other.tabIndex = chosen ? 0 : -1;
+        document.getElementById(other.getAttribute('aria-controls')).hidden = !chosen;
+      });
+      if (focus) tab.focus();
+      var list = tab.parentElement;
+      if (list.scrollWidth > list.clientWidth) {
+        list.scrollTo({ left: tab.offsetLeft - (list.clientWidth - tab.offsetWidth) / 2, behavior: 'smooth' });
+      }
+    }
+    askTabs.forEach(function (tab, i) {
+      tab.addEventListener('click', function () { ask(tab); });
+      tab.addEventListener('keydown', function (event) {
+        var step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
+        if (!step) return;
+        event.preventDefault();
+        ask(askTabs[(i + step + askTabs.length) % askTabs.length], true);
+      });
+    });
+    // The other pictures load once the section is near, so a click shows one at once.
+    var tour = document.getElementById('tools');
+    if (tour && 'IntersectionObserver' in window) {
+      new IntersectionObserver(function (entries, obs) {
+        if (!entries[0].isIntersecting) return;
+        obs.disconnect();
+        tour.querySelectorAll('img').forEach(function (img) { img.loading = 'eager'; });
+      }, { rootMargin: '300px' }).observe(tour);
+    }
+
+    // 4. Benchmark load ramp replay
     var ramp = document.getElementById('load-ramp');
     if (ramp) {
       var lanes = Array.prototype.map.call(ramp.querySelectorAll('.bar-item'), function (item) {
@@ -855,7 +945,7 @@ post(<span class="str">"/privacy/erase"</span>,   <span class="str">"privacy#era
       }
     }
 
-    // 4. Connect live LiveView demo (/live/socket/counter)
+    // 5. Connect live LiveView demo (/live/socket/counter)
     function connectLiveRoots() {
       document.querySelectorAll('[data-liveview-url][data-liveview-manual]').forEach(function (el) {
         if (el.dataset.lvConnected) return;

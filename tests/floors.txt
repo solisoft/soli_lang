@@ -5,5 +5,5 @@
 rust 9932
 specs 5387
 specs-vm 5387
-www 110
+www 113
 restricted 137

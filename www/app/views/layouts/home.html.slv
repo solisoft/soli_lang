@@ -45,6 +45,7 @@
       <nav class="site-nav" aria-label="Main">
         <a href="/docs">Docs</a>
         <a href="/playground">Playground</a>
+        <a href="#tools">Console</a>
         <a href="#benchmarks">Benchmarks</a>
         <a href="/docs/getting-started/changelog">Changelog</a>
         <a href="/docs/blog">Blog</a>
@@ -60,6 +61,7 @@
     <div id="homeMobileDrawer" class="mobile-drawer">
       <a href="/docs" onclick="closeHomeMenu()">Docs</a>
       <a href="/playground" onclick="closeHomeMenu()">Playground</a>
+      <a href="#tools" onclick="closeHomeMenu()">Console</a>
       <a href="#benchmarks" onclick="closeHomeMenu()">Benchmarks</a>
       <a href="/docs/getting-started/changelog" onclick="closeHomeMenu()">Changelog</a>
       <a href="/docs/blog" onclick="closeHomeMenu()">Blog</a>
