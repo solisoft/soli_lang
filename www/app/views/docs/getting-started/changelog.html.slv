@@ -18,8 +18,13 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
+        <p class="text-gray-400 text-sm leading-relaxed mb-8">No unreleased changes.</p>
+    </section>
+
+    <section id="v3-11-5" class="mb-16 scroll-mt-24">
+        <h2 class="text-3xl font-bold text-white mb-4">v3.11.5 <span class="text-gray-500 text-xl font-normal">&mdash; 2026-12-29</span></h2>
         <p class="text-gray-300 leading-relaxed mb-6">Code that reads like Ruby and was refused now runs: a value after <code>next</code>, a <code>case</code> in an output tag, a class constant in a static field. <code>soli check</code> accepts a variable assigned in an <code>if</code> and read after it, and a view reads the constants of the app. The benchmarks page measures Soli 3.11.3 again, and adds Emery, a language that is translated to Rust.</p>
-        <h3 id="unreleased-fixes" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Fixes</h3>
+        <h3 id="v3-11-5-fixes" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Fixes</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white"><code>next</code> takes a value.</strong> <code>next 0 if n == 2</code> gives <code>0</code> for that element of a <code>map</code>; it was refused at compile time. <code>next</code> also stands as an arm of a <code>match</code>, a branch of <code>? :</code>, or after <code>||</code>, <code>&amp;&amp;</code> and <code>??</code>: <code>email = row["email"] || next</code>. <a href="/docs/language/control-flow#next-value" class="text-cyan-400 hover:underline">Next with a value</a></li>
             <li><strong class="text-white"><code>return</code>, <code>next</code> and <code>break</code> leave the method or the loop from a statement used as a value.</strong> In <code>x = if n &gt; 1 &hellip; return 0 &hellip; end</code>, <code>return</code> gave <code>0</code> to <code>x</code> and the method went on; <code>unless</code> and <code>case</code> did the same. In a loop, a <code>next</code> or a <code>break</code> inside <code>v = try &hellip; end</code> gave <code>nil</code> to <code>v</code> and the rest of the turn still ran. In a comprehension, <code>next</code> now leaves the element out. <a href="/docs/language/control-flow#leaving-a-value" class="text-cyan-400 hover:underline">Values from <code>if</code> and <code>try</code></a></li>
@@ -30,7 +35,7 @@
             <li><strong class="text-white"><code>&lt;%= case &hellip; end %&gt;</code> prints the value of the <code>case</code>.</strong> It failed with &ldquo;Expected expression&rdquo;, as did <code>if</code>, <code>unless</code> and <code>try</code> written whole in an output tag. <a href="/docs/core-concepts/views#case-in-output" class="text-cyan-400 hover:underline">Values in an output tag</a></li>
             <li><strong class="text-white"><code>.each_with_index do |item, i|</code> and <code>3.times do |i|</code> open a block in a view.</strong> Only <code>.each</code> did. For another method, such as <code>map</code>, the error now says which blocks can hold the markup between two tags. <a href="/docs/core-concepts/views#block-methods" class="text-cyan-400 hover:underline">Blocks in views</a></li>
         </ul>
-        <h3 id="unreleased-documentation" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Documentation</h3>
+        <h3 id="v3-11-5-documentation" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Documentation</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">Soli measured again.</strong> Soli 3.11.3 on SoliDB 3.11.3 answers more requests on all seven tests than 2.34.0, which the page showed: 679,897 JSON responses per second, 299,382 database reads with the query cache off, 382,824 creates and 226,279 deletes. The slowest 1% takes longer on every test but creates, 2.58 ms on JSON against 0.87, and memory under load goes from 135 to 345 MB. WebSocket echoes go from 1,139,384 to 1,054,035 per second. <a href="/docs/getting-started/benchmarks#every-number" class="text-cyan-400 hover:underline">Every number</a></li>
             <li><strong class="text-white">Emery in the benchmarks.</strong> It is ahead of Soli without a database (806,826 JSON responses per second) and behind on the five tests that use one. Emery is not released yet: the app was translated by the compiler of its home page, and Axum, SeaORM and Askama do the work. <a href="/docs/getting-started/benchmarks#head-to-head" class="text-cyan-400 hover:underline">Head to head</a></li>

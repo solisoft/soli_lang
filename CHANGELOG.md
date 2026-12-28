@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.11.5] - 2026-12-29
+
 Code that reads like Ruby and was refused now runs: a value after `next`, a `case` in an output tag, a class constant in a static field. `soli check` accepts a variable assigned in an `if` and read after it, and a view reads the constants of the app. The benchmarks page measures Soli 3.11.3 again, and adds Emery, a language that is translated to Rust.
 
 ### Fixes
