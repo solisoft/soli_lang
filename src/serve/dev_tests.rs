@@ -692,24 +692,38 @@ this page reads.</p>",
         .map(|(group, _)| group.file.as_str())
         .collect();
     files.dedup();
-    body.push_str(&format!(
-        "<section class=\"tiles\" style=\"margin-bottom:16px\" aria-label=\"Test summary\">\
-<div class=\"tile\"><span class=\"tile-label\">Tests</span><span class=\"tile-value\">{total}</span>\
-<span class=\"tile-note\">{files} file(s) · {features} feature(s)</span></div>\
-<div class=\"tile\"><span class=\"tile-label\">Passed</span><span class=\"tile-value\">{passed}</span>\
-<span class=\"tile-note\"><span class=\"dot green\" aria-hidden=\"true\"></span>last result green</span></div>\
-<div class=\"tile\"><span class=\"tile-label\">Failed</span><span class=\"tile-value\">{failed}</span>\
-<span class=\"tile-note\"><span class=\"dot {tone}\" aria-hidden=\"true\"></span>needs attention</span></div>\
-<div class=\"tile\"><span class=\"tile-label\">Not run</span><span class=\"tile-value\">{not_run}</span>\
-<span class=\"tile-note\"><span class=\"dot\" aria-hidden=\"true\"></span>no report yet</span></div>\
-</section>",
-        total = all.total(),
-        files = files.len(),
-        passed = all.passed,
-        failed = all.failed,
-        not_run = all.not_run,
-        tone = if all.failed > 0 { "red" } else { "green" },
-    ));
+    let number = |n: usize| n.to_string();
+    let inventory = format!("{} file(s) · {features} feature(s)", files.len());
+    let tone = if all.failed > 0 { "red" } else { "green" };
+    body.push_str("<section class=\"tiles\" aria-label=\"Test summary\">");
+    for (icon, label, value, dot, note) in [
+        ("tests", "Tests", all.total(), None, inventory.as_str()),
+        (
+            "ci",
+            "Passed",
+            all.passed,
+            Some("green"),
+            "last result green",
+        ),
+        (
+            "errors",
+            "Failed",
+            all.failed,
+            Some(tone),
+            "needs attention",
+        ),
+        ("runner", "Not run", all.not_run, Some(""), "no report yet"),
+    ] {
+        body.push_str(&operator_shell::tile(
+            None,
+            icon,
+            label,
+            &number(value),
+            dot,
+            note,
+        ));
+    }
+    body.push_str("</section>");
     body.push_str(&finder_html(filter, all));
     if filter.is_empty() {
         body.push_str(&themes_html(&groups));

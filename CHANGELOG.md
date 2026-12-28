@@ -2,7 +2,12 @@
 
 ## [Unreleased]
 
-A build with the desktop window takes the fix of an advisory in `zbus`, and the documentation says when fewer network threads shorten the slowest requests.
+The pages under `/__soli/` share one design, a build with the desktop window takes the fix of an advisory in `zbus`, and the documentation says when fewer network threads shorten the slowest requests.
+
+### Developer tools
+
+- **One design for every `/__soli/` page.** The overview, errors, queries, spam, jobs, mobile, inbox, mailers, components and tests pages take the look of the request inspector: the same colours by day and by night, icons in the sidebar, and its groups in one order. [Developer console](https://soli.solisoft.net/docs/development-tools/debugging#developer-console)
+- **The page finder is on every `/__soli/` page.** Ctrl K or ⌘ K opened it on the development tools only. It now works on the operator pages, in production too. [Developer console](https://soli.solisoft.net/docs/development-tools/debugging#developer-console)
 
 ### Security
 

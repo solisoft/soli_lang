@@ -434,7 +434,7 @@ What you get:
 
 ## Overview (`/__soli/`)
 
-`/__soli/` is the page to open first: what needs dealing with most urgently across every operator page, and how the app is being used. It is the first item of the operator pages' sidebar.
+`/__soli/` is the page to open first: what needs dealing with most urgently across every operator page, and how the app is being used. It is the first item of the sidebar's Operations group; the pages that exist only under `--dev` have the two other groups.
 
 **Health at a glance.** Six tiles, each a link: requests over the chosen range with the change against the range before it, the share of server errors (5xx), latency p95 (p50 underneath), open error groups (and how many are new this hour), jobs (dead in the last 24 h, how many are waiting and how long the oldest has), and slow-query shapes seen in the last 24 h (and how many are new).
 

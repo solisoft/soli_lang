@@ -280,7 +280,7 @@ through a local proxy (`X-Forwarded-For: 127.0.0.1`) stays local.
 
 Run `SOLI_METRICS=1 soli serve . --dev` and open `/__soli/overview` from the Development sidebar. These sixteen pages require the dev diagnostics peer and Host checks. The operations overview stays at `/__soli/`. Use a trusted checkout and keep the dev server off public proxies.
 
-Use Ctrl K or ⌘ K to find a page, then the arrow keys and Enter to open it. Select a chart legend entry to inspect a file role, a column heading to sort, or Pause to freeze the performance chart.
+Use Ctrl K or ⌘ K on any `/__soli/` page, in production too, to find another one, then the arrow keys and Enter to open it. Select a chart legend entry to inspect a file role, a column heading to sort, or Pause to freeze the performance chart.
 
 Start with project health, then select a route in `/__soli/graph` and follow its outgoing links to the handler. Review Git changes and dependents on both sides of HEAD in `/__soli/impact`. Inspect declared middleware and policies in `/__soli/security`. Static analysis cannot establish runtime authorization. Search `/__soli/api` and expand an operation to read its schema from `/openapi.json`.
 

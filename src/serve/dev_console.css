@@ -1,58 +1,5 @@
-/* This stylesheet is embedded only on the ten development pages. */
-:root,:root[data-theme] {
-  --bg:light-dark(#f5f6f9,#0d1017);
-  --surface:light-dark(#fff,#151922);
-  --surface-2:light-dark(#f5f7fa,#1d2330);
-  --surface-3:light-dark(#e9edf4,#2b3240);
-  --sunken:light-dark(#f8f9fc,#10141c);
-  --ink:light-dark(#182034,#edf1fa);
-  --ink-2:light-dark(#4a556d,#b3bfd4);
-  --muted:light-dark(#64708a,#939fb6);
-  --faint:light-dark(#717e94,#8895ad);
-  --line:light-dark(#e2e6ee,#272e3d);
-  --line-strong:light-dark(#cdd4e0,#394357);
-  --solar:light-dark(#aa4509,#ffac65);
-  --solar-line:light-dark(#ffd5ae,#70472f);
-  --solar-soft:light-dark(#fff1e2,#352619);
-  --bar:color-mix(in srgb,var(--surface) 93%,transparent);
-  --plot0:light-dark(#f58137,#ffa158);
-  --plot1:light-dark(#7368df,#a495ff);
-  --plot2:light-dark(#12a299,#46cdb9);
-  --plot3:light-dark(#4380da,#70afff);
-  --plot4:light-dark(#d55987,#fc85b2);
-  --plot5:light-dark(#bc9734,#e7c85f);
-  --wb-shadow:0 2px 4px #0e254006,0 6px 16px #0e254003;
-}
-.wb-icon { width:17px; height:17px; flex:none; vertical-align:middle; }
-.brand { font-size:21px; font-weight:750; letter-spacing:-.05em; gap:11px; }
-.mark { width:20px; height:20px; background:linear-gradient(145deg,#ffce62,#ff6d28 80%); box-shadow:0 0 0 4px #ff8e341c; }
-.sb-brand,.top { height:58px; }
-.sb-brand { padding:0 22px; }
-.sections { gap:3px; padding:16px 13px; scrollbar-width:thin; }
-.sections a { gap:12px; padding:8px 11px; border-radius:8px; }
-.sections a:not([aria-current]) svg { color:var(--muted); }
-.sections a[aria-current] { border-color:transparent; font-weight:650; }
-.sections a[aria-current]::after { content:''; margin-left:auto; width:6px; height:6px; border-radius:50%; background:var(--plot0); }
-.nav-group { margin:19px 0 7px; color:var(--muted); font:650 10px var(--sans); letter-spacing:.12em; }
-.crumbs { font:500 13px var(--sans); }
-.crumbs .here { font-weight:600; }
-.top .wb-find { gap:8px; color:var(--muted); min-width:190px; justify-content:flex-start; background:var(--sunken); border-color:var(--line); }
-.wb-find kbd { font-size:10px; margin-left:auto; padding:3px 5px; background:var(--surface); border-radius:4px; border:1px solid var(--line); }
-.top-right { gap:10px; }
-.top button,.top .to-app { height:32px; border-radius:8px; }
-.wb-palette { width:min(530px,94vw); margin:14vh auto auto; padding:0; border-radius:16px; border:1px solid var(--line-strong); background:var(--surface); color:var(--ink); box-shadow:0 25px 80px #080f2055; }
-.wb-palette::backdrop { background:#09112980; backdrop-filter:blur(5px); }
-.wb-palette input { width:100%; padding:18px; height:auto; background:transparent; font:500 16px var(--sans); border:none; border-bottom:1px solid var(--line); border-radius:0; }
-.wb-palette > div { max-height:50vh; overflow:auto; padding:9px; }
-.wb-palette a { display:flex; gap:12px; padding:11px; align-items:center; color:var(--ink); border-radius:9px; }
-.wb-palette small { margin-left:auto; color:var(--muted); font:11px var(--mono); }
-.wb-palette a.chosen,.wb-palette a:hover { background:var(--solar-soft); color:var(--solar); text-decoration:none; }
-.wrap { padding:30px clamp(18px,3vw,44px) 60px; }
-.head.split { align-items:center; margin-bottom:24px; }
-.head h1 { font-size:clamp(23px,2.4vw,31px); font-weight:680; letter-spacing:-.04em; }
-.head .intro { font-size:14px; color:var(--ink-2); }
-#refresh { background:var(--surface); border:1px solid var(--line); color:var(--ink); border-radius:9px; height:37px; gap:9px; padding:0 15px; box-shadow:var(--wb-shadow); }
-#refresh:hover { border-color:var(--solar-line); color:var(--solar); }
+/* What the development tools draw inside #workbench. The palette, the sidebar,
+   the bar and the controls are operator_shell.css, shared by every page. */
 #workbench,.wb-panel { display:grid; gap:18px; grid-template-columns:minmax(0,1fr); align-content:start; }
 #workbench { font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
 #workbench * { min-width:0; }
@@ -66,7 +13,7 @@
 #workbench .wb-command { display:flex; align-items:center; gap:12px; background:var(--surface); border:1px solid var(--line); padding:12px 16px; border-radius:12px; color:var(--solar); }
 #workbench .wb-command pre { flex:1; padding:0; background:none; color:var(--ink); }
 .wb-command button { border-color:var(--line); }
-.wb-panel,.wb-cards > * { border:1px solid var(--line); background:var(--surface); padding:22px; border-radius:16px; box-shadow:var(--wb-shadow); }
+.wb-panel,.wb-cards > * { border:1px solid var(--line); background:var(--surface); padding:22px; border-radius:16px; box-shadow:var(--shadow); }
 .wb-panel .wb-panel { padding:0; border:0; box-shadow:none; }
 .wb-note { margin:0; color:var(--ink-2); }
 .wb-cards,.wb-split,.wb-choices { display:grid; gap:16px; grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr)); }
@@ -145,9 +92,7 @@
 .wb-scrub button.sample::after { content:''; position:absolute; top:var(--y); left:50%; transform:translate(-50%,-50%); width:7px; height:7px; border-radius:50%; background:var(--plot0); box-shadow:0 0 0 2px var(--surface); }
 .wb-scrub button:hover::after { width:11px; height:11px; }
 #workbench details { border-top:1px solid var(--line); }
-#workbench summary { cursor:pointer; padding:16px 0; display:flex; align-items:center; gap:14px; flex-wrap:wrap; }
-#workbench summary::after { content:'+'; margin-left:auto; color:var(--muted); font-size:17px; }
-#workbench details[open] summary::after { content:'−'; }
+#workbench summary { padding:16px 0; gap:14px; }
 #workbench summary b { color:var(--info); background:var(--info-bg); display:inline-block; min-width:68px; padding:5px 8px; text-align:center; border-radius:6px; font:650 12px var(--mono); }
 #workbench summary [data-verb="GET"] { color:var(--ok); background:var(--ok-bg); }
 #workbench summary [data-verb="DELETE"] { color:var(--bad); background:var(--bad-bg); }
@@ -157,23 +102,14 @@
 #workbench details button { float:right; margin:10px; }
 #workbench details pre { margin-bottom:16px; }
 @media(prefers-reduced-motion:no-preference) {
-  .wb-cards a,.wb-ring circle,.sections a,#workbench button { transition:background .16s,opacity .16s,transform .16s,border-color .16s; }
+  .wb-cards a,.wb-ring circle,#workbench button { transition:background .16s,opacity .16s,transform .16s,border-color .16s; }
   .wb-focus { animation:wb-enter .19s ease-out; }
   @keyframes wb-enter { from { opacity:.5; } }
 }
 @media(max-width:1050px) {
-  .top .wb-find { min-width:auto; }
-  .wb-find kbd { display:none; }
   .wb-cards { gap:10px; }
 }
 @media(max-width:720px) {
-  .wrap { padding:20px 14px 50px; }
-  .head.split { align-items:flex-start; margin-bottom:18px; }
-  .head .intro { font-size:13px; }
-  .sb-toggle { flex:none; }
-  .top .wb-find { font-size:0; gap:0; padding:6px; }
-  .top .brand { font-size:17px; }
-  .top-right { gap:5px; }
   .wb-choices { grid-template-columns:1fr auto; }
   .wb-choices input { grid-column:1/-1; }
   .wb-map { grid-template-columns:1fr; gap:32px; padding:16px; }
@@ -192,10 +128,8 @@
   .wb-command > svg { display:none; }
   #workbench summary { gap:9px; }
   #workbench summary span { flex-basis:100%; order:1; }
-  .wb-palette small { display:none; }
 }
 @media(max-width:420px) {
-  .top .env-badge,.top .to-app { display:none; }
   .wb-cards a > svg { display:none; }
 }
 #workbench .wb-command pre { border:none; }

@@ -416,8 +416,9 @@ pub(crate) fn render_page(
     };
     let aside = format!(
         "<span>Updated <span id=\"ov-age\">0 s</span> ago</span>\
-<a class=\"btn ghost\" href=\"{}\">Refresh</a>{refresh_toggle}",
+<a class=\"btn ghost\" href=\"{}\">{}Refresh</a>{refresh_toggle}",
         esc(&Params::href(params.range, params.refresh)),
+        operator_shell::icon("refresh"),
     );
     operator_shell::render(
         Section::Overview,
@@ -441,6 +442,8 @@ e.textContent=s<60?s+' s':Math.floor(s/60)+' min'},5000)})()</script>";
 // --- the tiles ------------------------------------------------------------------------
 
 struct Tile {
+    /// A name of `operator_shell`'s icons.
+    icon: &'static str,
     label: String,
     value: String,
     note: String,
@@ -457,6 +460,7 @@ fn tiles(allowed: &Allowed, sources: &Sources, collected: &Collected, params: &P
     if let Some(errors) = &collected.errors {
         tiles.push(match errors {
             Ok(s) => Tile {
+                icon: "errors",
                 label: "Open errors".into(),
                 value: format!(
                     "{}{}",
@@ -473,12 +477,13 @@ fn tiles(allowed: &Allowed, sources: &Sources, collected: &Collected, params: &P
                 },
                 href: "/__soli/errors",
             },
-            Err(_) => unread_tile("Open errors", "/__soli/errors"),
+            Err(_) => unread_tile("errors", "Open errors", "/__soli/errors"),
         });
     }
     if let Some(jobs) = &collected.jobs {
         tiles.push(match jobs {
             Ok(s) => Tile {
+                icon: "jobs",
                 label: "Jobs".into(),
                 value: format!("{} dead", thousands(s.dead_24h)),
                 note: if s.queued == 0 {
@@ -499,12 +504,13 @@ fn tiles(allowed: &Allowed, sources: &Sources, collected: &Collected, params: &P
                 },
                 href: "/__soli/jobs",
             },
-            Err(_) => unread_tile("Jobs", "/__soli/jobs"),
+            Err(_) => unread_tile("jobs", "Jobs", "/__soli/jobs"),
         });
     }
     if let Some(slow) = &collected.slow {
         tiles.push(match slow {
             Ok(s) => Tile {
+                icon: "slow_queries",
                 label: "Slow queries".into(),
                 value: thousands(s.seen_24h as u64),
                 note: format!(
@@ -520,7 +526,7 @@ fn tiles(allowed: &Allowed, sources: &Sources, collected: &Collected, params: &P
                 },
                 href: "/__soli/slow_queries",
             },
-            Err(_) => unread_tile("Slow queries", "/__soli/slow_queries"),
+            Err(_) => unread_tile("slow_queries", "Slow queries", "/__soli/slow_queries"),
         });
     }
     if tiles.is_empty() {
@@ -528,23 +534,22 @@ fn tiles(allowed: &Allowed, sources: &Sources, collected: &Collected, params: &P
     }
     let mut out = String::from("<section class=\"tiles\" aria-label=\"Health at a glance\">");
     for tile in tiles {
-        out.push_str(&format!(
-            "<a class=\"tile\" href=\"{href}\"><span class=\"tile-label\">{label}</span>\
-<span class=\"tile-value\">{value}</span>\
-<span class=\"tile-note\"><span class=\"dot {dot}\" aria-hidden=\"true\"></span>{note}</span></a>",
-            href = esc(tile.href),
-            label = esc(&tile.label),
-            value = esc(&tile.value),
-            dot = tile.dot,
-            note = esc(&tile.note),
+        out.push_str(&operator_shell::tile(
+            Some(tile.href),
+            tile.icon,
+            &tile.label,
+            &tile.value,
+            Some(tile.dot),
+            &tile.note,
         ));
     }
     out.push_str("</section>");
     out
 }
 
-fn unread_tile(label: &str, href: &'static str) -> Tile {
+fn unread_tile(icon: &'static str, label: &str, href: &'static str) -> Tile {
     Tile {
+        icon,
         label: label.into(),
         value: "\u{2013}".into(),
         note: "could not be read".into(),
@@ -597,6 +602,7 @@ fn usage_tiles(view: &UsageView, range: Range) -> Vec<Tile> {
     };
     vec![
         Tile {
+            icon: "performance",
             label: format!("Requests \u{b7} {}", range.label()),
             value: thousands(now.requests()),
             note: change,
@@ -604,6 +610,7 @@ fn usage_tiles(view: &UsageView, range: Range) -> Vec<Tile> {
             href: "#usage-h",
         },
         Tile {
+            icon: "security",
             label: "Server errors".into(),
             value: fmt_rate(rate),
             note: rate_note,
@@ -617,6 +624,7 @@ fn usage_tiles(view: &UsageView, range: Range) -> Vec<Tile> {
             href: "#usage-h",
         },
         Tile {
+            icon: "gauge",
             label: "Latency p95".into(),
             value: p95.map(fmt_us).unwrap_or_else(|| "\u{2013}".into()),
             note: latency_note,
@@ -1260,8 +1268,11 @@ mod tests {
         ] {
             assert!(html.contains(needle), "missing {needle}");
         }
-        // The overview is the current page and the first item of the bar.
-        assert!(html.contains("<a href=\"/__soli/\" aria-current=\"page\">Overview</a>"));
+        // The overview is the current page and the first of the operator's group.
+        assert!(html.contains(&format!(
+            "Operations</span><a href=\"/__soli/\" aria-current=\"page\">{}Overview</a>",
+            operator_shell::icon("home")
+        )));
     }
 
     #[test]

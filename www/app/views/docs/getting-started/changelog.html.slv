@@ -18,7 +18,12 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-300 leading-relaxed mb-6">A build with the desktop window takes the fix of an advisory in <code>zbus</code>, and the documentation says when fewer network threads shorten the slowest requests.</p>
+        <p class="text-gray-300 leading-relaxed mb-6">The pages under <code>/__soli/</code> share one design, a build with the desktop window takes the fix of an advisory in <code>zbus</code>, and the documentation says when fewer network threads shorten the slowest requests.</p>
+        <h3 id="unreleased-developer-tools" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Developer tools</h3>
+        <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">One design for every <code>/__soli/</code> page.</strong> The overview, errors, queries, spam, jobs, mobile, inbox, mailers, components and tests pages take the look of the request inspector: the same colours by day and by night, icons in the sidebar, and its groups in one order. <a href="/docs/development-tools/debugging#developer-console" class="text-cyan-400 hover:underline">Developer console</a></li>
+            <li><strong class="text-white">The page finder is on every <code>/__soli/</code> page.</strong> Ctrl K or ⌘ K opened it on the development tools only. It now works on the operator pages, in production too. <a href="/docs/development-tools/debugging#developer-console" class="text-cyan-400 hover:underline">Developer console</a></li>
+        </ul>
         <h3 id="unreleased-security" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Security</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white"><code>zbus</code> 5.19.1</strong> (<a href="https://rustsec.org/advisories/RUSTSEC-2026-0724.html" class="text-cyan-400 hover:underline">RUSTSEC-2026-0724</a>). A message with an unknown header field could cut the program off from D-Bus. Only a build with the <code>eui-desktop</code> feature uses it, for screen readers on Linux: the published binaries do not contain it. <a href="/docs/development-tools/desktop#eui-window" class="text-cyan-400 hover:underline">EUI window</a></li>

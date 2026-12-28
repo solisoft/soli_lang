@@ -4,6 +4,7 @@
  * - Copy buttons on .codebox blocks ([data-copy]); a click anywhere on the box copies too
  * - PreviewStage viewport & background switches ([data-stage])
  * - Client-side quick filter ([data-filter-input] / [data-filter-item])
+ * - Page finder ([data-find], Ctrl K or Cmd K) over the links of the sidebar
  * - Keyboard shortcuts: `[` sidebar, `t` theme, `/` focus search/filter
  */
 (function () {
@@ -143,6 +144,69 @@
       });
     });
   });
+
+  // Page finder: the sidebar's own links, so it lists what this server serves
+  var finder = document.querySelector('[data-find]');
+  if (finder && window.HTMLDialogElement) {
+    var links = Array.prototype.slice.call(document.querySelectorAll('.sections a'));
+    var dialog = document.createElement('dialog');
+    var field = document.createElement('input');
+    var results = document.createElement('div');
+    var chosen = 0;
+    dialog.className = 'finder';
+    dialog.setAttribute('aria-label', 'Go to a console page');
+    field.placeholder = 'Find a tool or page…';
+    field.setAttribute('aria-label', 'Find a tool or page');
+    dialog.append(field, results);
+    document.body.append(dialog);
+
+    var choose = function (i) {
+      var found = results.querySelectorAll('a');
+      if (!found.length) return;
+      chosen = (i + found.length) % found.length;
+      found.forEach(function (el, j) { el.classList.toggle('chosen', j === chosen); });
+      found[chosen].scrollIntoView({ block: 'nearest' });
+    };
+    var search = function () {
+      var q = field.value.trim().toLowerCase();
+      results.replaceChildren();
+      links.forEach(function (link) {
+        if ((link.textContent + ' ' + link.pathname).toLowerCase().indexOf(q) === -1) return;
+        var result = link.cloneNode(true);
+        var path = document.createElement('small');
+        result.removeAttribute('aria-current');
+        path.textContent = link.pathname;
+        result.append(path);
+        results.append(result);
+      });
+      if (!results.childElementCount) results.textContent = 'No matching pages.';
+      choose(0);
+    };
+    var openFinder = function () {
+      field.value = '';
+      dialog.showModal();
+      search();
+      field.focus();
+    };
+    field.addEventListener('input', search);
+    field.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') {
+        var target = results.querySelector('.chosen');
+        if (target) target.click();
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        choose(chosen + (e.key === 'ArrowDown' ? 1 : -1));
+      }
+    });
+    dialog.addEventListener('click', function (e) { if (e.target === dialog) dialog.close(); });
+    finder.addEventListener('click', openFinder);
+    if (navigator.platform.indexOf('Mac') !== -1) finder.querySelector('kbd').textContent = '⌘ K';
+    document.addEventListener('keydown', function (e) {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'k') return;
+      e.preventDefault();
+      if (dialog.open) dialog.close(); else openFinder();
+    });
+  }
 
   // Keyboard shortcuts
   document.addEventListener('keydown', function (e) {

@@ -130,17 +130,33 @@ fn model_panel() -> String {
             "amber",
         )
     };
+    let tile = |icon, label, value: &str, dot, note: &str| {
+        operator_shell::tile(None, icon, label, value, dot, note)
+    };
     format!(
-        "<section class=\"tiles\" style=\"margin-bottom:16px\" aria-label=\"Spam model\">\
-<div class=\"tile\"><span class=\"tile-label\">Model</span><span class=\"tile-value\" style=\"font-size:18px\">{status_val}</span>\
-<span class=\"tile-note\"><span class=\"dot {dot}\" aria-hidden=\"true\"></span>{status_note}</span></div>\
-<div class=\"tile\"><span class=\"tile-label\">Learnt as spam</span><span class=\"tile-value\">{spam_docs}</span>\
-<span class=\"tile-note\">refused examples</span></div>\
-<div class=\"tile\"><span class=\"tile-label\">Learnt as ham</span><span class=\"tile-value\">{ham_docs}</span>\
-<span class=\"tile-note\">accepted examples</span></div>\
-<div class=\"tile\"><span class=\"tile-label\">Vocabulary</span><span class=\"tile-value\">{words}</span>\
-<span class=\"tile-note\">distinct tokens</span></div>\
-</section>"
+        "<section class=\"tiles\" aria-label=\"Spam model\">{}{}{}{}</section>",
+        tile("gauge", "Model", &status_val, Some(dot), &status_note),
+        tile(
+            "spam",
+            "Learnt as spam",
+            &spam_docs.to_string(),
+            None,
+            "refused examples"
+        ),
+        tile(
+            "ci",
+            "Learnt as ham",
+            &ham_docs.to_string(),
+            None,
+            "accepted examples"
+        ),
+        tile(
+            "layers",
+            "Vocabulary",
+            &words.to_string(),
+            None,
+            "distinct tokens"
+        ),
     )
 }
 

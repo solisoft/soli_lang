@@ -34,119 +34,16 @@
   function note(message, parent = root) {
     add(parent, 'p', message, 'wb-note');
   }
-  // A shared set of outline icons keeps navigation and charts usable offline.
-  const paths = {
-    debugger:'M7 8h10v8a5 5 0 0 1-10 0zM9 8V5a3 3 0 0 1 6 0v3M3 9l4 2m10 0 4-2M3 15h4m10 0h4M4 21l4-3m8 0 4 3M12 12v8',
-    requests:'M10 5h11l-4-4M21 5l-4 4M14 19H3l4 4M3 19l4-4M3 5h2M19 19h2',
-    logs:'M3 5h18M3 12h13M3 19h8',
-    runner:'M6 3l15 9-15 9z',
-    playground:'M3 3l19 9-19 9 4-9zM7 12h15',
-    database:'M3 6a9 4 0 1 0 18 0 9 4 0 1 0-18 0M3 6v12a9 4 0 0 0 18 0V6M3 12a9 4 0 0 0 18 0',
-    overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
-    graph:'M9 2h6v6H9z M2 16h6v6H2z M16 16h6v6h-6z M12 8v4M5 16v-4h14v4',
-    impact:'M6 3v12m0 0a3 3 0 1 0 .01 0M18 3a3 3 0 1 0 .01 0M18 9q0 8-9 9',
-    ci:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M7 12l3 3 7-7',
-    mutations:'M8 3h8M10 3v6L3 20q0 1 2 1h14q2 0 2-1L14 9V3M7 14h10',
-    performance:'M2 12h5l3-9 4 18 3-9h5',
-    memory:'M5 5h14v14H5z M9 9h6v6H9z M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3',
-    security:'M12 2l9 4v5q0 7-9 11-9-4-9-11V6z M8 12l3 3 5-6',
-    api:'M7 6l-5 6 5 6M17 6l5 6-5 6M14 3l-4 18',
-    migrations:'M3 6a9 4 0 1 0 18 0 9 4 0 1 0-18 0M3 6v12a9 4 0 0 0 18 0V6M3 12a9 4 0 0 0 18 0',
-    home:'M2 11l10-9 10 9M5 9v12h14V9M10 21v-7h4v7',
-    errors:'M12 3L1 21h22zM12 10v4m0 3v.2',
-    slow_queries:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l4 2',
-    spam:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M6 6l12 12',
-    jobs:'M3 7h18v14H3zM8 7V3h8v4M3 12h18m-9-1v3',
-    mobile:'M6 2h12v20H6zM11 18h2',
-    inbox:'M6 4h12l4 10v6H2v-6zM2 14h6l2 3h4l2-3h6',
-    mailers:'M2 5h20v14H2zM2 5l10 8L22 5',
-    components:'M12 2l10 5v10l-10 5-10-5V7zM2 7l10 5 10-5M12 12v10',
-    tests:'M9 6h12M9 12h12M9 18h12M2 5l2 2 2-3M2 11l2 2 2-3M2 17l2 2 2-3',
-    file:'M5 2h9l5 5v15H5z M14 2v6h5M9 12h6m-6 4h4',
-    search:'M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0M16 16l6 6',
-    copy:'M8 8h13v13H8zM4 16H3V3h13v1',
-    refresh:'M21 11a9 9 0 1 0-3 8M21 4v7h-7',
-    arrow:'M6 18L18 6M6 6h12v12',
-    back:'M20 12H4m7-7-7 7 7 7',
-    gauge:'M2 17a10 10 0 1 1 20 0M12 15l5-6M6 17h12',
-    bars:'M4 20v-6m8 6V4m8 16V9',
-    layers:'M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5',
-    terminal:'M4 5l7 7-7 7m9 0h8',
-  };
   function svg(tag, attrs) {
     const el = document.createElementNS('http://www.w3.org/2000/svg',tag);
     for (const [k,v] of Object.entries(attrs)) el.setAttribute(k,v);
     return el;
   }
+  // Drawn once in the page by operator_shell.rs, used offline from here.
   function icon(key) {
-    const el = svg('svg',{viewBox:'0 0 24 24',class:'wb-icon','aria-hidden':true,
-      fill:'none',stroke:'currentColor','stroke-width':1.7,'stroke-linecap':'round','stroke-linejoin':'round'});
-    el.append(svg('path',{d:paths[key] || paths.layers}));
+    const el = svg('svg',{class:'icon','aria-hidden':true});
+    el.append(svg('use',{href:'#i-'+key}));
     return el;
-  }
-  function navigation() {
-    const nav = document.querySelector('.sections');
-    const operations = document.querySelector('.sidebar > .nav-group');
-    operations.removeAttribute('style');
-    nav.prepend(operations);
-    const development = nav.querySelector('a[href="/__soli/overview"]')?.previousElementSibling;
-    const items = [...nav.children];
-    if (development) nav.prepend(...items.slice(items.indexOf(development)));
-    const links = [...nav.querySelectorAll('a')];
-    for (const link of links) link.prepend(icon(link.pathname.split('/').pop() || 'home'));
-    const dialog = add(document.body,'dialog',undefined,'wb-palette');
-    dialog.setAttribute('aria-label','Go to a console page');
-    const field = add(dialog,'input');
-    field.placeholder = 'Find a tool or page…';
-    field.setAttribute('aria-label','Find a tool or page');
-    const results = add(dialog,'div');
-    let index = 0;
-    function highlight(i) {
-      const n = results.querySelectorAll('a').length;
-      if (!n) return;
-      index = (i+n)%n;
-      [...results.children].forEach((el,j) => el.classList.toggle('chosen',index === j));
-      results.children[index].scrollIntoView({block:'nearest'});
-    }
-    function search() {
-      results.replaceChildren();
-      for (const link of links) {
-        if (!(link.textContent+' '+link.pathname).toLowerCase().includes(field.value.trim().toLowerCase())) continue;
-        const result = link.cloneNode(true);
-        result.removeAttribute('aria-current');
-        add(result,'small',link.pathname);
-        results.append(result);
-      }
-      if (!results.childElementCount) note('No matching pages.',results);
-      highlight(0);
-    }
-    field.oninput = search;
-    field.onkeydown = e => {
-      if (e.key === 'Enter') results.querySelector('.chosen')?.click();
-      if (['ArrowDown','ArrowUp'].includes(e.key)) {
-        e.preventDefault();
-        highlight(index + (e.key === 'ArrowDown' ? 1 : -1));
-      }
-    };
-    dialog.onclick = e => { if (e.target === dialog) dialog.close(); };
-    function open() {
-      field.value = '';
-      dialog.showModal();
-      search();
-      field.focus();
-    }
-    const trigger = button(document.querySelector('.top-right'),'Find tool',open);
-    trigger.parentNode.prepend(trigger);
-    trigger.classList.add('wb-find');
-    trigger.setAttribute('aria-label','Find tool');
-    trigger.prepend(icon('search'));
-    add(trigger,'kbd',navigator.platform.includes('Mac') ? '⌘ K' : 'Ctrl K');
-    document.addEventListener('keydown',e => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        if (dialog.open) dialog.close(); else open();
-      }
-    });
   }
   function copyButton(parent, text) {
     const btn = button(parent,'Copy',async () => {
@@ -1089,15 +986,14 @@
       busy = refresh.disabled = false;
     }
   }
-  navigation();
   refresh.onclick = load;
   if (page === 'migrations') {
     refresh.classList.add('wb-verify');
-    refresh.textContent = 'Verify migrations';
+    refresh.lastChild.textContent = 'Verify migrations';
     root.replaceChildren();
     migrations();
     root.setAttribute('aria-busy','false');
-  } else { refresh.prepend(icon('refresh')); load(); }
+  } else { load(); }
   if (page === 'performance') {
     const live = button(refresh.parentElement,'Pause',() => {
       paused = !paused;

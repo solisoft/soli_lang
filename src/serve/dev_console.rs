@@ -200,6 +200,10 @@ pub(super) async fn handle(
         r#"<div id="workbench" aria-busy="true">Loading project data…</div>{debugger}<script>{}</script>"#,
         include_str!("dev_console.js")
     );
+    let aside = format!(
+        "<button id=\"refresh\" class=\"ghost\">{}<span>Refresh</span></button>",
+        operator_shell::icon("refresh")
+    );
     let html = operator_shell::render(
         Section::Developer(screen),
         screen.label,
@@ -207,7 +211,7 @@ pub(super) async fn handle(
         &body,
         &Extras {
             head: concat!("<style>", include_str!("dev_console.css"), "</style>"),
-            aside: r#"<button id="refresh" class="ghost">Refresh</button>"#,
+            aside: &aside,
         },
         true,
     );
