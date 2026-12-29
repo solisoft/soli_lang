@@ -114,6 +114,13 @@ pub fn expired() -> bool {
     expired
 }
 
+/// [`expired`] without the countdown, for code that keeps a count of its own
+/// (a native kernel): a sampling point, then the clock.
+pub fn expired_now() -> bool {
+    crate::debug::profiler::poll();
+    exhausted()
+}
+
 /// Push the current budget's end back by `by`: the time a step debugger
 /// held the request stopped is not the handler's.
 pub fn extend(by: Duration) {

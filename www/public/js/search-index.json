@@ -19647,7 +19647,7 @@
       "category": "Language Reference",
       "path": "/docs/language/native-kernels",
       "signature": "def fib(n: Int) -> Int",
-      "description": "Top-level functions typed Int, Float or Bool end to end, doing only arithmetic, comparisons, branches, loops and calls to each other, are compiled to machine code with Cranelift when a script loads. Same results and same errors as the interpreter; everything else runs as before.",
+      "description": "Functions, static methods and methods of a plain class typed Int, Float, Bool or an array of one end to end, doing only arithmetic, comparisons, branches, loops and calls to each other, are compiled to machine code with Cranelift when a script or a file of an application loads. Same results and same errors as the VM; everything else runs as before.",
       "keywords": [
         "native",
         "jit",
@@ -19661,6 +19661,9 @@
         "same results, same errors",
         "declined",
         "write the hot loop inside the function",
+        "static methods",
+        "in an application",
+        "soli serve",
         "SOLI_NATIVE",
         "SOLI_NATIVE_LOG",
         "--no-native"
@@ -19694,7 +19697,7 @@
       "category": "Configuration",
       "path": "/docs/getting-started/configuration#native-kernels",
       "signature": "SOLI_NATIVE=0 \u00b7 SOLI_NATIVE_LOG=1 \u00b7 --no-native",
-      "description": "Native kernels are on by default for scripts. SOLI_NATIVE=0 (or off/false/no) or --no-native turns them off; SOLI_NATIVE_LOG=1 prints what was compiled, refused and declined, SOLI_NATIVE_LOG=2 adds the Cranelift IR.",
+      "description": "Native kernels are on by default, in scripts and under soli serve. SOLI_NATIVE=0 (or off/false/no) or --no-native turns them off; SOLI_NATIVE_LOG=1 prints what was compiled, refused and declined, SOLI_NATIVE_LOG=2 adds the Cranelift IR.",
       "keywords": [
         "native",
         "jit",

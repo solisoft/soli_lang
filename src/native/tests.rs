@@ -4,7 +4,7 @@
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
-use super::eligibility::analyze;
+use super::eligibility::Analysis;
 use super::*;
 use crate::interpreter::value::Value;
 
@@ -16,6 +16,15 @@ fn parse(source: &str) -> Program {
         Ok(program) => program,
         Err(why) => panic!("parse: {why}\n{source}"),
     }
+}
+
+/// The analysis of a script where `is_builtin` tells the builtins.
+fn analyze<'p>(program: &'p Program, is_builtin: &dyn Fn(&str) -> bool) -> Analysis<'p> {
+    let names = Names {
+        is_bound: is_builtin,
+        is_assigned: &|_| false,
+    };
+    eligibility::analyze(program, &names)
 }
 
 fn accepted(source: &str) -> Vec<String> {
@@ -134,6 +143,77 @@ fn methods_of_a_plain_class_qualify() {
 }
 
 #[test]
+fn typed_statics_qualify_in_any_class() {
+    let class = |head: &str| {
+        format!(
+            "{head}\n  static def half(n: Int) -> Int\n    n / 2\n  end\n  \
+             static def both(n: Int) -> Int\n    P.half(n) + @half(n) + half(n)\n  end\nend\n\
+             def out(n: Int) -> Int\n  P.half(n)\nend\n"
+        )
+    };
+    for head in ["class P", "class P < Base", "module P", "abstract class P"] {
+        assert_eq!(
+            accepted(&class(head)),
+            ["P.half", "P.both", "out"],
+            "{head}"
+        );
+    }
+    // Two classes of one name are one class, reopened.
+    assert!(accepted(&(class("class P") + "class P\nend\n")).is_empty());
+}
+
+#[test]
+fn what_a_static_cannot_do() {
+    let class = |body: &str| {
+        format!(
+            "class P\n  static rate: Int = 3\n  static def f(n: Int) -> Int\n    {body}\n  end\n  \
+             def own(n: Int) -> Int\n    n\n  end\n  static def loud(n: Int)\n    n\n  end\nend\n"
+        )
+    };
+    for (body, reason) in [
+        ("n * @rate", "uses `@rate` in a static method (line 4)"),
+        ("@own(n)", "calls `@own` (line 4)"),
+        ("P.loud(n)", "calls the method `loud` (line 4)"),
+        ("Q.f(n)", "calls the method `f` (line 4)"),
+    ] {
+        assert_eq!(refusal(&class(body), "P.f"), reason, "{body}");
+    }
+    // A private static is its class's own business.
+    let private =
+        "class P\n  static def open(n: Int) -> Int\n    P.hidden(n)\n  end\n  private\n  \
+                   static def hidden(n: Int) -> Int\n    n\n  end\nend\n\
+                   def out(n: Int) -> Int\n  P.hidden(n)\nend\n";
+    assert_eq!(accepted(private), ["P.open", "P.hidden"]);
+}
+
+/// In an application, the file finds the globals of the files loaded before
+/// it, and a bare assignment to one of those is made to it.
+#[test]
+fn a_file_of_an_application_does_not_assign_the_globals_it_finds() {
+    let names = |source: &str| {
+        let program = parse(source);
+        let set = analyze_and_compile_app_file(&program, &|name| {
+            matches!(name, "loaded_before" | "column" | "helper")
+        });
+        set.map_or(0, |set| set.len())
+    };
+    let assigns = |name: &str| format!("def f(n: Int) -> Int\n  {name} = n\n  {name}\nend\n");
+    assert_eq!(names(&assigns("total")), 1);
+    assert_eq!(names(&assigns("loaded_before")), 0);
+    // A builtin's name is a local there too.
+    assert_eq!(names(&assigns("column")), 1);
+    // `helper(n)` is the global, not the static beside it.
+    let implicit = |name: &str| {
+        format!(
+            "class P\n  static def {name}(n: Int) -> Int\n    n\n  end\n  \
+             static def g(n: Int) -> Int\n    {name}(n)\n  end\nend\n"
+        )
+    };
+    assert_eq!(names(&implicit("beside")), 2);
+    assert_eq!(names(&implicit("helper")), 1);
+}
+
+#[test]
 fn what_a_kernel_cannot_do_with_an_array_or_a_block() {
     let body = |line: &str| format!("def f(xs: Int[], n: Int) -> Int\n  {line}\n  n\nend\n");
     for (line, reason) in [
@@ -152,6 +232,9 @@ fn what_a_kernel_cannot_do_with_an_array_or_a_block() {
         ),
         ("n.times { |a, b| a }", "a block with 2 parameters (line 2)"),
         ("next if n == 2", "`next` outside a loop (line 2)"),
+        // `next` with a value, which a block hands to what calls it.
+        ("for x in xs { next 1 if x == n }", "calls `next` (line 2)"),
+        ("xs.any? { |x| next x > n }", "calls `next` (line 2)"),
         // The bytecode evaluates the index twice: whatever it does counts twice.
         (
             "xs[f(xs, n)] += 1",
@@ -223,10 +306,25 @@ fn kernels(program: &Program, names: &[&str]) -> (KernelSet, Vec<KernelRef>) {
     (set, refs)
 }
 
+/// Global functions only, each holding the kernel `0` names.
+struct Functions<F: Fn(&str) -> Option<KernelId>>(F);
+
+impl<F: Fn(&str) -> Option<KernelId>> Bindings for Functions<F> {
+    fn function(&self, name: &str) -> Option<KernelId> {
+        (self.0)(name)
+    }
+    fn static_method(&self, _class: &str, _name: &str) -> Option<KernelId> {
+        None
+    }
+    fn is_global(&self, name: &str) -> bool {
+        (self.0)(name).is_some()
+    }
+}
+
 fn call(k: &KernelRef, args: &[Value]) -> Option<Value> {
     let id = k.id();
     let name = k.name().to_string();
-    k.try_call(args, 0, |n| (n == name).then_some(id))
+    k.try_call(args, 0, &Functions(|n: &str| (n == name).then_some(id)))
 }
 
 #[test]
@@ -319,11 +417,14 @@ fn a_callee_that_is_not_bound_declines() {
         _ => None,
     };
     assert_eq!(
-        outer.try_call(&[Value::Int(4)], 0, all),
+        outer.try_call(&[Value::Int(4)], 0, &Functions(all)),
         Some(Value::Int(9))
     );
     let only_outer = |n: &str| (n == "outer").then_some(outer_id);
-    assert_eq!(outer.try_call(&[Value::Int(4)], 0, only_outer), None);
+    assert_eq!(
+        outer.try_call(&[Value::Int(4)], 0, &Functions(only_outer)),
+        None
+    );
 }
 
 // ---- differential fuzz -----------------------------------------------------
@@ -550,7 +651,7 @@ fn generated_code_agrees_with_the_bytecode() {
                 vm = crate::vm::Vm::new();
                 vm.execute(&module.main).expect("define k");
             }
-            let native = k.try_call(&args, 0, bound);
+            let native = k.try_call(&args, 0, &Functions(bound));
             match (&reference, &native) {
                 (Ok(want), Some(got)) => assert!(
                     same_value(want, got),
@@ -803,7 +904,14 @@ fn loops_and_arrays_agree_with_the_bytecode() {
             spell("@t", "@", "@h"),
         );
         let program = parse(&source);
-        let set = analyze_and_compile(&program, &|_| false).expect("`h` always compiles");
+        // One case in two with the kernels of an application, which count
+        // their turns.
+        let set = if case % 2 == 0 {
+            analyze_and_compile(&program, &|_| false)
+        } else {
+            analyze_and_compile_app_file(&program, &|_| false)
+        };
+        let set = set.expect("`h` always compiles");
         let mut has_kernel = [false, false];
         for stmt in &program.statements {
             match &stmt.kind {
@@ -924,4 +1032,99 @@ fn a_direct_call_takes_the_value_a_kernel_left() {
     assert_eq!(several.expect("a value"), Value::Int(42));
     let one = vm.call_value_direct_one(twice, Value::Int(4), span);
     assert_eq!(one.expect("a value"), Value::Int(8));
+}
+
+// ---- the handler budget ----------------------------------------------------
+
+/// A VM with the kernels of `program` as an application has them, its top level
+/// run. How many kernels it got, too.
+fn app_vm(program: &Program) -> (crate::vm::Vm, usize) {
+    let set = analyze_and_compile_app_file(program, &|_| false).expect("kernels compile");
+    let count = set.len();
+    let module = crate::vm::Compiler::compile_with_kernels(program, Some(set)).expect("compile");
+    let mut vm = crate::vm::Vm::new();
+    vm.execute(&module.main).expect("define");
+    (vm, count)
+}
+
+/// Whatever keeps a kernel busy, it gives up once the budget is spent, and the
+/// engine raises what it raises for the bytecode.
+#[test]
+fn a_kernel_stops_when_the_budget_is_spent() {
+    // `helper` is too long to be inlined, so its turns are counted in a machine
+    // function of its own.
+    let helper = "def helper(n: Int) -> Int\n  t = 0\n  i = 0\n  while i < n\n    \
+                  t = (t * 7 + i) % 1000003\n    t += 1 if t % 3 == 0\n    t += 2 if t % 5 == 0\n    \
+                  t += 3 if t % 7 == 0\n    t += 4 if t % 11 == 0\n    i += 1\n  end\n  t\nend\n";
+    let endless = [
+        "t = 0\n  while true\n    t = (t + n) % 7\n  end\n  t",
+        "t = 0\n  for i in 0...n\n    for j in 0...n\n      t = (t + i * j % 5) % 7\n    end\n  end\n  t",
+        "return n if n < 2\n\n  spin(n - 1) + spin(n - 2)",
+        "t = 0\n  while true\n    t = helper(3)\n  end\n  t",
+        "t = 0\n  while true\n    t += 1 if (0...20).any? { |i| i > n }\n  end\n  t",
+        "t = 0\n  while true\n    next if t == 0\n\n    t = 1\n  end\n  t",
+    ];
+    for body in endless {
+        // `often` repeats it without end; no deeper than a debug build allows.
+        let n = if body.contains("spin(") {
+            31
+        } else {
+            4_000_000
+        };
+        let calls = if body.contains("spin(") {
+            "spin(n) + spin(n) + spin(n)"
+        } else {
+            "spin(n)"
+        };
+        let program = parse(&format!(
+            "{helper}def spin(n: Int) -> Int\n  {body}\nend\n\
+             def often(n: Int) -> Int\n  t = 0\n  while true\n    t = ({calls}) % 7\n  end\n  t\nend\n"
+        ));
+        let (mut vm, count) = app_vm(&program);
+        assert_eq!(count, 3, "{body}");
+        let often = vm.globals.get("often").cloned().expect("defined");
+        let started = std::time::Instant::now();
+        let budget = crate::interpreter::deadline::enter(std::time::Duration::from_millis(30));
+        let result = vm.call_value_direct(often, &[Value::Int(n)], crate::span::Span::default());
+        drop(budget);
+        let error = result.expect_err("the budget is spent").to_string();
+        assert!(
+            error.contains("SOLI_HANDLER_TIMEOUT_SECS"),
+            "{body}: {error}"
+        );
+        let took = started.elapsed();
+        assert!(took.as_secs() < 5, "{body} went on for {took:?}");
+    }
+}
+
+/// Counting turns changes no answer: loops long enough to look at the clock
+/// several times, in one machine function and across calls, with time left.
+#[test]
+fn a_kernel_that_looks_at_the_clock_goes_on() {
+    let program = parse(
+        "def mix(t: Int, n: Int) -> Int\n  i = 0\n  while i < n\n    t = (t * 31 + i) % 1000003\n    \
+         t += 1 if t % 3 == 0\n    t += 2 if t % 5 == 0\n    t += 3 if t % 7 == 0\n    \
+         t += 4 if t % 11 == 0\n    t += 5 if t % 13 == 0\n    i += 1\n  end\n  t\nend\n\
+         def fib(n: Int) -> Int\n  return n if n < 2\n\n  fib(n - 1) + fib(n - 2)\nend\n\
+         class S\n  static def run(xs: Int[], n: Int) -> Int\n    t = fib(16)\n    \
+         for i in 0...n\n      t = mix(t, i % 50)\n      xs[i % xs.length] = t\n      \
+         t += xs.index_of(t)\n    end\n    t\n  end\nend\n\
+         def all(xs, n)\n  S.run(xs, n)\nend\n",
+    );
+    let run = |mut vm: crate::vm::Vm| {
+        let all = vm.globals.get("all").cloned().expect("defined");
+        let args = [array([0, 0, 0].map(Value::Int)), Value::Int(3000)];
+        let answer = vm.call_value_direct(all, &args, crate::span::Span::default());
+        (answer.expect("a value"), args)
+    };
+    let module = crate::vm::Compiler::compile(&program).expect("compile");
+    let mut plain = crate::vm::Vm::new();
+    plain.execute(&module.main).expect("define");
+    let (want, want_args) = run(plain);
+    let _budget = crate::interpreter::deadline::enter(std::time::Duration::from_secs(600));
+    let (vm, count) = app_vm(&program);
+    assert_eq!(count, 3);
+    let (got, got_args) = run(vm);
+    assert!(same_value(&want, &got), "{want:?} {got:?}");
+    assert!(same_arrays(&want_args[..1], &got_args[..1]));
 }

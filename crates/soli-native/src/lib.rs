@@ -16,6 +16,8 @@ pub(crate) use soli_syntax::ast;
 use ast::{FunctionDecl, MethodDecl, Program};
 use ir::Ty;
 
+pub use eligibility::Names;
+
 /// Marshalling between the host runtime's value type and Cranelift's raw 64-bit
 /// kernel slots (`Int`, `Float`, `Bool`), and the arrays lent to a kernel.
 ///
@@ -69,6 +71,19 @@ pub struct Limits {
     /// The longest range a block walks (`SOLI_MAX_RANGE_LEN`).
     pub max_range: i64,
     pub cells: CellLayout,
+    /// Tells (not 0) that the running call has used up its time, when the
+    /// engine limits it: a kernel asks now and then, and declines. `None`
+    /// leaves the question out of the machine code.
+    pub out_of_time: Option<extern "C" fn() -> u32>,
+}
+
+/// What the engine's names are bound to at the moment of a call.
+pub trait Bindings {
+    /// The kernel of the function the global `name` holds.
+    fn function(&self, name: &str) -> Option<KernelId>;
+    /// The kernel `class.name(…)` reaches, `class` being a global.
+    fn static_method(&self, class: &str, name: &str) -> Option<KernelId>;
+    fn is_global(&self, name: &str) -> bool;
 }
 
 /// The object a method kernel is called on.
@@ -101,6 +116,8 @@ pub enum Decline {
     RangeLength = 9,
     /// Not generated code: a field is missing or holds something else.
     Fields = 10,
+    /// The call has used up its time (`Limits::out_of_time`).
+    OutOfTime = 11,
 }
 
 impl Decline {
@@ -116,6 +133,7 @@ impl Decline {
             8 => Decline::Cell,
             9 => Decline::RangeLength,
             10 => Decline::Fields,
+            11 => Decline::OutOfTime,
             _ => Decline::FellThrough,
         }
     }
@@ -132,6 +150,7 @@ impl Decline {
             Decline::Cell => "an array cell of another type",
             Decline::RangeLength => "range longer than SOLI_MAX_RANGE_LEN",
             Decline::Fields => "a field of another type",
+            Decline::OutOfTime => "the request's time is up",
         }
     }
 }
@@ -194,7 +213,7 @@ mod enabled_impl {
     use std::sync::Arc;
 
     use super::eligibility::{MAX_ARGS, MAX_FIELDS};
-    use super::ir::{KField, KFunc};
+    use super::ir::{Home, KField, KFunc};
     use super::jit::{ArrayRec, Entry, Jit, KernelCtx};
     use super::*;
 
@@ -213,6 +232,11 @@ mod enabled_impl {
         /// The kernels it can reach, by the name each is called by.
         functions: Vec<(String, u32)>,
         methods: Vec<(String, u32)>,
+        /// The statics among them, with their class.
+        statics: Vec<(String, String, u32)>,
+        /// The class a static must be called on, when it calls another as its
+        /// own (`@other(x)`): a subclass may have a method of that name.
+        receiver_class: Option<String>,
         /// Methods called without `@`, which a global of the name would hide.
         implicit: Vec<String>,
         /// The fields it can reach: their place in the table, and whether it
@@ -303,6 +327,20 @@ mod enabled_impl {
             self.info().worth_entering
         }
 
+        /// Whether it is a method of an object ([`Self::try_method`]), not a
+        /// function or a static ([`Self::try_call`]).
+        #[inline]
+        pub fn needs_receiver(&self) -> bool {
+            self.info().method
+        }
+
+        /// The class a static has to be called on, itself and not a subclass:
+        /// the engine must not call the kernel otherwise.
+        #[inline]
+        pub fn receiver_class(&self) -> Option<&str> {
+            self.info().receiver_class.as_deref()
+        }
+
         /// Whether it relies on a builtin method of Array, Int or Range: the
         /// engine must not call it once the program has redefined one.
         #[inline]
@@ -310,20 +348,21 @@ mod enabled_impl {
             self.info().uses_builtins
         }
 
-        /// Run a function's kernel on `args`. `None` means *declined*.
+        /// Run the kernel of a function or a static on `args`. `None` means
+        /// *declined*.
         #[inline]
         pub fn try_call<V: NativeValue>(
             &self,
             args: &[V],
             depth: usize,
-            bound: impl Fn(&str) -> Option<KernelId>,
+            bindings: &impl Bindings,
         ) -> Option<V> {
             let info = self.info();
             if info.method {
                 return self.declined(Decline::Arguments);
             }
             if !info.scalar {
-                return self.lend_and_run(args, depth, bound, None);
+                return self.lend_and_run(args, depth, bindings, None);
             }
             if args.len() != info.params.len() || args.len() > MAX_ARGS {
                 return self.declined(Decline::Arguments);
@@ -335,7 +374,7 @@ mod enabled_impl {
                     None => return self.declined(Decline::Arguments),
                 }
             }
-            if !self.functions_are_bound(bound) {
+            if !self.callees_are_bound(bindings) {
                 return self.declined(Decline::Rebound);
             }
             match self.enter(depth, std::ptr::null_mut(), &slots) {
@@ -344,33 +383,38 @@ mod enabled_impl {
             }
         }
 
-        /// Run a method's kernel on `args` for `receiver`. `is_global` says
-        /// whether a name is a global right now. `None` means *declined*, and
-        /// then neither the object nor an array has changed.
+        /// Run a method's kernel on `args` for `receiver`. `None` means
+        /// *declined*, and then neither the object nor an array has changed.
         pub fn try_method<V: NativeValue>(
             &self,
             args: &[V],
             depth: usize,
-            bound: impl Fn(&str) -> Option<KernelId>,
-            is_global: impl Fn(&str) -> bool,
+            bindings: &impl Bindings,
             receiver: &dyn Receiver<V>,
         ) -> Option<V> {
-            let info = self.info();
             let same = |(name, idx): &(String, u32)| {
                 receiver.method(name) == Some(KernelId(Arc::as_ptr(&self.inner) as usize, *idx))
             };
-            if !info.methods.iter().all(same) || info.implicit.iter().any(|name| is_global(name)) {
+            if !self.info().methods.iter().all(same) {
                 return self.declined(Decline::Rebound);
             }
-            self.lend_and_run(args, depth, bound, Some(receiver))
+            self.lend_and_run(args, depth, bindings, Some(receiver))
         }
 
-        fn functions_are_bound(&self, bound: impl Fn(&str) -> Option<KernelId>) -> bool {
+        /// Whether every function and static it reaches is still the kernel it
+        /// was compiled to call.
+        #[inline]
+        fn callees_are_bound(&self, bindings: &impl Bindings) -> bool {
+            let info = self.info();
             let set = Arc::as_ptr(&self.inner) as usize;
-            self.info()
-                .functions
+            let functions = &info.functions;
+            functions
                 .iter()
-                .all(|(name, idx)| bound(name) == Some(KernelId(set, *idx)))
+                .all(|(name, idx)| bindings.function(name) == Some(KernelId(set, *idx)))
+                && info.statics.iter().all(|(class, name, idx)| {
+                    bindings.static_method(class, name) == Some(KernelId(set, *idx))
+                })
+                && !info.implicit.iter().any(|name| bindings.is_global(name))
         }
 
         #[inline]
@@ -406,14 +450,14 @@ mod enabled_impl {
             &self,
             args: &[V],
             depth: usize,
-            bound: impl Fn(&str) -> Option<KernelId>,
+            bindings: &impl Bindings,
             receiver: Option<&dyn Receiver<V>>,
         ) -> Option<V> {
             let info = self.info();
             if args.len() != info.params.len() || args.len() > MAX_ARGS {
                 return self.declined(Decline::Arguments);
             }
-            if !self.functions_are_bound(bound) {
+            if !self.callees_are_bound(bindings) {
                 return self.declined(Decline::Rebound);
             }
             let mut held = Vec::with_capacity(info.fields.len());
@@ -548,14 +592,14 @@ mod enabled_impl {
     /// when nothing qualifies, or when the host cannot run generated code.
     pub fn analyze_and_compile_with_limits(
         program: &Program,
-        is_builtin: &dyn Fn(&str) -> bool,
+        names: &Names<'_>,
         limits: Limits,
     ) -> Option<KernelSet> {
         if !enabled() {
             return None;
         }
         let level = log_level();
-        let analysis = super::eligibility::analyze(program, is_builtin);
+        let analysis = super::eligibility::analyze(program, names);
         if level >= 1 {
             for refusal in &analysis.refusals {
                 eprintln!(
@@ -570,7 +614,8 @@ mod enabled_impl {
             return None;
         }
 
-        let compiled = match super::jit::compile(&funcs, limits, level >= 2) {
+        let reach = transitive_deps(&funcs);
+        let compiled = match super::jit::compile(&funcs, &reach, limits, level >= 2) {
             Ok(compiled) => compiled,
             Err(why) => {
                 if level >= 1 {
@@ -580,15 +625,13 @@ mod enabled_impl {
             }
         };
 
-        let reach = transitive_deps(&funcs);
-        let loops = |k: u32| {
-            let func = &funcs[k as usize];
-            func.has_loop
-                || func
-                    .callees
-                    .iter()
-                    .any(|callee| reach[*callee as usize].contains(&k))
+        let recursive = |k: u32| {
+            let callees = &funcs[k as usize].callees;
+            callees
+                .iter()
+                .any(|callee| reach[*callee as usize].contains(&k))
         };
+        let loops = |k: u32| funcs[k as usize].has_loop || recursive(k);
         let mut kernels = Vec::with_capacity(funcs.len());
         let mut by_decl = HashMap::with_capacity(funcs.len());
         for (i, func) in funcs.iter().enumerate() {
@@ -606,16 +649,30 @@ mod enabled_impl {
                 eprintln!("{}", compiled.ir[i]);
             }
             by_decl.insert(decls[i].address(), i as u32);
-            let called_by_name = |methods: bool| {
-                reach[i]
-                    .iter()
-                    .filter(|k| funcs[**k as usize].class.is_some() == methods)
-                    .map(|k| (decls[*k as usize].name().to_string(), *k))
-                    .collect::<Vec<_>>()
+            let (mut functions, mut methods, mut statics) = (Vec::new(), Vec::new(), Vec::new());
+            for k in &reach[i] {
+                let name = decls[*k as usize].name().to_string();
+                match funcs[*k as usize].home {
+                    Home::TopLevel => functions.push((name, *k)),
+                    Home::Instance(_) => methods.push((name, *k)),
+                    // The kernel itself is whatever the engine called, unless
+                    // it comes back to itself by name.
+                    Home::Static(_) if *k as usize == i && !recursive(*k) => {}
+                    Home::Static(class) => {
+                        let class = analysis.classes[class as usize].name.clone();
+                        statics.push((class, name, *k));
+                    }
+                }
+            }
+            let receiver_class = match func.home {
+                Home::Static(class) if func.calls_own => {
+                    Some(analysis.classes[class as usize].name.clone())
+                }
+                _ => None,
             };
             let reached = || reach[i].iter().map(|k| &funcs[*k as usize]);
             let class_fields = func
-                .class
+                .class()
                 .map_or(&[][..], |class| &analysis.classes[class as usize].fields);
             let fields = class_fields
                 .iter()
@@ -626,7 +683,7 @@ mod enabled_impl {
                     (n, field.clone(), written)
                 })
                 .collect();
-            let method = func.class.is_some();
+            let method = func.class().is_some();
             kernels.push(KernelInfo {
                 name: func.name.clone(),
                 params: func.params.clone(),
@@ -637,8 +694,10 @@ mod enabled_impl {
                     && !func.params.iter().any(|t| t.is_array()),
                 worth_entering: !method || reach[i].iter().any(|k| loops(*k)),
                 uses_builtins: reached().any(|f| f.uses_builtins),
-                functions: called_by_name(false),
-                methods: called_by_name(true),
+                functions,
+                methods,
+                statics,
+                receiver_class,
                 implicit: reached().flat_map(|f| f.implicit.iter().cloned()).collect(),
                 fields,
                 entry: compiled.entries[i],
@@ -718,6 +777,12 @@ mod disabled_impl {
         pub fn worth_entering(&self) -> bool {
             match self.0 {}
         }
+        pub fn needs_receiver(&self) -> bool {
+            match self.0 {}
+        }
+        pub fn receiver_class(&self) -> Option<&str> {
+            match self.0 {}
+        }
         pub fn uses_builtins(&self) -> bool {
             match self.0 {}
         }
@@ -725,7 +790,7 @@ mod disabled_impl {
             &self,
             _args: &[V],
             _depth: usize,
-            _bound: impl Fn(&str) -> Option<KernelId>,
+            _bindings: &impl Bindings,
         ) -> Option<V> {
             match self.0 {}
         }
@@ -733,8 +798,7 @@ mod disabled_impl {
             &self,
             _args: &[V],
             _depth: usize,
-            _bound: impl Fn(&str) -> Option<KernelId>,
-            _is_global: impl Fn(&str) -> bool,
+            _bindings: &impl Bindings,
             _receiver: &dyn Receiver<V>,
         ) -> Option<V> {
             match self.0 {}
@@ -743,7 +807,7 @@ mod disabled_impl {
 
     pub fn analyze_and_compile_with_limits(
         _program: &Program,
-        _is_builtin: &dyn Fn(&str) -> bool,
+        _names: &Names<'_>,
         _limits: Limits,
     ) -> Option<KernelSet> {
         None

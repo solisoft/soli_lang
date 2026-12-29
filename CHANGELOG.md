@@ -2,10 +2,12 @@
 
 ## [Unreleased]
 
-A server with many workers answers its slowest database pages sooner, and `soli serve` gives back the memory that a burst of requests took.
+Typed functions run as machine code under `soli serve`, as they do in scripts: a checksum of 256 KB written in Soli goes from 1.8 s to 83 ms in a request. A server with many workers answers its slowest database pages sooner, and `soli serve` gives back the memory that a burst of requests took.
 
 ### Performance
 
+- **Typed functions run as machine code under `soli serve`.** The typed functions of the files under `app/`, and the methods of their classes, are compiled when they are loaded, once for all the workers, in production and with `--dev`. A checksum of 256 KB written in Soli takes 83 ms instead of 1.8 s in a request. A request that reads a database and fills a page does not change. A compiled loop still stops when the time of `SOLI_HANDLER_TIMEOUT_SECS` is up, and `SOLI_NATIVE=0` turns it all off. [In an application](https://soli.solisoft.net/docs/language/native-kernels#in-an-application)
+- **A typed `static def` is compiled**, in applications and in scripts. Of any class or module, with a superclass or not, when it uses no field of the class: `Price.rounded(value, by)`. [Static methods](https://soli.solisoft.net/docs/language/native-kernels#static-methods)
 - **Database pages wait less on a server with many workers.** Each worker ran up to 32 requests at once, which only made the queue of a fast database longer. While the waits are under 1 ms, the workers now share 64. With 16 HTTP workers on 16 processors, the slowest 1% of a page that reads 50 rows takes 1.7 ms instead of 2.8, for about as many requests per second (282,000 against 285,000). An action that calls a slow API still leaves its worker to up to 31 others. With 2 workers, the default in production, or with `SOLI_WORKER_IO=1`, a worker still runs 32. [Requests per worker](https://soli.solisoft.net/docs/getting-started/configuration#worker-concurrency)
 - **`soli serve` gives back the memory of a burst.** A worker kept the memory of all the requests it had run at once until the server stopped. It now keeps that of 4 after 200 ms without a request, and frees the rest little by little when it never rests. After the same test, a server with 16 workers holds 132 MB instead of 287, and one with 2 workers 59 MB instead of 68. [Keeping memory low](https://soli.solisoft.net/docs/getting-started/configuration#keeping-memory-low)
 

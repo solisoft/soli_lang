@@ -31,6 +31,7 @@ use super::{Decline, Limits};
 /// Byte offsets inside `KernelCtx` (see `super::jit::KernelCtx`).
 pub const CTX_STATUS: i32 = 0;
 pub const CTX_REASON: i32 = 4;
+pub const CTX_TURNS: i32 = 8;
 
 /// Byte offsets inside `ArrayRec` (see `super::jit::ArrayRec`).
 pub const REC_CELLS: i32 = 0;
@@ -65,7 +66,7 @@ pub fn kernel_signature(module: &JITModule, func: &KFunc) -> Signature {
     let mut sig = module.make_signature();
     sig.params.push(AbiParam::new(ptr));
     sig.params.push(AbiParam::new(types::I64));
-    if func.class.is_some() {
+    if func.class().is_some() {
         sig.params.push(AbiParam::new(ptr));
     }
     for ty in &func.params {
@@ -79,6 +80,14 @@ pub fn kernel_signature(module: &JITModule, func: &KFunc) -> Signature {
 /// callers. fib is 17; a loop with a few statements is about 40.
 const INLINE_BUDGET: usize = 48;
 
+/// How many turns of a loop, and calls of a recursive kernel, pass between two
+/// looks at the clock (`Limits::out_of_time`).
+///
+/// Every call from the VM starts a count of its own, and the VM looks at the
+/// clock once every 4096 calls: a Soli loop over a kernel that stops just short
+/// of this many turns goes unnoticed for 4096 times as long.
+pub const TURNS_PER_CHECK: u32 = 8192;
+
 /// The Rust functions generated code calls.
 #[derive(Clone, Copy)]
 pub struct Helpers {
@@ -86,15 +95,30 @@ pub struct Helpers {
     pub fmod: FuncId,
     /// `journal(rec, index)`: remember a cell before its first write.
     pub journal: FuncId,
+    /// `out_of_time()`: whether the caller's time is up, when it is limited.
+    pub out_of_time: Option<FuncId>,
+}
+
+/// All the kernels of a program, as each of them sees the others.
+#[derive(Clone, Copy)]
+pub struct Kernels<'a> {
+    pub funcs: &'a [KFunc],
+    pub func_ids: &'a [FuncId],
+    /// Which kernels count their turns: under a time limit, those that loop or
+    /// recurse, or call one that does.
+    pub counts: &'a [bool],
+    pub helpers: Helpers,
+    pub limits: Limits,
 }
 
 pub struct Lowerer<'a, 'b> {
     pub builder: FunctionBuilder<'b>,
     pub module: &'a mut JITModule,
-    pub funcs: &'a [KFunc],
-    pub func_ids: &'a [FuncId],
-    pub helpers: Helpers,
-    pub limits: Limits,
+    all: Kernels<'a>,
+    /// The turns left before the next look at the clock, in a kernel that
+    /// counts them. It is `KernelCtx::turns` kept in a register: written back
+    /// around a call to a kernel that counts too, and on return.
+    turns: Option<Variable>,
     /// The function whose body is being emitted: the kernel itself, or the
     /// callee being inlined into it.
     func: &'a KFunc,
@@ -120,19 +144,14 @@ impl<'a, 'b> Lowerer<'a, 'b> {
     pub fn new(
         builder: FunctionBuilder<'b>,
         module: &'a mut JITModule,
-        funcs: &'a [KFunc],
-        func_ids: &'a [FuncId],
-        helpers: Helpers,
-        limits: Limits,
+        all: Kernels<'a>,
         func: &'a KFunc,
     ) -> Self {
         Self {
             builder,
             module,
-            funcs,
-            func_ids,
-            helpers,
-            limits,
+            all,
+            turns: None,
             func,
             out_ret: func.ret,
             vars: Vec::new(),
@@ -148,14 +167,15 @@ impl<'a, 'b> Lowerer<'a, 'b> {
     }
 
     /// Emit the whole kernel, then hand the builder back for finalising.
-    pub fn lower(mut self) -> FunctionBuilder<'b> {
+    /// `kernel` is its index, `recursive` whether it can reach itself.
+    pub fn lower(mut self, kernel: usize, recursive: bool) -> FunctionBuilder<'b> {
         let entry = self.builder.create_block();
         self.builder.append_block_params_for_function_params(entry);
         self.builder.switch_to_block(entry);
         let params = self.builder.block_params(entry).to_vec();
         self.ctx = params[0];
         self.depth = params[1];
-        let first_param = if self.func.class.is_some() {
+        let first_param = if self.func.class().is_some() {
             self.this = Some(params[2]);
             3
         } else {
@@ -175,9 +195,18 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         let too_deep = self.builder.ins().icmp_imm_s(
             IntCC::SignedGreaterThanOrEqual,
             self.depth,
-            self.limits.max_depth,
+            self.all.limits.max_depth,
         );
         self.bail_if(too_deep, Decline::Depth);
+
+        if self.all.counts[kernel] {
+            self.turns = Some(self.builder.declare_var(types::I32));
+            self.load_turns();
+            if recursive {
+                // Recursion alone can take forever: `fib(90)` is never deep.
+                self.count_turn();
+            }
+        }
 
         let body = &self.func.body;
         self.tail_list(body);
@@ -269,6 +298,56 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         }
     }
 
+    /// Read `KernelCtx::turns`, which a kernel this one called has changed.
+    fn load_turns(&mut self) {
+        if let Some(turns) = self.turns {
+            let left =
+                self.builder
+                    .ins()
+                    .load(types::I32, MemFlagsData::trusted(), self.ctx, CTX_TURNS);
+            self.builder.def_var(turns, left);
+        }
+    }
+
+    fn store_turns(&mut self) {
+        if let Some(turns) = self.turns {
+            let left = self.builder.use_var(turns);
+            self.builder
+                .ins()
+                .store(MemFlagsData::trusted(), left, self.ctx, CTX_TURNS);
+        }
+    }
+
+    /// One more turn: once they are used up, look at the clock, and decline
+    /// when the time is up. The engine then runs the call and finds it out too.
+    fn count_turn(&mut self) {
+        let (Some(turns), Some(out_of_time)) = (self.turns, self.all.helpers.out_of_time) else {
+            return;
+        };
+        let left = self.builder.use_var(turns);
+        let left = self.builder.ins().iadd_imm_s(left, -1);
+        self.builder.def_var(turns, left);
+        let look = self.builder.create_block();
+        let go_on = self.builder.create_block();
+        self.builder.set_cold_block(look);
+        self.builder.ins().brif(left, go_on, &[], look, &[]);
+
+        self.start_block(look);
+        let callee = self
+            .module
+            .declare_func_in_func(out_of_time, self.builder.func);
+        let call = self.builder.ins().call(callee, &[]);
+        let time_is_up = self.builder.inst_results(call)[0];
+        self.bail_if(time_is_up, Decline::OutOfTime);
+        let again = self
+            .builder
+            .ins()
+            .iconst(types::I32, i64::from(TURNS_PER_CHECK));
+        self.builder.def_var(turns, again);
+        self.builder.ins().jump(go_on, &[]);
+        self.start_block(go_on);
+    }
+
     fn bail_if(&mut self, condition: Value, reason: Decline) {
         let bail = self.bail_block(reason);
         let next = self.builder.create_block();
@@ -285,6 +364,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                 self.builder.ins().jump(cont, &[]);
             }
             None => {
+                self.store_turns();
                 self.builder.ins().return_(&[v]);
             }
         }
@@ -399,6 +479,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                 let c = self.cond(cond);
                 self.builder.ins().brif(c, body_block, &[], exit, &[]);
                 self.start_block(body_block);
+                self.count_turn();
                 self.loops.push((exit, header));
                 self.stmts(body);
                 self.loops.pop();
@@ -494,7 +575,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
             // the range it is called on.
             if array.is_none() {
                 let span = self.builder.ins().isub(to, from);
-                let max_range = self.limits.max_range;
+                let max_range = self.all.limits.max_range;
                 let too_long = self.builder.ins().icmp_imm_u(
                     IntCC::UnsignedGreaterThanOrEqual,
                     span,
@@ -507,6 +588,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         self.builder.ins().jump(turn, &[]);
 
         self.start_block(turn);
+        self.count_turn();
         let at = self.builder.use_var(counter);
         let element = match array {
             Some((rec, ty)) => {
@@ -537,7 +619,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         let too_deep = self.builder.ins().icmp_imm_s(
             IntCC::SignedGreaterThanOrEqual,
             self.depth,
-            self.limits.max_depth,
+            self.all.limits.max_depth,
         );
         self.bail_if(too_deep, Decline::Depth);
     }
@@ -572,7 +654,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
     /// The address of the cell at `place`, once its tag says it holds a `ty`:
     /// the annotation of an array promises nothing about its cells.
     fn cell_address(&mut self, rec: Value, place: Value, ty: Ty) -> Value {
-        let layout = self.limits.cells;
+        let layout = self.all.limits.cells;
         let cells = self
             .builder
             .ins()
@@ -592,7 +674,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
     }
 
     fn load_cell(&mut self, cell: Value, ty: Ty) -> Value {
-        let offset = self.limits.cells.payload(ty).offset as i32;
+        let offset = self.all.limits.cells.payload(ty).offset as i32;
         self.builder
             .ins()
             .load(clif_type(ty), MemFlagsData::trusted(), cell, offset)
@@ -614,11 +696,11 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         self.start_block(journal);
         let fref = self
             .module
-            .declare_func_in_func(self.helpers.journal, self.builder.func);
+            .declare_func_in_func(self.all.helpers.journal, self.builder.func);
         self.builder.ins().call(fref, &[rec, place]);
         self.builder.ins().jump(store, &[]);
         self.start_block(store);
-        let offset = self.limits.cells.payload(ty).offset as i32;
+        let offset = self.all.limits.cells.payload(ty).offset as i32;
         self.builder
             .ins()
             .store(MemFlagsData::trusted(), value, cell, offset);
@@ -863,7 +945,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
             }
             KExpr::Call { kernel, args, .. }
                 if self.inline_ret.is_none()
-                    && body_size(&self.funcs[*kernel as usize].body) <= INLINE_BUDGET =>
+                    && body_size(&self.all.funcs[*kernel as usize].body) <= INLINE_BUDGET =>
             {
                 self.inline_call(*kernel, args)
             }
@@ -872,14 +954,18 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                 call_args.push(self.ctx);
                 let next_depth = self.builder.ins().iadd_imm_s(self.depth, 1);
                 call_args.push(next_depth);
-                if self.funcs[*kernel as usize].class.is_some() {
+                if self.all.funcs[*kernel as usize].class().is_some() {
                     call_args.push(self.this.expect("eligibility: a method calls a method"));
                 }
                 for arg in args {
                     let v = self.value(arg);
                     call_args.push(v);
                 }
-                let callee = self.func_ids[*kernel as usize];
+                let counts = self.all.counts[*kernel as usize];
+                if counts {
+                    self.store_turns();
+                }
+                let callee = self.all.func_ids[*kernel as usize];
                 let fref = self.module.declare_func_in_func(callee, self.builder.func);
                 let call = self.builder.ins().call(fref, &call_args);
                 let result = self.builder.inst_results(call)[0];
@@ -893,6 +979,9 @@ impl<'a, 'b> Lowerer<'a, 'b> {
                 let next = self.builder.create_block();
                 self.builder.ins().brif(status, propagate, &[], next, &[]);
                 self.start_block(next);
+                if counts {
+                    self.load_turns();
+                }
                 result
             }
             KExpr::Field(field, ty) => self.field(*field, *ty),
@@ -994,6 +1083,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         let exit = self.builder.create_block();
         self.builder.ins().brif(len, turn, &[], exit, &[]);
         self.start_block(turn);
+        self.count_turn();
         let place = self.builder.use_var(at);
         let cell = self.cell_address(rec, place, ty);
         let held = self.load_cell(cell, ty);
@@ -1021,7 +1111,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
     /// the whole machine function, as a bail in a real callee would after
     /// its status was propagated.
     fn inline_call(&mut self, kernel: u32, args: &[KExpr]) -> Value {
-        let funcs = self.funcs;
+        let funcs = self.all.funcs;
         let callee: &'a KFunc = &funcs[kernel as usize];
         let arg_values: Vec<Value> = args.iter().map(|a| self.value(a)).collect();
 
@@ -1029,7 +1119,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
         let too_deep = self.builder.ins().icmp_imm_s(
             IntCC::SignedGreaterThanOrEqual,
             callee_depth,
-            self.limits.max_depth,
+            self.all.limits.max_depth,
         );
         self.bail_if(too_deep, Decline::Depth);
 
@@ -1116,7 +1206,7 @@ impl<'a, 'b> Lowerer<'a, 'b> {
             ArithOp::Rem => {
                 let fref = self
                     .module
-                    .declare_func_in_func(self.helpers.fmod, self.builder.func);
+                    .declare_func_in_func(self.all.helpers.fmod, self.builder.func);
                 let call = self.builder.ins().call(fref, &[l, r]);
                 self.builder.inst_results(call)[0]
             }

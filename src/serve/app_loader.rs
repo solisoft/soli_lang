@@ -1090,16 +1090,61 @@ pub(crate) fn take_load_stats() -> (std::time::Duration, std::time::Duration, us
 static PARSED_APP_FILES: std::sync::LazyLock<std::sync::Mutex<ParsedFiles>> =
     std::sync::LazyLock::new(Default::default);
 
-/// Path → the stamp it was parsed at, and the program.
-type ParsedFiles =
-    std::collections::HashMap<PathBuf, (FileStamp, std::sync::Arc<crate::ast::Program>)>;
+/// Path → the stamp it was parsed at, and the file.
+type ParsedFiles = std::collections::HashMap<PathBuf, (FileStamp, std::sync::Arc<AppFile>)>;
+
+/// An application file: its parsed program, and the native kernels of its typed
+/// functions, which are tied to that very program.
+struct AppFile {
+    program: crate::ast::Program,
+    kernels: std::sync::Mutex<Option<AppKernels>>,
+}
+
+/// The kernels a file got, and what the analysis asked about the globals the
+/// file found: every interpreter that would answer the same shares them.
+struct AppKernels {
+    /// `None` when the file has no function to compile.
+    set: Option<crate::native::KernelSet>,
+    asked: Vec<(String, bool)>,
+}
+
+impl AppFile {
+    /// The file's kernels in an interpreter where `is_bound` tells the globals:
+    /// compiled by the first one that loads it.
+    fn kernels(&self, is_bound: &dyn Fn(&str) -> bool) -> Option<crate::native::KernelSet> {
+        if !crate::native::enabled_for_apps() {
+            return None;
+        }
+        let mut kept = self.kernels.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(kernels) = &*kept {
+            if kernels
+                .asked
+                .iter()
+                .all(|(name, bound)| is_bound(name) == *bound)
+            {
+                return kernels.set.clone();
+            }
+        }
+        let asked = std::cell::RefCell::new(std::collections::HashMap::new());
+        let set = crate::native::analyze_and_compile_app_file(&self.program, &|name| {
+            let bound = is_bound(name);
+            asked.borrow_mut().insert(name.to_string(), bound);
+            bound
+        });
+        *kept = Some(AppKernels {
+            set: set.clone(),
+            asked: asked.into_inner().into_iter().collect(),
+        });
+        set
+    }
+}
 
 /// What a cached parse is checked against: modification time and length.
 type FileStamp = (Option<std::time::SystemTime>, u64);
 
 const _: () = {
     const fn shareable<T: Send + Sync>() {}
-    shareable::<crate::ast::Program>();
+    shareable::<AppFile>();
 };
 
 fn file_stamp(path: &Path) -> Option<FileStamp> {
@@ -1109,25 +1154,27 @@ fn file_stamp(path: &Path) -> Option<FileStamp> {
 
 /// The parsed program for `path`, from the shared cache when the file has not
 /// changed since it was parsed.
-fn cached_app_file(path: &Path) -> Result<std::sync::Arc<crate::ast::Program>, RuntimeError> {
+fn cached_app_file(path: &Path) -> Result<std::sync::Arc<AppFile>, RuntimeError> {
     let stamp = file_stamp(path);
     if let Some(stamp) = stamp {
         let cache = PARSED_APP_FILES.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((cached_stamp, program)) = cache.get(path) {
+        if let Some((cached_stamp, file)) = cache.get(path) {
             if *cached_stamp == stamp {
-                return Ok(program.clone());
+                return Ok(file.clone());
             }
         }
     }
-    let program = parse_app_file(path)?;
-    let program = std::sync::Arc::new(program);
-    if let Some(stamp) = stamp.filter(|_| !crate::has_imports(&program)) {
+    let file = std::sync::Arc::new(AppFile {
+        program: parse_app_file(path)?,
+        kernels: Default::default(),
+    });
+    if let Some(stamp) = stamp.filter(|_| !crate::has_imports(&file.program)) {
         PARSED_APP_FILES
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(path.to_path_buf(), (stamp, program.clone()));
+            .insert(path.to_path_buf(), (stamp, file.clone()));
     }
-    Ok(program)
+    Ok(file)
 }
 
 /// Whether `a` and `b` are the same value: the same object for what is
@@ -1152,6 +1199,17 @@ pub(crate) fn load_on_vm(
     program: &crate::ast::Program,
     path: &Path,
 ) -> Result<(), RuntimeError> {
+    load_with_kernels(interpreter, program, path, |_| None)
+}
+
+/// [`load_on_vm`], with the native kernels of `program` that `kernels` answers
+/// with, given whether a name is a global the file finds.
+fn load_with_kernels(
+    interpreter: &mut Interpreter,
+    program: &crate::ast::Program,
+    path: &Path,
+    kernels: impl FnOnce(&dyn Fn(&str) -> bool) -> Option<crate::native::KernelSet>,
+) -> Result<(), RuntimeError> {
     let before = interpreter.environment.borrow().get_all_bindings();
     let consts: std::collections::HashSet<String> = {
         let env = interpreter.environment.borrow();
@@ -1167,6 +1225,7 @@ pub(crate) fn load_on_vm(
         before.keys().cloned().collect::<Vec<_>>(),
         consts.clone(),
         Some(std::sync::Arc::new(path.to_path_buf())),
+        kernels(&|name| before.contains_key(name)),
     ) {
         Ok(module) => module,
         Err(err) => {
@@ -1212,10 +1271,12 @@ pub(crate) fn load_on_vm(
 /// Execute a Soli file with the given interpreter.
 pub(crate) fn execute_file(interpreter: &mut Interpreter, path: &Path) -> Result<(), RuntimeError> {
     let parse_started = web_time::Instant::now();
-    let program = cached_app_file(path)?;
+    let file = cached_app_file(path)?;
     let run_started = web_time::Instant::now();
     interpreter.set_source_path(path.to_path_buf());
-    let result = load_on_vm(interpreter, &program, path);
+    let result = load_with_kernels(interpreter, &file.program, path, |is_bound| {
+        file.kernels(is_bound)
+    });
     let finished = web_time::Instant::now();
     LOAD_STATS.with(|stats| {
         let (parse, run, files) = stats.get();

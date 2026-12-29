@@ -16,19 +16,30 @@ use cranelift_module::{default_libcall_names, FuncId, Linkage, Module};
 use std::mem::MaybeUninit;
 
 use super::ir::{KFunc, Ty};
-use super::lower::{kernel_signature, Helpers, Lowerer};
+use super::lower::{kernel_signature, Helpers, Kernels, Lowerer, TURNS_PER_CHECK};
 use super::Limits;
 
 /// What a kernel reports besides its value. Generated code writes it through
-/// the pointer each kernel receives first; `lower::CTX_STATUS` and
-/// `lower::CTX_REASON` are the field offsets.
+/// the pointer each kernel receives first; `lower::CTX_STATUS`,
+/// `lower::CTX_REASON` and `lower::CTX_TURNS` are the field offsets.
 #[repr(C)]
-#[derive(Default)]
 pub struct KernelCtx {
     /// 0: the value is good. 1: declined.
     pub status: u32,
     /// A [`super::Decline`] code when declined.
     pub reason: u32,
+    /// The turns left before the next look at the clock.
+    pub turns: u32,
+}
+
+impl Default for KernelCtx {
+    fn default() -> Self {
+        Self {
+            status: 0,
+            reason: 0,
+            turns: TURNS_PER_CHECK,
+        }
+    }
 }
 
 /// `t(ctx, depth, fields, args, out)`: loads the arguments from `args` (one
@@ -179,7 +190,14 @@ pub struct Compiled {
 /// Compile every kernel of the set. `Err` carries why the host refused
 /// (unsupported CPU, no executable memory): the caller then runs without
 /// kernels rather than failing the program.
-pub fn compile(funcs: &[KFunc], limits: Limits, keep_ir: bool) -> Result<Compiled, String> {
+///
+/// `reach[k]` is the kernels `k` can reach by calling, itself included.
+pub fn compile(
+    funcs: &[KFunc],
+    reach: &[Vec<u32>],
+    limits: Limits,
+    keep_ir: bool,
+) -> Result<Compiled, String> {
     let started = Instant::now();
     if cfg!(not(target_pointer_width = "64")) {
         return Err("a 64-bit host is needed".to_string());
@@ -213,6 +231,9 @@ pub fn compile(funcs: &[KFunc], limits: Limits, keep_ir: bool) -> Result<Compile
     let mut builder = JITBuilder::with_isa(isa, default_libcall_names());
     builder.symbol("soli_native_fmod", soli_native_fmod as *const u8);
     builder.symbol("soli_native_journal", soli_native_journal as *const u8);
+    if let Some(out_of_time) = limits.out_of_time {
+        builder.symbol("soli_native_out_of_time", out_of_time as *const u8);
+    }
     let mut module = JITModule::new(builder);
     let ptr = module.target_config().pointer_type();
 
@@ -229,7 +250,39 @@ pub fn compile(funcs: &[KFunc], limits: Limits, keep_ir: bool) -> Result<Compile
     let journal = module
         .declare_function("soli_native_journal", Linkage::Import, &journal_sig)
         .map_err(|e| e.to_string())?;
-    let helpers = Helpers { fmod, journal };
+    let out_of_time = if limits.out_of_time.is_some() {
+        let mut sig = module.make_signature();
+        sig.returns.push(AbiParam::new(types::I32));
+        let id = module
+            .declare_function("soli_native_out_of_time", Linkage::Import, &sig)
+            .map_err(|e| e.to_string())?;
+        Some(id)
+    } else {
+        None
+    };
+    let helpers = Helpers {
+        fmod,
+        journal,
+        out_of_time,
+    };
+
+    let recursive = |k: usize| {
+        funcs[k]
+            .callees
+            .iter()
+            .any(|callee| reach[*callee as usize].contains(&(k as u32)))
+    };
+    // A kernel that neither loops nor recurses, nor calls one that does, is
+    // over in no time: only the others count their turns.
+    let counts: Vec<bool> = reach
+        .iter()
+        .map(|reached| {
+            out_of_time.is_some()
+                && reached
+                    .iter()
+                    .any(|k| funcs[*k as usize].has_loop || recursive(*k as usize))
+        })
+        .collect();
 
     let mut func_ids: Vec<FuncId> = Vec::with_capacity(funcs.len());
     for (i, func) in funcs.iter().enumerate() {
@@ -252,13 +305,16 @@ pub fn compile(funcs: &[KFunc], limits: Limits, keep_ir: bool) -> Result<Compile
             let builder = Lowerer::new(
                 builder,
                 &mut module,
-                funcs,
-                &func_ids,
-                helpers,
-                limits,
+                Kernels {
+                    funcs,
+                    func_ids: &func_ids,
+                    counts: &counts,
+                    helpers,
+                    limits,
+                },
                 func,
             )
-            .lower();
+            .lower(i, recursive(i));
             builder.finalize(module.target_config());
         }
         if keep_ir {
@@ -294,7 +350,7 @@ pub fn compile(funcs: &[KFunc], limits: Limits, keep_ir: bool) -> Result<Compile
             let p = b.block_params(entry).to_vec();
             let (kctx, depth, fields, args, out) = (p[0], p[1], p[2], p[3], p[4]);
             let mut call_args = vec![kctx, depth];
-            if func.class.is_some() {
+            if func.class().is_some() {
                 call_args.push(fields);
             }
             for (slot, ty) in func.params.iter().enumerate() {

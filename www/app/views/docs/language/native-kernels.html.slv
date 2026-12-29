@@ -162,8 +162,8 @@ print(run(20000000))   # 89999995.5</code></pre>
             A function is compiled when all of the following hold:
         </p>
         <ul class="list-disc pl-6 space-y-2 text-gray-400 mt-4 mb-6">
-            <li>It is a <strong class="text-white">top-level <code class="text-amber-400">def</code></strong> (also <code class="text-amber-400">export def</code>), or an <strong class="text-white">instance method of a plain class</strong> (see <a href="#methods-and-fields" class="text-amber-400 hover:underline">Methods and fields</a>). Nested functions, static methods, constructors and lambdas are not compiled.</li>
-            <li><strong class="text-white">Every parameter is annotated</strong> <code class="text-amber-400">Int</code>, <code class="text-amber-400">Float</code>, <code class="text-amber-400">Bool</code>, <code class="text-amber-400">Int[]</code>, <code class="text-amber-400">Float[]</code> or <code class="text-amber-400">Bool[]</code>, with no default value and no block parameter, 16 at most. A function takes at least one; a method may take none.</li>
+            <li>It is a <strong class="text-white">top-level <code class="text-amber-400">def</code></strong> (also <code class="text-amber-400">export def</code>), a <strong class="text-white"><code class="text-amber-400">static def</code></strong> of any class or module (see <a href="#static-methods" class="text-amber-400 hover:underline">Static methods</a>), or an <strong class="text-white">instance method of a plain class</strong> (see <a href="#methods-and-fields" class="text-amber-400 hover:underline">Methods and fields</a>). Nested functions, constructors and lambdas are not compiled.</li>
+            <li><strong class="text-white">Every parameter is annotated</strong> <code class="text-amber-400">Int</code>, <code class="text-amber-400">Float</code>, <code class="text-amber-400">Bool</code>, <code class="text-amber-400">Int[]</code>, <code class="text-amber-400">Float[]</code> or <code class="text-amber-400">Bool[]</code>, with no default value and no block parameter, 16 at most. A function or a static takes at least one; an instance method may take none.</li>
             <li><strong class="text-white">The return type is annotated</strong> with one of the same types.</li>
             <li><strong class="text-white">The name is bound once</strong>: defined by one <code class="text-amber-400">def</code>, and not also assigned elsewhere at the top level (<code class="text-amber-400">fib = 3</code>, <code class="text-amber-400">catch fib</code>, a <code class="text-amber-400">for fib in &hellip;</code>).</li>
             <li>The body only uses:
@@ -246,7 +246,7 @@ print(sieve((0...100).map { |i| false }))   # 25</code></pre>
         </p>
         <h3 id="methods-and-fields" class="text-xl font-semibold text-white mt-8 mb-3 scroll-mt-24">Methods and fields</h3>
         <p class="text-gray-400 mt-4 mb-4">
-            A method is compiled under the same rules when its class is <strong class="text-white">plain</strong>: no superclass, no <code class="text-amber-400">include</code>, not reopened, and nothing in its body but fields, constants, a constructor and methods. It can then also:
+            An instance method is compiled under the same rules when its class is <strong class="text-white">plain</strong>: no superclass, no <code class="text-amber-400">include</code>, not reopened, and nothing in its body but fields, constants, a constructor and methods. It can then also:
         </p>
         <ul class="list-disc pl-6 space-y-2 text-gray-400 mt-4 mb-6">
             <li>read and assign <code class="text-amber-400">@field</code> when the class declares the field <code class="text-amber-400">Int</code>, <code class="text-amber-400">Float</code> or <code class="text-amber-400">Bool</code>, among its first 32 fields;</li>
@@ -291,6 +291,31 @@ end</code></pre>
         <p class="text-gray-400 mt-4 mb-4">
             The VM enters a method's kernel only when the method, or one it calls, loops or recurses: for a two-line method, handing over the object would cost more than it saves. A short method is still called directly by the kernels that use it.
         </p>
+        <h3 id="static-methods" class="text-xl font-semibold text-white mt-8 mb-3 scroll-mt-24">Static methods</h3>
+        <p class="text-gray-400 mt-4 mb-4">
+            A <code class="text-amber-400">static def</code> is compiled under the same rules, whatever its class: with a superclass, in a module, in a model. It may not use a field of the class. It calls other statics as <code class="text-amber-400">Price.name(&hellip;)</code>, or as <code class="text-amber-400">@name(&hellip;)</code> and <code class="text-amber-400">name(&hellip;)</code> from the same class.
+        </p>
+        <pre data-filename="price.sl"><code class="language-soli text-sm">class Price
+  static def with_tax(cents: Int[], rate: Int) -&gt; Int
+    total = 0
+    for amount in cents
+      total += Price.rounded(amount * rate, 100)
+    end
+    total
+  end
+
+  static def rounded(value: Int, by: Int) -&gt; Int
+    (value + by / 2) / by
+  end
+end
+
+print(Price.with_tax([1000, 2550], 120))   # 4260</code></pre>
+        <p class="text-gray-400 mt-4 mb-4">
+            Prefer <code class="text-amber-400">Price.rounded(&hellip;)</code> to <code class="text-amber-400">@rounded(&hellip;)</code>: <code class="text-amber-400">@rounded</code> means the method of the class the call was made on. When a subclass inherits <code class="text-amber-400">with_tax</code>, a call on that subclass then runs on the VM.
+        </p>
+        <p class="text-gray-400 mt-4 mb-4">
+            A class declared twice, even with the same body, has none of its methods compiled.
+        </p>
     </section>
 
     <!-- Semantics -->
@@ -306,7 +331,7 @@ end</code></pre>
             <li>the call-depth limit (256 frames in a release build), and <code class="text-amber-400">SOLI_MAX_RANGE_LEN</code> for a block over a range;</li>
             <li>a path through the function that returns no value;</li>
             <li>an argument, a field or a cell of another type than the annotation says &mdash; the engine does not check those, so <code class="text-amber-400">half(3)</code> on <code class="text-amber-400">def half(x: Float) -&gt; Float</code> runs interpreted, as before;</li>
-            <li>a call to a function that is not defined yet, or was redefined since, or to a method that a subclass overrides;</li>
+            <li>a call to a function or a static that is not defined yet, or was redefined since, or to a method that a subclass overrides;</li>
             <li>an object with <code class="text-amber-400">const</code> fields, or a frozen one.</li>
         </ul>
         <p class="text-gray-400 mt-4 mb-4">
@@ -400,11 +425,30 @@ overflow</code></pre>
     <!-- Scope -->
     <section id="section-scope" class="scroll-mt-20 mb-12">
         <h2 class="text-2xl font-bold text-white mb-4">Where It Applies</h2>
-        <p class="text-gray-400 mb-4">
-            Kernels are compiled for scripts, on whichever engine runs them: <code class="text-amber-400">soli script.sl</code>, <code class="text-amber-400">soli --vm script.sl</code>, <code class="text-amber-400">soli -e "&hellip;"</code>, and executables built with <code class="text-amber-400">soli build script.sl</code> (see <a href="/docs/development-tools/deploy#script-executables" class="text-amber-400 hover:underline">Deployment</a>), which compile them when they start, on the machine they run on.
-        </p>
+        <ul class="list-disc pl-6 space-y-2 text-gray-400 mt-4 mb-6">
+            <li><strong class="text-white">Scripts</strong>: <code class="text-amber-400">soli script.sl</code>, <code class="text-amber-400">soli --vm script.sl</code>, <code class="text-amber-400">soli -e &quot;&hellip;&quot;</code>, and executables built with <code class="text-amber-400">soli build script.sl</code> (see <a href="/docs/development-tools/deploy#script-executables" class="text-amber-400 hover:underline">Deployment</a>), which compile them when they start, on the machine they run on.</li>
+            <li><strong class="text-white">Applications</strong>: <code class="text-amber-400">soli serve</code>, in production and with <code class="text-amber-400">--dev</code>, and the commands that load the application&rsquo;s files, such as <code class="text-amber-400">soli jobs work</code>. The typed functions of any file under <code class="text-amber-400">app/</code> are compiled when the file is loaded, once for all the workers.</li>
+        </ul>
         <p class="text-gray-400">
-            They are not compiled, yet, under <code class="text-amber-400">soli serve</code>, <code class="text-amber-400">soli test</code>, the REPL, or a coverage run.
+            They are not compiled under <code class="text-amber-400">soli test</code>, for a coverage run, with a step debugger attached (<code class="text-amber-400">--inspect</code>), or in the REPL.
+        </p>
+        <h3 id="in-an-application" class="text-xl font-semibold text-white mt-8 mb-3 scroll-mt-24">In an application</h3>
+        <p class="text-gray-400 mt-4 mb-4">
+            Most requests read a database and fill a page: there is nothing in them for a kernel. What gains is a computation written in Soli, such as a checksum, a score or a distance. Put it in a typed function or a typed <code class="text-amber-400">static def</code>:
+        </p>
+        <pre data-filename="app/services/checksum.sl"><code class="language-soli text-sm">class Checksum
+  static def adler(bytes: Int[]) -&gt; Int
+    low = 1
+    high = 0
+    for byte in bytes
+      low = (low + byte) % 65521
+      high = (high + low) % 65521
+    end
+    high * 65536 + low
+  end
+end</code></pre>
+        <p class="text-gray-400 mt-4">
+            A kernel keeps to the request&rsquo;s time budget (<a href="/docs/getting-started/configuration" class="text-amber-400 hover:underline"><code>SOLI_HANDLER_TIMEOUT_SECS</code></a>): it looks at the clock every few thousand turns of its loops, and once the time is up the request answers with the timeout error, as it does without a kernel.
         </p>
     </section>
 

@@ -17,10 +17,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::ir::{ArithOp, CmpKind, CmpOp, KClass, KExpr, KField, KFunc, KIter, KStmt, Ty};
+use super::ir::{ArithOp, CmpKind, CmpOp, Home, KClass, KExpr, KField, KFunc, KIter, KStmt, Ty};
 use crate::ast::{
     expr::Argument, BinaryOp, ClassDecl, CompoundOp, Expr, ExprKind, FunctionDecl, MethodDecl,
-    Parameter, Program, Stmt, StmtKind, TypeAnnotation, TypeKind, UnaryOp,
+    Parameter, Program, Stmt, StmtKind, TypeAnnotation, TypeKind, UnaryOp, Visibility,
 };
 
 /// The outcome of analysing a program.
@@ -106,7 +106,7 @@ impl<'p> Decl<'p> {
 
 struct Candidate<'p> {
     decl: Decl<'p>,
-    class: Option<u32>,
+    home: Home,
     params: Vec<Ty>,
     ret: Ty,
 }
@@ -115,8 +115,19 @@ struct Candidate<'p> {
 struct ClassInfo<'p> {
     decl: &'p ClassDecl,
     /// The fields a kernel can use: typed as a kernel sees them, neither
-    /// `static` nor `const`.
+    /// `static` nor `const`. None in a class whose instances may hold others
+    /// ([`plain_class`]).
     fields: Vec<KField>,
+}
+
+/// What the names a program does not declare itself stand for.
+pub struct Names<'a> {
+    /// Whether a name is bound before the program runs: a builtin function or
+    /// class, a global of an application's other files.
+    pub is_bound: &'a dyn Fn(&str) -> bool,
+    /// Whether a bare assignment to such a name, in a function, is made to
+    /// that global instead of declaring a local.
+    pub is_assigned: &'a dyn Fn(&str) -> bool,
 }
 
 impl ClassInfo<'_> {
@@ -125,9 +136,8 @@ impl ClassInfo<'_> {
     }
 }
 
-/// Analyse `program`. `is_builtin` says whether a name is bound before the
-/// program runs (a builtin function or class): a kernel must not assign it.
-pub fn analyze<'p>(program: &'p Program, is_builtin: &dyn Fn(&str) -> bool) -> Analysis<'p> {
+/// Analyse `program`, given what the names it does not declare stand for.
+pub fn analyze<'p>(program: &'p Program, names: &Names<'_>) -> Analysis<'p> {
     let mut top_level: Vec<&'p Stmt> = Vec::new();
     for stmt in &program.statements {
         flatten_export(stmt, &mut top_level);
@@ -174,7 +184,7 @@ pub fn analyze<'p>(program: &'p Program, is_builtin: &dyn Fn(&str) -> bool) -> A
                         } else {
                             candidates.push(Candidate {
                                 decl,
-                                class: None,
+                                home: Home::TopLevel,
                                 params,
                                 ret,
                             });
@@ -186,7 +196,7 @@ pub fn analyze<'p>(program: &'p Program, is_builtin: &dyn Fn(&str) -> bool) -> A
             StmtKind::Class(class) => {
                 let reopened = class_counts.get(class.name.as_str()).copied() != Some(1)
                     || def_counts.contains_key(class.name.as_str());
-                if !reopened && plain_class(class) {
+                if !reopened {
                     class_candidates(class, &mut classes, &mut candidates, &mut refusals);
                 }
             }
@@ -206,16 +216,13 @@ pub fn analyze<'p>(program: &'p Program, is_builtin: &dyn Fn(&str) -> bool) -> A
             if !alive[i] {
                 continue;
             }
-            let class = candidate
-                .class
-                .map(|class| (class, &classes[class as usize]));
-            match type_function(candidate, class, &index, &globals, is_builtin) {
+            match type_function(candidate, &classes, &index, &globals, names) {
                 Ok(func) => typed_funcs[i] = Some(func),
                 Err(reason) => {
                     alive[i] = false;
                     typed_funcs[i] = None;
                     changed = true;
-                    let class = class.map(|(_, info)| info.decl.name.as_str());
+                    let class = home_class(candidate.home, &classes);
                     refusals.push(refusal(candidate.decl, class, reason));
                 }
             }
@@ -252,11 +259,24 @@ pub fn analyze<'p>(program: &'p Program, is_builtin: &dyn Fn(&str) -> bool) -> A
     }
 }
 
-/// `solve`, or `Sudoku#solve` for a method.
+/// `solve`, `Sudoku#solve` for a method, `Price.of` for a static.
 fn display_name(decl: Decl<'_>, class: Option<&str>) -> String {
-    match class {
-        Some(class) => format!("{class}#{}", decl.name()),
-        None => decl.name().to_string(),
+    match (class, decl) {
+        (Some(class), Decl::Method(method)) if method.is_static => {
+            format!("{class}.{}", method.name)
+        }
+        (Some(class), _) => format!("{class}#{}", decl.name()),
+        (None, _) => decl.name().to_string(),
+    }
+}
+
+/// The name of the class `home` is in.
+fn home_class<'p>(home: Home, classes: &[ClassInfo<'p>]) -> Option<&'p str> {
+    match home {
+        Home::TopLevel => None,
+        Home::Instance(class) | Home::Static(class) => {
+            Some(classes[class as usize].decl.name.as_str())
+        }
     }
 }
 
@@ -283,6 +303,8 @@ fn plain_class(class: &ClassDecl) -> bool {
 }
 
 /// The methods of `class` typed like kernels, with the class they belong to.
+/// Its instances' methods only when the class is a [`plain_class`]; a static
+/// has no field to look at, and which one a call reaches is asked each time.
 fn class_candidates<'p>(
     class: &'p ClassDecl,
     classes: &mut Vec<ClassInfo<'p>>,
@@ -291,24 +313,35 @@ fn class_candidates<'p>(
 ) {
     let index = classes.len() as u32;
     let mut found = Vec::new();
-    for method in class.methods.iter().filter(|method| !method.is_static) {
+    let plain = plain_class(class);
+    for method in class.methods.iter().filter(|m| m.is_static || plain) {
         let decl = Decl::Method(method);
         let twice = class
             .methods
             .iter()
-            .filter(|other| other.name == method.name)
+            .filter(|other| other.name == method.name && other.is_static == method.is_static)
             .count()
             > 1;
+        let home = if method.is_static {
+            Home::Static(index)
+        } else {
+            Home::Instance(index)
+        };
         let refused = match signature(decl) {
             Ok(None) => continue,
             Ok(Some(_)) if twice => "defined more than once".to_string(),
+            Ok(Some((params, _))) if method.is_static && params.is_empty() => continue,
             Ok(Some(_)) if class.fields.iter().any(|field| field.name == method.name) => {
                 "has the name of a field".to_string()
+            }
+            // `Price.new(…)` builds an object whatever `static def new` says.
+            Ok(Some(_)) if method.is_static && method.name == "new" => {
+                "is the class's `new`".to_string()
             }
             Ok(Some((params, ret))) => {
                 found.push(Candidate {
                     decl,
-                    class: Some(index),
+                    home,
                     params,
                     ret,
                 });
@@ -322,7 +355,7 @@ fn class_candidates<'p>(
         return;
     }
     let mut fields: Vec<KField> = Vec::new();
-    for field in &class.fields {
+    for field in class.fields.iter().filter(|_| plain) {
         let declared_twice = class
             .fields
             .iter()
@@ -566,9 +599,9 @@ fn signature(decl: Decl<'_>) -> Result<Option<(Vec<Ty>, Ty)>, String> {
     Ok(Some((params, ret)))
 }
 
-/// (class, name) → (kernel index among the alive, parameter types, return
-/// type). A function has no class.
-type Index<'p> = HashMap<(Option<u32>, &'p str), (u32, &'p [Ty], Ty)>;
+/// (home, name) → (kernel index among the alive, parameter types, return
+/// type).
+type Index<'p> = HashMap<(Home, &'p str), (u32, &'p [Ty], Ty)>;
 
 fn alive_index<'p>(candidates: &'p [Candidate<'p>], alive: &[bool]) -> Index<'p> {
     let mut index = HashMap::new();
@@ -576,7 +609,7 @@ fn alive_index<'p>(candidates: &'p [Candidate<'p>], alive: &[bool]) -> Index<'p>
     for (i, candidate) in candidates.iter().enumerate() {
         if alive[i] {
             index.insert(
-                (candidate.class, candidate.decl.name()),
+                (candidate.home, candidate.decl.name()),
                 (next, candidate.params.as_slice(), candidate.ret),
             );
             next += 1;
@@ -587,10 +620,10 @@ fn alive_index<'p>(candidates: &'p [Candidate<'p>], alive: &[bool]) -> Index<'p>
 
 fn type_function(
     candidate: &Candidate<'_>,
-    class: Option<(u32, &ClassInfo<'_>)>,
+    classes: &[ClassInfo<'_>],
     index: &Index<'_>,
     globals: &HashSet<String>,
-    is_builtin: &dyn Fn(&str) -> bool,
+    names: &Names<'_>,
 ) -> Result<KFunc, String> {
     let decl = candidate.decl;
     if decl.body().is_empty() {
@@ -598,9 +631,10 @@ fn type_function(
     }
     let mut typer = Typer {
         index,
-        class,
+        home: candidate.home,
+        classes,
         globals,
-        is_builtin,
+        names,
         ret: candidate.ret,
         scopes: vec![HashMap::new()],
         slots: Vec::new(),
@@ -610,6 +644,7 @@ fn type_function(
         reads: Vec::new(),
         writes: Vec::new(),
         implicit: Vec::new(),
+        calls_own: false,
         has_loop: false,
         uses_builtins: false,
     };
@@ -622,8 +657,8 @@ fn type_function(
     let body = typer.block(decl.body())?;
     typer.check_tail(&body)?;
     Ok(KFunc {
-        name: display_name(decl, class.map(|(_, info)| info.decl.name.as_str())),
-        class: candidate.class,
+        name: display_name(decl, home_class(candidate.home, classes)),
+        home: candidate.home,
         params: candidate.params.clone(),
         ret: candidate.ret,
         slots: typer.slots,
@@ -632,6 +667,7 @@ fn type_function(
         reads: sorted(typer.reads),
         writes: sorted(typer.writes),
         implicit: typer.implicit,
+        calls_own: typer.calls_own,
         has_loop: typer.has_loop,
         uses_builtins: typer.uses_builtins,
         line: decl.line(),
@@ -646,10 +682,11 @@ fn sorted(mut items: Vec<u32>) -> Vec<u32> {
 
 struct Typer<'a> {
     index: &'a Index<'a>,
-    /// The class of a method, and its place among the analysis's classes.
-    class: Option<(u32, &'a ClassInfo<'a>)>,
+    /// Where the `def` being typed is.
+    home: Home,
+    classes: &'a [ClassInfo<'a>],
     globals: &'a HashSet<String>,
-    is_builtin: &'a dyn Fn(&str) -> bool,
+    names: &'a Names<'a>,
     ret: Ty,
     scopes: Vec<HashMap<String, u32>>,
     slots: Vec<Ty>,
@@ -661,11 +698,20 @@ struct Typer<'a> {
     reads: Vec<u32>,
     writes: Vec<u32>,
     implicit: Vec<String>,
+    calls_own: bool,
     has_loop: bool,
     uses_builtins: bool,
 }
 
-impl Typer<'_> {
+impl<'a> Typer<'a> {
+    /// The class whose fields `@name` reads: an instance method's.
+    fn class(&self) -> Option<&'a ClassInfo<'a>> {
+        match self.home {
+            Home::Instance(class) => self.classes.get(class as usize),
+            Home::TopLevel | Home::Static(_) => None,
+        }
+    }
+
     fn bind(&mut self, name: &str, ty: Ty) -> u32 {
         let slot = self.slots.len() as u32;
         self.slots.push(ty);
@@ -897,10 +943,14 @@ impl Typer<'_> {
     }
 
     /// A bare assignment to a name the program binds at the top level writes
-    /// that global. A builtin's name (`column`, `print`) is just a local
-    /// inside a function, but for the two the VM compiles by name.
+    /// that global, and so does one to a global of an application's other files.
+    /// A builtin's name (`column`, `print`) is just a local inside a function,
+    /// but for the two the VM compiles by name.
     fn check_assignable_name(&self, name: &str, line: u32) -> Result<(), String> {
-        if self.globals.contains(name) || matches!(name, "next" | "debug") {
+        if self.globals.contains(name)
+            || matches!(name, "next" | "debug")
+            || (self.names.is_assigned)(name)
+        {
             return Err(format!(
                 "assigns `{name}`, which names a global (line {line})"
             ));
@@ -1200,8 +1250,12 @@ impl Typer<'_> {
 
     /// The field `@name`: its place in the class's kernel fields and its type.
     fn own_field(&mut self, name: &str, line: u32) -> Result<(u32, Ty), String> {
-        let Some((_, class)) = self.class else {
-            return Err(format!("uses `@{name}` outside a method (line {line})"));
+        let Some(class) = self.class() else {
+            let place = match self.home {
+                Home::Static(_) => "in a static method",
+                _ => "outside a method",
+            };
+            return Err(format!("uses `@{name}` {place} (line {line})"));
         };
         let Some(field) = class.fields.iter().position(|field| field.name == name) else {
             return Err(format!(
@@ -1218,8 +1272,8 @@ impl Typer<'_> {
     /// to the method.
     fn own_member(&mut self, name: &str, line: u32) -> Result<KExpr, String> {
         if self
-            .class
-            .is_some_and(|(_, class)| !class.declares_field(name))
+            .class()
+            .is_some_and(|class| !class.declares_field(name))
         {
             return self.call_method(name, &[], line);
         }
@@ -1529,13 +1583,16 @@ impl Typer<'_> {
             ExprKind::Member { object, name } => {
                 return match &object.kind {
                     ExprKind::This => {
-                        if self
-                            .class
-                            .is_some_and(|(_, class)| class.declares_field(name))
-                        {
+                        if self.class().is_some_and(|class| class.declares_field(name)) {
                             return Err(format!("calls the field `@{name}` (line {line})"));
                         }
                         self.call_method(name, arguments, line)
+                    }
+                    ExprKind::Variable(class) if self.lookup(class).is_none() => {
+                        match self.static_of(class, name) {
+                            Some(target) => self.call_kernel(name, target, arguments, line),
+                            None => self.builtin_method(object, name, arguments, line),
+                        }
                     }
                     _ => self.builtin_method(object, name, arguments, line),
                 };
@@ -1547,12 +1604,15 @@ impl Typer<'_> {
                 "calls `{name}`, which is a local here (line {line})"
             ));
         }
-        if let Some(&target) = self.index.get(&(None, name.as_str())) {
+        if let Some(&target) = self.index.get(&(Home::TopLevel, name.as_str())) {
             return self.call_kernel(name, target, arguments, line);
         }
         // `taken?(x)` in a method is `@taken?(x)` when nothing else has the
         // name.
-        if self.class.is_some() && !self.globals.contains(name) && !(self.is_builtin)(name) {
+        if self.home != Home::TopLevel
+            && !self.globals.contains(name)
+            && !(self.names.is_bound)(name)
+        {
             self.implicit.push(name.clone());
             return self.call_method(name, arguments, line);
         }
@@ -1566,11 +1626,30 @@ impl Typer<'_> {
         arguments: &[Argument],
         line: u32,
     ) -> Result<KExpr, String> {
-        let class = self.class.map(|(class, _)| class);
-        match self.index.get(&(class, name)) {
-            Some(&target) if class.is_some() => self.call_kernel(name, target, arguments, line),
+        match self.index.get(&(self.home, name)) {
+            Some(&target) if self.home != Home::TopLevel => {
+                self.calls_own = true;
+                self.call_kernel(name, target, arguments, line)
+            }
             _ => Err(format!("calls `@{name}` (line {line})")),
         }
+    }
+
+    /// The kernel of `Class.name`, a static this code may call: a private one
+    /// is its class's own business.
+    fn static_of(&self, class: &str, name: &str) -> Option<(u32, &'a [Ty], Ty)> {
+        let at = self
+            .classes
+            .iter()
+            .position(|info| info.decl.name == class)? as u32;
+        let open = self.classes[at as usize].decl.methods.iter().any(|method| {
+            method.is_static && method.name == name && method.visibility == Visibility::Public
+        });
+        let inside = matches!(self.home, Home::Instance(own) | Home::Static(own) if own == at);
+        if !open && !inside {
+            return None;
+        }
+        self.index.get(&(Home::Static(at), name)).copied()
     }
 
     fn call_kernel(

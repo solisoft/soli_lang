@@ -542,6 +542,49 @@ impl crate::native::Receiver<Value> for KernelReceiver<'_> {
     }
 }
 
+/// What the names a kernel calls are bound to in a VM right now.
+struct KernelBindings<'a>(&'a Vm);
+
+impl crate::native::Bindings for KernelBindings<'_> {
+    #[inline]
+    fn function(&self, name: &str) -> Option<crate::native::KernelId> {
+        match self.0.globals.get(name) {
+            Some(Value::VmClosure(closure)) => closure.proto.kernel.as_ref().map(|k| k.id()),
+            _ => None,
+        }
+    }
+
+    /// Resolved as [`Vm::call_method_slow_path`] resolves a call on a class.
+    fn static_method(&self, class: &str, name: &str) -> Option<crate::native::KernelId> {
+        let Some(Value::Class(class)) = self.0.globals.get(class) else {
+            return None;
+        };
+        // Names a model answers before its own statics, and stubbed methods.
+        if (class.is_model_subclass()
+            && (Vm::is_model_class_scope(class, name)
+                || matches!(
+                    name,
+                    "transaction"
+                        | "find_each"
+                        | "in_batches"
+                        | "find_in_batches"
+                        | "create"
+                        | "update"
+                        | "delete"
+                )))
+            || crate::interpreter::builtins::mock::stubs_active()
+        {
+            return None;
+        }
+        let closure = class.find_vm_static_method(name)?;
+        closure.proto.kernel.as_ref().map(|kernel| kernel.id())
+    }
+
+    fn is_global(&self, name: &str) -> bool {
+        self.0.globals.get(name).is_some()
+    }
+}
+
 impl Vm {
     /// Refuse calls past [`MAX_CALL_DEPTH`]. The bytecode loop itself is
     /// iterative (deep recursion grows `frames` on the heap), but builtins
@@ -734,17 +777,50 @@ impl Vm {
     #[inline]
     pub(crate) fn kernel_value(&self, closure: &VmClosure, argc: usize) -> Option<Value> {
         let kernel = closure.proto.kernel.as_ref()?;
+        // Reached without its class: there is no telling which `@other` it is.
+        if kernel.receiver_class().is_some() {
+            return None;
+        }
+        self.function_kernel_value(kernel, argc)
+    }
+
+    /// What the kernel of a function or a static returns for the `argc`
+    /// arguments at the top of the stack.
+    #[inline]
+    fn function_kernel_value(
+        &self,
+        kernel: &crate::native::KernelRef,
+        argc: usize,
+    ) -> Option<Value> {
         if kernel.uses_builtins() && builtins_redefined() {
             return None;
         }
         let base = self.stack.len() - argc;
-        kernel.try_call(&self.stack[base..], self.kernel_depth(), |name| {
-            self.global_kernel(name)
-        })
+        let bindings = KernelBindings(self);
+        kernel.try_call(&self.stack[base..], self.kernel_depth(), &bindings)
     }
 
-    /// [`Vm::try_kernel`] for a method: the receiver sits where the callee
-    /// does, beneath the arguments, and is replaced with them.
+    /// [`Vm::function_kernel_value`] for a static, `class` being the one it is
+    /// called on.
+    fn static_kernel_value(
+        &self,
+        kernel: &crate::native::KernelRef,
+        class: &Rc<Class>,
+        argc: usize,
+    ) -> Option<Value> {
+        if let Some(name) = kernel.receiver_class() {
+            let Some(Value::Class(named)) = self.globals.get(name) else {
+                return None;
+            };
+            if !Rc::ptr_eq(named, class) {
+                return None;
+            }
+        }
+        self.function_kernel_value(kernel, argc)
+    }
+
+    /// [`Vm::try_kernel`] for a method or a static: the receiver sits where the
+    /// callee does, beneath the arguments, and is replaced with them.
     #[inline]
     pub(crate) fn try_method_kernel(&mut self, closure: &VmClosure, argc: usize) -> bool {
         let Some(kernel) = closure.proto.kernel.as_ref() else {
@@ -753,7 +829,16 @@ impl Vm {
         if !kernel.worth_entering() {
             return false;
         }
-        match self.method_kernel_value(kernel, argc) {
+        let answer = match &self.stack[self.stack.len() - argc - 1] {
+            Value::Instance(instance) if kernel.needs_receiver() => {
+                self.method_kernel_value(kernel, instance, argc)
+            }
+            Value::Class(class) if !kernel.needs_receiver() => {
+                self.static_kernel_value(kernel, class, argc)
+            }
+            _ => None,
+        };
+        match answer {
             Some(value) => {
                 let base = self.stack.len() - argc;
                 self.stack.truncate(base - 1);
@@ -764,15 +849,17 @@ impl Vm {
         }
     }
 
-    /// What a method's kernel returns for the receiver and the `argc`
+    /// What a method's kernel returns for `instance` and the `argc`
     /// arguments at the top of the stack. An object whose field writes the VM
     /// checks (a model, a class with `const` fields, a frozen value object)
     /// is left to the bytecode.
-    fn method_kernel_value(&self, kernel: &crate::native::KernelRef, argc: usize) -> Option<Value> {
+    fn method_kernel_value(
+        &self,
+        kernel: &crate::native::KernelRef,
+        instance: &Rc<RefCell<Instance>>,
+        argc: usize,
+    ) -> Option<Value> {
         let base = self.stack.len() - argc;
-        let Value::Instance(instance) = &self.stack[base - 1] else {
-            return None;
-        };
         let class = instance.borrow().class.clone();
         if Self::has_checked_writes(&class)
             || crate::interpreter::domain::is_frozen(instance, &class)
@@ -784,18 +871,9 @@ impl Vm {
         kernel.try_method(
             &self.stack[base..],
             self.kernel_depth(),
-            |name| self.global_kernel(name),
-            |name| self.globals.get(name).is_some(),
+            &KernelBindings(self),
             &KernelReceiver { instance, class },
         )
-    }
-
-    /// The kernel of the function the global `name` holds right now.
-    fn global_kernel(&self, name: &str) -> Option<crate::native::KernelId> {
-        match self.globals.get(name) {
-            Some(Value::VmClosure(closure)) => closure.proto.kernel.as_ref().map(|k| k.id()),
-            _ => None,
-        }
     }
 
     /// How deep a kernel starts. Kernels count up to `MAX_CALL_DEPTH`; a VM

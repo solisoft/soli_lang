@@ -333,7 +333,7 @@ fn the_depth_limit_reads_the_same() {
 fn the_native_fixtures_agree_across_engines() {
     /// Written after the tree-walker was removed, so without its answer:
     /// `native_kernels_test` compares them with the bytecode.
-    const WRITTEN_SINCE: [&str; 3] = ["arrays.sl", "loops.sl", "methods.sl"];
+    const WRITTEN_SINCE: [&str; 4] = ["arrays.sl", "loops.sl", "methods.sl", "statics.sl"];
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/_native");
     for entry in std::fs::read_dir(&dir).expect("fixtures").flatten() {
         let path = entry.path();

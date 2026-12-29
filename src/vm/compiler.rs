@@ -610,17 +610,18 @@ impl Compiler {
 
     /// `compile_with_globals_from` for an app file loaded on the VM: `consts`
     /// names the globals that are constants, and gets the ones the file
-    /// declares.
+    /// declares. `kernels` are those of this same `program`.
     pub fn compile_app_file<I: IntoIterator<Item = String>>(
         program: &Program,
         globals: I,
         consts: Rc<RefCell<HashSet<String>>>,
         source_path: Option<Arc<std::path::PathBuf>>,
+        kernels: Option<crate::native::KernelSet>,
     ) -> CompileResult<CompiledModule> {
         let mut compiler = Compiler::new(FunctionType::Script, String::new());
         compiler.known_globals.borrow_mut().extend(globals);
         compiler.program_consts = consts;
-        Self::compile_script(compiler, program, source_path, None)
+        Self::compile_script(compiler, program, source_path, kernels)
     }
 
     fn compile_full<I: IntoIterator<Item = String>>(
