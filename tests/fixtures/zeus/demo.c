@@ -31,7 +31,8 @@ const char *zeus_manifest(void) {
          "{\"name\":\"zero\",\"params\":[{\"name\":\"data\",\"type\":\"Byte[]\",\"writes\":true},{\"name\":\"with\",\"type\":\"Byte\"}],\"returns\":\"Byte\",\"effects\":[]},"
          "{\"name\":\"same\",\"params\":[{\"name\":\"a\",\"type\":\"Int[]\",\"writes\":true},{\"name\":\"b\",\"type\":\"Int[]\",\"writes\":false}],\"returns\":\"Int\",\"effects\":[]},"
          "{\"name\":\"answer\",\"params\":[],\"returns\":\"Int\",\"effects\":[]},"
-         "{\"name\":\"garbled\",\"params\":[],\"returns\":\"String\",\"effects\":[]}"
+         "{\"name\":\"garbled\",\"params\":[],\"returns\":\"String\",\"effects\":[]},"
+         "{\"name\":\"nine\",\"params\":[{\"name\":\"out\",\"type\":\"Float[]\",\"writes\":true},{\"name\":\"n1\",\"type\":\"Int\"},{\"name\":\"n2\",\"type\":\"Int\"},{\"name\":\"n3\",\"type\":\"Int\"},{\"name\":\"n4\",\"type\":\"Int\"},{\"name\":\"n5\",\"type\":\"Int\"},{\"name\":\"n6\",\"type\":\"Int\"},{\"name\":\"n7\",\"type\":\"Int\"},{\"name\":\"n8\",\"type\":\"Int\"}],\"returns\":null,\"effects\":[]}"
          "]}";
 }
 
@@ -90,6 +91,9 @@ int32_t zeus_call(int32_t index, const ZSlot *a, ZSlot *r) {
     return 0;
   case 9:
     return text(r, "\xff\xfe", 2);
+  case 10:
+    for (int64_t i = 0; i < 8; i++) ((double *)a[0].v.p)[i] = a[i + 1].v.i + 0.5;
+    return 0;
   }
   return 1;
 }
