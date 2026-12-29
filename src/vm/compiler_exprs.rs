@@ -6,6 +6,7 @@ use crate::ast::expr::{Argument, BinaryOp, ExprKind, InterpolatedPart, UnaryOp};
 use crate::ast::stmt::StmtKind;
 use crate::ast::{Expr, Stmt};
 use crate::error::CompileError;
+use crate::interpreter::small_map::SharedKeys;
 
 use super::chunk::Constant;
 use super::compiler::{CompileResult, Compiler, FunctionType, VariableAccess};
@@ -1462,7 +1463,10 @@ impl Compiler {
         if let Some(keys) = literal_keys.filter(|keys| {
             keys.iter().collect::<std::collections::HashSet<_>>().len() == keys.len()
         }) {
-            let keys_idx = self.add_constant(Constant::HashKeys(std::sync::Arc::new(keys)));
+            let keys_idx = self.add_constant(match SharedKeys::of(&keys) {
+                Some(shared) => Constant::SharedKeys(shared),
+                None => Constant::HashKeys(std::sync::Arc::new(keys)),
+            });
             for (_, value) in pairs {
                 self.compile_expr(value)?;
             }

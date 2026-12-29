@@ -740,7 +740,7 @@ impl Vm {
             Value::Instance(inst) => inst,
             Value::Hash(hash) => {
                 hash.borrow_mut()
-                    .set_str(name, clone_scalar_fast(&self.stack[val_idx]));
+                    .set_const(name, clone_scalar_fast(&self.stack[val_idx]));
                 return true;
             }
             _ => return false,
@@ -4011,7 +4011,7 @@ impl Vm {
                     match receiver {
                         Value::Hash(hash) => {
                             // A miss appends the pool's key, not a copy of it.
-                            hash.borrow_mut().set_str(key_str, value.clone());
+                            hash.borrow_mut().set_const(key_str, value.clone());
                             // Same rule as `Op::SetIndex`: the expression's value
                             // is the assigned value, not null.
                             self.push(value);
@@ -4163,7 +4163,7 @@ impl Vm {
                     match &self.stack[base + slot as usize] {
                         Value::Hash(hash) => {
                             // A miss appends the pool's key, not a copy of it.
-                            hash.borrow_mut().set_str(key_str, value.clone());
+                            hash.borrow_mut().set_const(key_str, value.clone());
                         }
                         other => {
                             let other = other.clone();
@@ -4325,7 +4325,7 @@ impl Vm {
                     match self.globals.get(global_name) {
                         Some(Value::Hash(hash)) => {
                             // A miss appends the pool's key, not a copy of it.
-                            hash.borrow_mut().set_str(key_str, value.clone());
+                            hash.borrow_mut().set_const(key_str, value.clone());
                         }
                         Some(other) => {
                             let other = other.clone();
@@ -4580,20 +4580,19 @@ impl Vm {
                 }
                 Op::HashWithKeys(keys_idx, n) => {
                     let n = n as usize;
-                    // Borrow the precomputed keys from the constant pool.
-                    let keys: *const Vec<HashKey> = {
-                        let frame = self.frames.last().unwrap();
-                        match &frame.closure.proto.chunk.constants[keys_idx as usize] {
-                            Constant::HashKeys(ks) => &**ks as *const _,
-                            _ => unreachable!("HashWithKeys must reference HashKeys constant"),
-                        }
-                    };
-                    // SAFETY: constants live for the whole frame execution.
-                    let keys: &Vec<HashKey> = unsafe { &*keys };
                     let base = self.stack.len() - n;
+                    let frame = self.frames.last().unwrap();
                     // The compiler emits this op only for distinct literal
                     // keys, so the entries go in without a duplicate search.
-                    let map = HashPairs::from_distinct(keys, self.stack.drain(base..));
+                    let map = match &frame.closure.proto.chunk.constants[keys_idx as usize] {
+                        Constant::SharedKeys(keys) => {
+                            HashPairs::from_shared(*keys, self.stack.drain(base..))
+                        }
+                        Constant::HashKeys(keys) => {
+                            HashPairs::from_distinct(keys, self.stack.drain(base..))
+                        }
+                        _ => unreachable!("HashWithKeys must reference a list of keys"),
+                    };
                     self.stack.push(Value::Hash(Rc::new(RefCell::new(map))));
                 }
                 Op::LiteralArray(list_idx) => self.op_literal_array(list_idx),
@@ -4889,7 +4888,7 @@ impl Vm {
                             // owned name, receiver clone or span.
                             // SAFETY: the constant outlives the arm.
                             let name = unsafe { &*self.string_constant_key(idx) };
-                            hash.borrow_mut().set_str(name, value.clone());
+                            hash.borrow_mut().set_const(name, value.clone());
                             true
                         } else if let Value::Instance(inst) = object {
                             if Self::has_checked_writes(&inst.borrow().class) {
@@ -7617,7 +7616,7 @@ fn constant_to_value(constant: &Constant) -> Value {
             // A bare function proto becomes a closure with no upvalues
             Value::VmClosure(Rc::new(VmClosure::new(proto.clone(), Vec::new())))
         }
-        Constant::HashKeys(_) => {
+        Constant::HashKeys(_) | Constant::SharedKeys(_) => {
             // Never loaded as a Value — only consumed by Op::HashWithKeys.
             unreachable!("HashKeys constant should not be loaded as a Value")
         }
