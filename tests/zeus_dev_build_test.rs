@@ -1,7 +1,7 @@
 //! Under `soli serve --dev`, `Zeus.load` compiles `native/NAME.zs` and follows
 //! its edits; without `--dev` it never runs a compiler. The `zeus` here is a
 //! script: it builds `tests/fixtures/zeus/demo.c`, whose `answer` is the number
-//! in the source.
+//! in the source, or in `number.zs` when it says `imported`.
 #![cfg(unix)]
 
 use std::path::Path;
@@ -20,6 +20,10 @@ if [ -z "$number" ]; then
   echo "error: there is no answer" >&2
   echo "  --> $2:1:1" >&2
   exit 1
+fi
+if [ "$number" = imported ]; then
+  number=$(cat native/number.zs)
+  echo '{"sources": ["demo.zs", "number.zs"]}' > "$(dirname "$5")/demo.json"
 fi
 exec cc -shared -fPIC "-DANSWER=$number" -o "$5" ""#,
     env!("CARGO_MANIFEST_DIR"),
@@ -169,6 +173,19 @@ fn a_source_is_compiled_when_loaded_and_again_when_edited() -> Res {
     until("the class holds the new library", || {
         Ok(get(&server, "/held")? == (200, "held 8".to_string()))
     })?;
+
+    // So is an edit of a file that the source imports.
+    write(root, "native/number.zs", "9")?;
+    write(root, "native/demo.zs", "answer imported\n")?;
+    assert_eq!(get(&server, "/now")?, (200, "now 9".to_string()));
+    write(root, "native/number.zs", "10")?;
+    assert_eq!(get(&server, "/now")?, (200, "now 10".to_string()));
+    until("the class holds the library of the new import", || {
+        Ok(get(&server, "/held")? == (200, "held 10".to_string()))
+    })?;
+    write(root, "native/demo.zs", "answer 11\n")?;
+    std::fs::remove_file(root.join("native/number.zs"))?;
+    assert_eq!(get(&server, "/now")?, (200, "now 11".to_string()));
 
     // Only the last build is kept, and nothing is written beside the source.
     let suffix = std::env::consts::DLL_SUFFIX;

@@ -25,7 +25,7 @@ print(out)</code></pre>
     </section>
     <section>
         <h2 id="in-development" class="text-2xl font-bold text-white mb-6 scroll-mt-24">In development</h2>
-        <p class="text-gray-400 mb-4 leading-relaxed">Under <code class="text-amber-400">soli serve --dev</code>, <code class="text-amber-400">Zeus.load("stats")</code> compiles <code class="text-amber-400">native/stats.zs</code> when it first needs it, and again when the file has changed. Edit the source, reload the page, and the new version answers. A mistake in the source raises an error with the message of the compiler and its place in the file.</p>
+        <p class="text-gray-400 mb-4 leading-relaxed">Under <code class="text-amber-400">soli serve --dev</code>, <code class="text-amber-400">Zeus.load("stats")</code> compiles <code class="text-amber-400">native/stats.zs</code> when it first needs it, and again when that file, or one that it imports, has changed. Edit the source, reload the page, and the new version answers. A mistake in the source raises an error with the message of the compiler and its place in the file.</p>
         <p class="text-gray-400 mb-4 leading-relaxed">This needs <code class="text-amber-400">zeus</code> on the <code class="text-amber-400">PATH</code>, and <code class="text-amber-400">clang</code>, which Zeus calls. Without <code class="text-amber-400">zeus</code>, Soli uses the library that is in <code class="text-amber-400">native/</code> and says so in the log.</p>
         <p class="text-gray-400 mb-4 leading-relaxed">The result goes to <code class="text-amber-400">tmp/zeus</code>. The library in <code class="text-amber-400">native/</code> is neither used nor changed. A name given as a path is never compiled.</p>
     </section>
@@ -48,12 +48,14 @@ print(out)</code></pre>
             <tbody>
                 <tr class="border-b border-white/5"><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">Int</code></td><td class="py-3 px-4 text-gray-400">an int</td><td class="py-3 px-4 text-gray-400">an int</td></tr>
                 <tr class="border-b border-white/5"><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">Float</code></td><td class="py-3 px-4 text-gray-400">a float or an int</td><td class="py-3 px-4 text-gray-400">a float</td></tr>
+                <tr class="border-b border-white/5"><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">Float32</code></td><td class="py-3 px-4 text-gray-400">the same, rounded to 32 bits</td><td class="py-3 px-4 text-gray-400">a float</td></tr>
                 <tr class="border-b border-white/5"><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">Bool</code></td><td class="py-3 px-4 text-gray-400">a bool</td><td class="py-3 px-4 text-gray-400">a bool</td></tr>
                 <tr class="border-b border-white/5"><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">Byte</code></td><td class="py-3 px-4 text-gray-400">an int from 0 to 255</td><td class="py-3 px-4 text-gray-400">an int</td></tr>
                 <tr class="border-b border-white/5"><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">String</code></td><td class="py-3 px-4 text-gray-400">a string</td><td class="py-3 px-4 text-gray-400">a string</td></tr>
-                <tr class="border-b border-white/5"><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">Int[]</code>, <code class="text-amber-400">Float[]</code>, <code class="text-amber-400">Bool[]</code></td><td class="py-3 px-4 text-gray-400">an array</td><td class="py-3 px-4 text-gray-400">not possible</td></tr>
-                <tr class="border-b border-white/5"><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">Byte[]</code></td><td class="py-3 px-4 text-gray-400">an array, or a string or <code class="text-amber-400">Bytes</code> that the function only reads</td><td class="py-3 px-4 text-gray-400">not possible</td></tr>
+                <tr class="border-b border-white/5"><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">Int[]</code>, <code class="text-amber-400">Float[]</code>, <code class="text-amber-400">Float32[]</code>, <code class="text-amber-400">Bool[]</code></td><td class="py-3 px-4 text-gray-400">an array</td><td class="py-3 px-4 text-gray-400">an array</td></tr>
+                <tr class="border-b border-white/5"><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">Byte[]</code></td><td class="py-3 px-4 text-gray-400">an array, or a string or <code class="text-amber-400">Bytes</code> that the function only reads</td><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">Bytes</code></td></tr>
             </tbody></table></div>
+        <p class="text-gray-400 mb-4 leading-relaxed">An array that a function returns is a new one, even when it returns one of its arguments.</p>
         <p class="text-gray-400 mb-4 leading-relaxed">A wrong argument raises an error that names it: <code class="text-amber-400">Stats.summary: `xs[1]` must be a Float, got string</code>.</p>
     </section>
     <section>

@@ -77,8 +77,9 @@ mod host {
 
     use super::*;
 
-    /// The version of `zeus_call` and of the manifest this file speaks.
-    const ABI: i64 = 1;
+    /// The versions of `zeus_call` and of the manifest this file speaks. The
+    /// second one adds arrays as results.
+    const ABI: std::ops::RangeInclusive<i64> = 1..=2;
 
     /// One argument or result: a number, or an address and a length.
     #[repr(C)]
@@ -96,6 +97,7 @@ mod host {
     enum Scalar {
         Int,
         Float,
+        Float32,
         Bool,
         Byte,
     }
@@ -185,17 +187,19 @@ mod host {
     /// It goes to `tmp/zeus`, away from the `native/lib{name}.so` that is
     /// deployed, under a name made from what it is built from: `dlopen` gives
     /// back the library it has for a name it knows, whatever the file holds.
+    /// The files that the source imports count too. The compiler lists them, and
+    /// `{name}.sources` keeps the list of the last build.
     fn build(name: &str) -> Result<Option<PathBuf>, String> {
         /// One compilation at a time: the workers often ask together.
         static BUILDING: Mutex<()> = Mutex::new(());
 
         let shown = format!("native/{name}.zs");
         let source = super::super::file::resolve_readable_path(&shown, "Zeus.load")?;
-        let text = match std::fs::read(&source) {
-            Ok(text) => text,
+        match std::fs::File::open(&source) {
+            Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(format!("Zeus.load() cannot read {shown}: {e}")),
-        };
+        }
         let suffix = std::env::consts::DLL_SUFFIX;
         let Some(zeus) = compiler() else {
             let library = source.with_file_name(format!("lib{name}{suffix}"));
@@ -214,8 +218,6 @@ mod host {
             });
             return Ok(None);
         };
-        let mut hasher = std::hash::DefaultHasher::new();
-        (&text, &zeus, stamp(&zeus)).hash(&mut hasher);
 
         let failed = |what: &str, e: std::io::Error| format!("Zeus.load({name}): {what}: {e}");
         // `native/stats.zs` of this folder, which is `.` for a relative path.
@@ -226,9 +228,24 @@ mod host {
         let root = std::fs::canonicalize(root.unwrap_or(Path::new(".")))
             .map_err(|e| failed("the application's folder", e))?;
         let folder = root.join("tmp/zeus");
-        let built = folder.join(format!("lib{name}-{:016x}{suffix}", hasher.finish()));
+        let listed = folder.join(format!("{name}.sources"));
 
         let _one = BUILDING.lock().unwrap_or_else(PoisonError::into_inner);
+        let native = root.join("native");
+        let mut sources = match std::fs::read_to_string(&listed) {
+            Ok(list) => list.lines().map(str::to_string).collect(),
+            Err(_) => vec![format!("{name}.zs")],
+        };
+        let target = |sources: &[String]| {
+            let mut hasher = std::hash::DefaultHasher::new();
+            (&zeus, stamp(&zeus)).hash(&mut hasher);
+            for file in sources {
+                // ignored: the compiler says what is wrong with a missing file.
+                (file, std::fs::read(native.join(file)).ok()).hash(&mut hasher);
+            }
+            folder.join(format!("lib{name}-{:016x}{suffix}", hasher.finish()))
+        };
+        let mut built = target(&sources);
         if built.exists() {
             return Ok(Some(built));
         }
@@ -237,24 +254,47 @@ mod host {
             .and_then(|()| tempfile::tempdir_in(&folder))
             .map_err(|e| failed("cannot write to tmp/zeus", e))?;
         let out = scratch.path().join("built");
-        let done = std::process::Command::new(&zeus)
-            .args(["build", &shown, "--lib", "-o"])
-            .arg(&out)
-            .current_dir(&root)
-            .stdin(std::process::Stdio::null())
-            .output()
-            .map_err(|e| failed("cannot run zeus", e))?;
-        if !done.status.success() {
-            let why = String::from_utf8_lossy(&done.stderr);
-            return Err(format!(
-                "Zeus.load(): {shown} does not compile\n\n{}",
-                why.trim_end()
-            ));
+        loop {
+            let done = std::process::Command::new(&zeus)
+                .args(["build", &shown, "--lib", "-o"])
+                .arg(&out)
+                .current_dir(&root)
+                .stdin(std::process::Stdio::null())
+                .output()
+                .map_err(|e| failed("cannot run zeus", e))?;
+            if !done.status.success() {
+                let why = String::from_utf8_lossy(&done.stderr);
+                return Err(format!(
+                    "Zeus.load(): {shown} does not compile\n\n{}",
+                    why.trim_end()
+                ));
+            }
+            let used = sources_of(&scratch.path().join(format!("{name}.json")))
+                .unwrap_or_else(|| vec![format!("{name}.zs")]);
+            if used == sources {
+                break;
+            }
+            // The name was made from other files than these, which may have
+            // changed since the compiler read them: once more, with the list.
+            sources = used;
+            built = target(&sources);
         }
+        std::fs::write(&listed, sources.join("\n"))
+            .map_err(|e| failed("cannot keep the list", e))?;
         // Whole or absent, for another server of the same application.
         std::fs::rename(&out, &built).map_err(|e| failed("cannot keep the library", e))?;
         forget_former_builds(&folder, name, &built);
         Ok(Some(built))
+    }
+
+    /// The files that a library was compiled from, seen from the folder of the
+    /// first. The compiler lists them in the manifest that it writes.
+    fn sources_of(manifest: &Path) -> Option<Vec<String>> {
+        // ignored: an older compiler writes no list, and imports are not followed.
+        let manifest = std::fs::read(manifest).ok()?;
+        let json: Json = serde_json::from_slice(&manifest).ok()?;
+        let files = json["sources"].as_array()?.iter();
+        files.map(|f| f.as_str().map(str::to_string)).collect()
     }
 
     /// `zeus`, as the shell would find it.
@@ -372,10 +412,12 @@ mod host {
         let json: Json =
             serde_json::from_str(manifest).map_err(|e| format!("its manifest is not JSON: {e}"))?;
         let abi = json["abi"].as_i64().unwrap_or(0);
-        if abi != ABI {
+        if !ABI.contains(&abi) {
             return Err(format!(
                 "it was built for version {abi} of the calling convention, and this Soli uses \
-                 version {ABI}: update the older of the two"
+                 versions {} to {}: update the older of the two",
+                ABI.start(),
+                ABI.end()
             ));
         }
         let word = |v: &Json, what: &str| {
@@ -411,6 +453,7 @@ mod host {
         let scalar = |name: &str| match name {
             "Int" => Some(Scalar::Int),
             "Float" => Some(Scalar::Float),
+            "Float32" => Some(Scalar::Float32),
             "Bool" => Some(Scalar::Bool),
             "Byte" => Some(Scalar::Byte),
             _ => None,
@@ -452,6 +495,7 @@ mod host {
     enum Buffer<'a> {
         Int(Vec<i64>),
         Float(Vec<f64>),
+        Float32(Vec<f32>),
         /// Borrowed for a string that the function only reads.
         Byte(Cow<'a, [u8]>),
     }
@@ -461,6 +505,7 @@ mod host {
             let (p, len) = match self {
                 Buffer::Int(v) => (v.as_mut_ptr() as u64, v.len()),
                 Buffer::Float(v) => (v.as_mut_ptr() as u64, v.len()),
+                Buffer::Float32(v) => (v.as_mut_ptr() as u64, v.len()),
                 Buffer::Byte(Cow::Borrowed(v)) => (v.as_ptr() as u64, v.len()),
                 Buffer::Byte(Cow::Owned(v)) => (v.as_mut_ptr() as u64, v.len()),
             };
@@ -532,20 +577,70 @@ mod host {
         }
         Ok(match f.returns {
             None => Value::Null,
-            Some(Type::Scalar(Scalar::Float)) => Value::Float(f64::from_bits(result.bits)),
+            // A `Float32` crosses as a `Float`.
+            Some(Type::Scalar(Scalar::Float | Scalar::Float32)) => {
+                Value::Float(f64::from_bits(result.bits))
+            }
             Some(Type::Scalar(Scalar::Bool)) => Value::Bool(result.bits != 0),
             Some(Type::Scalar(_)) => Value::Int(result.bits as i64),
-            Some(_) => {
-                let p = result.bits as *mut u8;
-                // SAFETY: the library allocated `len` bytes there for this
-                // caller, who releases them once, after the copy.
-                let bytes = unsafe { std::slice::from_raw_parts(p, result.len as usize) }.to_vec();
-                unsafe { (library.free)(p.cast()) };
-                let s = String::from_utf8(bytes)
-                    .map_err(|_| "it returned a String that is not valid UTF-8".to_string())?;
-                Value::String(s.into())
-            }
+            // SAFETY: the manifest says what the items of the result are.
+            Some(ty) => unsafe {
+                match ty {
+                    Type::Array {
+                        of: Scalar::Int, ..
+                    } => received(library, result, |v: &[i64]| list(v, |x| Value::Int(*x))),
+                    Type::Array {
+                        of: Scalar::Float, ..
+                    } => received(library, result, |v: &[f64]| list(v, |x| Value::Float(*x))),
+                    Type::Array {
+                        of: Scalar::Float32,
+                        ..
+                    } => received(library, result, |v: &[f32]| {
+                        list(v, |x| Value::Float(f64::from(*x)))
+                    }),
+                    Type::Array {
+                        of: Scalar::Bool, ..
+                    } => received(library, result, |v: &[u8]| {
+                        list(v, |x| Value::Bool(*x != 0))
+                    }),
+                    Type::Array {
+                        of: Scalar::Byte, ..
+                    } => received(library, result, soli_stdlib::bytes::from_slice)?,
+                    Type::String | Type::Scalar(_) => {
+                        let bytes = received(library, result, |v: &[u8]| v.to_vec());
+                        let s = String::from_utf8(bytes).map_err(|_| {
+                            "it returned a String that is not valid UTF-8".to_string()
+                        })?;
+                        Value::String(s.into())
+                    }
+                }
+            },
         })
+    }
+
+    /// Reads what the library allocated for this caller, then releases it.
+    ///
+    /// # Safety
+    /// `result` is the address and the length of an array of `T` that a call to
+    /// `library` just returned.
+    unsafe fn received<T, R>(library: &Library, result: Slot, read: impl FnOnce(&[T]) -> R) -> R {
+        let p = result.bits as *mut T;
+        // Rust has no slice at a null address, even an empty one.
+        let items = if p.is_null() {
+            &[]
+        } else {
+            std::slice::from_raw_parts(p, result.len as usize)
+        };
+        let value = read(items);
+        (library.free)(p.cast());
+        value
+    }
+
+    fn list<T>(items: &[T], value: impl Fn(&T) -> Value) -> Value {
+        let mut out = Vec::with_capacity(items.len());
+        prefer_huge_pages(out.spare_capacity_mut());
+        out.extend(items.iter().map(value));
+        Value::Array(Rc::new(RefCell::new(out)))
     }
 
     /// The buffer for an array argument. One array given twice is one buffer,
@@ -612,6 +707,12 @@ mod host {
                 _ => None,
             })
             .map(Buffer::Float),
+            Scalar::Float32 => gather(values, |v| match v {
+                Value::Float(x) => Some(*x as f32),
+                Value::Int(n) => Some(*n as f32),
+                _ => None,
+            })
+            .map(Buffer::Float32),
             _ => gather(values, |v| scalar(of, v).map(|b| b as u8))
                 .map(|v| Buffer::Byte(Cow::Owned(v))),
         };
@@ -669,6 +770,10 @@ mod host {
                 Value::Float(o) => *o = *x,
                 o => *o = Value::Float(*x),
             }),
+            Buffer::Float32(v) => out.iter_mut().zip(v).for_each(|(o, x)| match o {
+                Value::Float(o) => *o = f64::from(*x),
+                o => *o = Value::Float(f64::from(*x)),
+            }),
             Buffer::Byte(v) if l.of == Scalar::Bool => {
                 out.iter_mut()
                     .zip(v.iter())
@@ -686,8 +791,9 @@ mod host {
     fn scalar(of: Scalar, v: &Value) -> Option<u64> {
         match (of, v) {
             (Scalar::Int, Value::Int(n)) => Some(*n as u64),
-            (Scalar::Float, Value::Float(x)) => Some(x.to_bits()),
-            (Scalar::Float, Value::Int(n)) => Some((*n as f64).to_bits()),
+            // The library rounds a number that it wants in 32 bits.
+            (Scalar::Float | Scalar::Float32, Value::Float(x)) => Some(x.to_bits()),
+            (Scalar::Float | Scalar::Float32, Value::Int(n)) => Some((*n as f64).to_bits()),
             (Scalar::Bool, Value::Bool(b)) => Some(u64::from(*b)),
             (Scalar::Byte, Value::Int(n)) => u8::try_from(*n).ok().map(u64::from),
             _ => None,
@@ -697,7 +803,7 @@ mod host {
     fn name_of(of: Scalar) -> &'static str {
         match of {
             Scalar::Int => "an Int",
-            Scalar::Float => "a Float",
+            Scalar::Float | Scalar::Float32 => "a Float",
             Scalar::Bool => "a Bool",
             Scalar::Byte => "an Int from 0 to 255",
         }

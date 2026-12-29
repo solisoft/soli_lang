@@ -29,7 +29,7 @@ The library describes its own functions, so there is nothing to declare in Soli.
 
 ## In development
 
-Under `soli serve --dev`, `Zeus.load("stats")` compiles `native/stats.zs` when it first needs it, and again when the file has changed. Edit the source, reload the page, and the new version answers. A mistake in the source raises an error with the message of the compiler and its place in the file.
+Under `soli serve --dev`, `Zeus.load("stats")` compiles `native/stats.zs` when it first needs it, and again when that file, or one that it imports, has changed. Edit the source, reload the page, and the new version answers. A mistake in the source raises an error with the message of the compiler and its place in the file.
 
 This needs `zeus` on the `PATH`, and `clang`, which Zeus calls. Without `zeus`, Soli uses the library that is in `native/` and says so in the log.
 
@@ -56,11 +56,14 @@ After you replace a library, restart the server.
 |---|---|---|
 | `Int` | an int | an int |
 | `Float` | a float or an int | a float |
+| `Float32` | the same, rounded to 32 bits | a float |
 | `Bool` | a bool | a bool |
 | `Byte` | an int from 0 to 255 | an int |
 | `String` | a string | a string |
-| `Int[]`, `Float[]`, `Bool[]` | an array | not possible |
-| `Byte[]` | an array, or a string or `Bytes` that the function only reads | not possible |
+| `Int[]`, `Float[]`, `Float32[]`, `Bool[]` | an array | an array |
+| `Byte[]` | an array, or a string or `Bytes` that the function only reads | `Bytes` |
+
+An array that a function returns is a new one, even when it returns one of its arguments.
 
 A wrong argument raises an error that names it: ``Stats.summary: `xs[1]` must be a Float, got string``.
 
