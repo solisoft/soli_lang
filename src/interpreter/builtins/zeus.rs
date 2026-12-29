@@ -65,6 +65,7 @@ mod host {
 
 #[cfg(unix)]
 mod host {
+    use std::borrow::Cow;
     use std::ffi::{c_char, c_void, CStr, CString};
     use std::hash::{Hash, Hasher};
     use std::os::unix::ffi::OsStrExt;
@@ -448,18 +449,20 @@ mod host {
 
     // ---- a call ------------------------------------------------------------
 
-    enum Buffer {
+    enum Buffer<'a> {
         Int(Vec<i64>),
         Float(Vec<f64>),
-        Byte(Vec<u8>),
+        /// Borrowed for a string that the function only reads.
+        Byte(Cow<'a, [u8]>),
     }
 
-    impl Buffer {
+    impl Buffer<'_> {
         fn slot(&mut self) -> Slot {
             let (p, len) = match self {
                 Buffer::Int(v) => (v.as_mut_ptr() as u64, v.len()),
                 Buffer::Float(v) => (v.as_mut_ptr() as u64, v.len()),
-                Buffer::Byte(v) => (v.as_mut_ptr() as u64, v.len()),
+                Buffer::Byte(Cow::Borrowed(v)) => (v.as_ptr() as u64, v.len()),
+                Buffer::Byte(Cow::Owned(v)) => (v.as_mut_ptr() as u64, v.len()),
             };
             Slot {
                 bits: p,
@@ -469,8 +472,9 @@ mod host {
     }
 
     /// A buffer lent to the library, and the array to copy it back to.
-    struct Lent {
-        buffer: Buffer,
+    struct Lent<'a> {
+        slot: Slot,
+        buffer: Buffer<'a>,
         of: Scalar,
         source: Option<Rc<RefCell<Vec<Value>>>>,
         written: bool,
@@ -488,30 +492,29 @@ mod host {
             soli_ctx::render_reads::note_outside();
         }
         let mut lent: Vec<Lent> = Vec::new();
-        // Which buffer each argument uses, for the ones that use one.
-        let mut uses: Vec<Option<usize>> = Vec::with_capacity(args.len());
-        for (p, arg) in f.params.iter().zip(args) {
-            uses.push(match p.ty {
-                Type::Array { of, written } => Some(lend(&mut lent, p, of, written, arg)?),
-                _ => None,
-            });
-        }
-        let mut slots = Vec::with_capacity(args.len());
-        for ((p, arg), used) in f.params.iter().zip(args).zip(&uses) {
-            slots.push(match (p.ty, used) {
-                (_, Some(i)) => lent[*i].buffer.slot(),
+        // On the stack for the calls that are worth making fast.
+        let mut few = [Slot { bits: 0, len: 0 }; 8];
+        let mut many = Vec::new();
+        let slots = match few.get_mut(..args.len()) {
+            Some(slots) => slots,
+            None => {
+                many.resize(args.len(), Slot { bits: 0, len: 0 });
+                &mut many[..]
+            }
+        };
+        for ((p, arg), slot) in f.params.iter().zip(args).zip(slots.iter_mut()) {
+            *slot = match (p.ty, arg) {
+                (Type::Array { of, written }, _) => lend(&mut lent, p, of, written, arg)?,
                 (Type::Scalar(of), _) => Slot {
                     bits: scalar(of, arg).ok_or_else(|| wrong(&p.name, name_of(of), arg))?,
                     len: 0,
                 },
-                _ => match arg {
-                    Value::String(s) => Slot {
-                        bits: s.as_ptr() as u64,
-                        len: s.len() as i64,
-                    },
-                    _ => return Err(wrong(&p.name, "a String", arg)),
+                (Type::String, Value::String(s)) => Slot {
+                    bits: s.as_ptr() as u64,
+                    len: s.len() as i64,
                 },
-            });
+                (Type::String, _) => return Err(wrong(&p.name, "a String", arg)),
+            };
         }
         let mut result = Slot { bits: 0, len: 0 };
         // SAFETY: the manifest inside the library gives the type of each slot,
@@ -547,30 +550,30 @@ mod host {
 
     /// The buffer for an array argument. One array given twice is one buffer,
     /// so the function sees them as the same array, as Zeus code would.
-    fn lend(
-        lent: &mut Vec<Lent>,
+    fn lend<'a>(
+        lent: &mut Vec<Lent<'a>>,
         p: &Param,
         of: Scalar,
         written: bool,
-        arg: &Value,
-    ) -> Result<usize, String> {
+        arg: &'a Value,
+    ) -> Result<Slot, String> {
         let wanted = || format!("an array of {}", name_of(of).trim_start_matches("a "));
-        let (buffer, source) = match arg {
+        let (mut buffer, source) = match arg {
             Value::Array(array) => {
                 let same = |l: &Lent| {
                     l.of == of && l.source.as_ref().is_some_and(|s| Rc::ptr_eq(s, array))
                 };
                 if let Some(i) = lent.iter().position(same) {
                     lent[i].written |= written;
-                    return Ok(i);
+                    return Ok(lent[i].slot);
                 }
                 (flatten(&array.borrow(), p, of)?, Some(array.clone()))
             }
             // Binary data and text are bytes already, but cannot be changed.
             _ if of == Scalar::Byte => {
                 let bytes = match arg {
-                    Value::String(s) => Some(s.as_bytes().to_vec()),
-                    _ => soli_stdlib::bytes::contents(arg),
+                    Value::String(s) => Some(Cow::Borrowed(s.as_bytes())),
+                    _ => soli_stdlib::bytes::contents(arg).map(Cow::Owned),
                 };
                 let bytes = bytes.ok_or_else(|| wrong(&p.name, &wanted(), arg))?;
                 if written {
@@ -584,48 +587,96 @@ mod host {
             }
             _ => return Err(wrong(&p.name, &wanted(), arg)),
         };
+        // Moving the buffer into the list moves its descriptor, not its items.
+        let slot = buffer.slot();
         lent.push(Lent {
+            slot,
             buffer,
             of,
             source,
             written,
         });
-        Ok(lent.len() - 1)
+        Ok(slot)
     }
 
-    fn flatten(values: &[Value], p: &Param, of: Scalar) -> Result<Buffer, String> {
-        let read = |(i, v): (usize, &Value)| {
-            scalar(of, v).ok_or_else(|| wrong(&format!("{}[{i}]", p.name), name_of(of), v))
+    fn flatten(values: &[Value], p: &Param, of: Scalar) -> Result<Buffer<'static>, String> {
+        let flat = match of {
+            Scalar::Int => gather(values, |v| match v {
+                Value::Int(n) => Some(*n),
+                _ => None,
+            })
+            .map(Buffer::Int),
+            Scalar::Float => gather(values, |v| match v {
+                Value::Float(x) => Some(*x),
+                Value::Int(n) => Some(*n as f64),
+                _ => None,
+            })
+            .map(Buffer::Float),
+            _ => gather(values, |v| scalar(of, v).map(|b| b as u8))
+                .map(|v| Buffer::Byte(Cow::Owned(v))),
         };
-        let bits = values.iter().enumerate().map(read);
-        Ok(match of {
-            Scalar::Int => Buffer::Int(
-                bits.map(|b| b.map(|b| b as i64))
-                    .collect::<Result<_, _>>()?,
-            ),
-            Scalar::Float => Buffer::Float(
-                bits.map(|b| b.map(f64::from_bits))
-                    .collect::<Result<_, _>>()?,
-            ),
-            _ => Buffer::Byte(bits.map(|b| b.map(|b| b as u8)).collect::<Result<_, _>>()?),
-        })
+        flat.map_err(|i| wrong(&format!("{}[{i}]", p.name), name_of(of), &values[i]))
+    }
+
+    /// The items side by side, or the index of the first one `read` refuses.
+    fn gather<T: Default>(
+        values: &[Value],
+        read: impl Fn(&Value) -> Option<T>,
+    ) -> Result<Vec<T>, usize> {
+        let mut flat: Vec<T> = Vec::with_capacity(values.len());
+        prefer_huge_pages(flat.spare_capacity_mut());
+        let mut refused = None;
+        flat.extend(values.iter().enumerate().map(|(i, v)| {
+            read(v).unwrap_or_else(|| {
+                refused.get_or_insert(i);
+                T::default()
+            })
+        }));
+        refused.map_or(Ok(flat), Err)
+    }
+
+    /// New memory comes from the system one page at a time, on the first write
+    /// to each. For five million numbers in pages of 4 KB, that takes four times
+    /// as long as copying them.
+    fn prefer_huge_pages<T>(memory: &mut [std::mem::MaybeUninit<T>]) {
+        #[cfg(target_os = "linux")]
+        {
+            const HUGE: usize = 2 << 20;
+            let start = (memory.as_ptr() as usize).next_multiple_of(HUGE);
+            let end = memory.as_ptr_range().end as usize / HUGE * HUGE;
+            if end > start {
+                // SAFETY: whole pages inside a buffer this function was lent,
+                // and the advice leaves their contents alone.
+                // ignored: it is a wish, and the memory is as good without it.
+                let _ = unsafe {
+                    libc::madvise(start as *mut c_void, end - start, libc::MADV_HUGEPAGE)
+                };
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = memory;
     }
 
     fn copy_back(l: &Lent, out: &mut [Value]) {
+        // An item keeps its type nearly always. Then only the number is
+        // written: replacing the whole value would first drop the former one.
         match &l.buffer {
-            Buffer::Int(v) => out.iter_mut().zip(v).for_each(|(o, x)| *o = Value::Int(*x)),
-            Buffer::Float(v) => out
-                .iter_mut()
-                .zip(v)
-                .for_each(|(o, x)| *o = Value::Float(*x)),
+            Buffer::Int(v) => out.iter_mut().zip(v).for_each(|(o, x)| match o {
+                Value::Int(o) => *o = *x,
+                o => *o = Value::Int(*x),
+            }),
+            Buffer::Float(v) => out.iter_mut().zip(v).for_each(|(o, x)| match o {
+                Value::Float(o) => *o = *x,
+                o => *o = Value::Float(*x),
+            }),
             Buffer::Byte(v) if l.of == Scalar::Bool => {
                 out.iter_mut()
-                    .zip(v)
+                    .zip(v.iter())
                     .for_each(|(o, x)| *o = Value::Bool(*x != 0));
             }
             Buffer::Byte(v) => {
                 out.iter_mut()
-                    .zip(v)
+                    .zip(v.iter())
                     .for_each(|(o, x)| *o = Value::Int(i64::from(*x)));
             }
         }

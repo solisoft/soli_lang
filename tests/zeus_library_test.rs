@@ -82,6 +82,47 @@ print(Zeus.load("native/libdemo.so").answer)
     Ok(())
 }
 
+/// Large enough for whole pages of 2 MB, with a value of the wrong type at the
+/// very end; and more arguments than fit on the stack.
+#[test]
+fn large_arrays_and_long_lists_of_arguments_cross() -> Res {
+    let dir = tempfile::tempdir()?;
+    if !library(dir.path(), "demo", &[])? {
+        return Ok(());
+    }
+    let (out, err) = run(
+        dir.path(),
+        r##"
+demo = Zeus.load("demo")
+xs = []
+for i in 0...700000
+  xs.push(i)
+end
+demo.scale(xs, 3)
+print(xs.length, xs[0], xs[1], xs[349999], xs[699999])
+print(demo.sum(xs))
+print(demo.total("a" * 5000000))
+xs.push("end")
+try
+  demo.sum(xs)
+catch e
+  print("caught: #{e}")
+end
+out = [0, 0, 0, 0, 0, 0, 0, 0]
+demo.nine(out, 1, 2, 3, 4, 5, 6, 7, 8)
+print(out)
+"##,
+    )?;
+    assert_eq!(err, "");
+    assert_eq!(
+        out,
+        "700000 0 3 1049997 2099997\n734998950000\n485000000\n\
+         caught: Demo.sum: `xs[700000]` must be a Float, got string at 13:3\n\
+         [1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5]\n"
+    );
+    Ok(())
+}
+
 #[test]
 fn a_failure_in_the_library_is_an_error_in_soli() -> Res {
     let dir = tempfile::tempdir()?;
