@@ -201,7 +201,7 @@ impl Lane {
     pub(super) fn wait(
         &self,
         has_room: bool,
-        ready: Option<&Receiver<u64>>,
+        ready: Option<&Receiver<super::coroutine::Woken>>,
         idle: Option<Duration>,
     ) -> Work {
         self.has_room.store(has_room, Ordering::Relaxed);

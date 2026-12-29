@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+A server with many workers answers its slowest database pages sooner, and `soli serve` gives back the memory that a burst of requests took.
+
+### Performance
+
+- **Database pages wait less on a server with many workers.** Each worker ran up to 32 requests at once, which only made the queue of a fast database longer. While the waits are under 1 ms, the workers now share 64. With 16 HTTP workers on 16 processors, the slowest 1% of a page that reads 50 rows takes 1.7 ms instead of 2.8, for about as many requests per second (282,000 against 285,000). An action that calls a slow API still leaves its worker to up to 31 others. With 2 workers, the default in production, or with `SOLI_WORKER_IO=1`, a worker still runs 32. [Requests per worker](https://soli.solisoft.net/docs/getting-started/configuration#worker-concurrency)
+- **`soli serve` gives back the memory of a burst.** A worker kept the memory of all the requests it had run at once until the server stopped. It now keeps that of 4 after 200 ms without a request, and frees the rest little by little when it never rests. After the same test, a server with 16 workers holds 132 MB instead of 287, and one with 2 workers 59 MB instead of 68. [Keeping memory low](https://soli.solisoft.net/docs/getting-started/configuration#keeping-memory-low)
+
 ## [3.11.5] - 2026-12-29
 
 Code that reads like Ruby and was refused now runs: a value after `next`, a `case` in an output tag, a class constant in a static field. `soli check` accepts a variable assigned in an `if` and read after it, and a view reads the constants of the app. The benchmarks page measures Soli 3.11.3 again, and adds Emery, a language that is translated to Rust.

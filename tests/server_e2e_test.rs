@@ -3287,6 +3287,62 @@ end
     );
 }
 
+/// Twelve workers run five requests each while the waits are short, some 64 in
+/// all. Requests that wait for long do not count: 160 of them wait together,
+/// where 60 at a time would take three times as long.
+#[test]
+fn requests_that_wait_for_long_do_not_queue_behind_a_worker_share() {
+    let dir = tempfile::tempdir().unwrap();
+    let files = &[
+        (
+            "config/routes.sl",
+            r#"get("/ping", "nap#ping")
+get("/nap", "nap#wait")
+"#,
+        ),
+        (
+            "app/controllers/nap_controller.sl",
+            r#"class NapController < Controller
+  def ping(req)
+    return render_text("ok")
+  end
+
+  def wait(req)
+    sleep(0.5)
+    return render_text("rested")
+  end
+end
+"#,
+        ),
+    ];
+    // Four of the 16 are for the WebSockets.
+    let server = serve_app_with_args(dir.path(), files, &[], &["--workers", "16"]);
+    let together = || {
+        let start = std::time::Instant::now();
+        let naps: Vec<_> = (0..160)
+            .map(|_| {
+                let url = server.url("/nap");
+                thread::spawn(move || {
+                    let answer = ureq::get(&url).timeout(Duration::from_secs(10)).call();
+                    body_string(answer.expect("GET /nap"))
+                })
+            })
+            .collect();
+        for nap in naps {
+            assert_eq!(nap.join().unwrap(), "rested");
+        }
+        start.elapsed()
+    };
+
+    // Each worker blocks on the route once before it knows that it waits.
+    together();
+    let elapsed = together();
+    assert!(
+        elapsed < Duration::from_millis(1200),
+        "160 waits of 500 ms on 12 workers took {elapsed:?}"
+    );
+}
+
 /// A component class's methods and `before_render` call the view helpers of
 /// `app/helpers/`, as its view does. On 3.2.0–3.2.3 they ran on the worker's
 /// VM, whose globals hold no helper: `nds_icon(...)` raised "Undefined

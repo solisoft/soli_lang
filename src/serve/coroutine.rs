@@ -30,6 +30,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
+use std::time::{Duration, Instant};
 
 use corosensei::stack::DefaultStack;
 use corosensei::{Coroutine, CoroutineResult, Yielder};
@@ -56,14 +57,84 @@ pub(crate) fn enabled(dev_mode: bool) -> bool {
             .unwrap_or(true)
 }
 
-/// How many requests one worker runs at once, suspended ones included
-/// (`SOLI_WORKER_CONCURRENCY`, default 32).
+/// The most requests one worker runs at once, suspended ones included
+/// (`SOLI_WORKER_CONCURRENCY`, default 32). See [`room`] for when it goes past
+/// its share of [`BRISK`].
 fn concurrency() -> usize {
     crate::platform::env::var("SOLI_WORKER_CONCURRENCY")
         .ok()
         .and_then(|v| v.trim().parse::<usize>().ok())
         .filter(|n| *n > 0)
         .unwrap_or(32)
+}
+
+/// How many requests the workers together run at once while their waits are
+/// short. A database next door answers in a fraction of a millisecond: more
+/// requests in flight only queue there, and each holds a stack and a VM.
+const BRISK: usize = 64;
+
+/// A worker's share of [`BRISK`] is at least this, and an idle one keeps the
+/// stacks and VMs of as many.
+const FEW: usize = 4;
+
+/// A wait that lasts longer is a slow one: the worker has time for others.
+const SLOW_WAIT: Duration = Duration::from_millis(1);
+
+/// A route is slow from this score, see [`learn`].
+const SLOW_ROUTE: u8 = 8;
+
+/// Finished requests between two looks at how many stacks and VMs are of use.
+const WINDOW: u32 = 4096;
+
+/// May a worker take another request?
+#[derive(Debug, PartialEq)]
+pub(crate) enum Room {
+    Yes,
+    /// Not now; when a wait turns slow, unless one ends before.
+    In(Duration),
+    /// Not before a request goes on or finishes.
+    No,
+}
+
+/// Whether a worker with `running` suspended requests takes another. `brisk`
+/// is how long each one on a route not known to be slow has waited so far.
+///
+/// Always below its `share`, never at `max`. In between, the slow ones do not
+/// count: a worker whose requests wait for a slow API takes others up to `max`.
+fn room(running: usize, share: usize, max: usize, brisk: impl Iterator<Item = Duration>) -> Room {
+    if running >= max {
+        return Room::No;
+    }
+    if running < share {
+        return Room::Yes;
+    }
+    let (mut count, mut longest) = (0, Duration::ZERO);
+    for waited in brisk.filter(|waited| *waited < SLOW_WAIT) {
+        count += 1;
+        longest = longest.max(waited);
+    }
+    if count < share {
+        Room::Yes
+    } else {
+        Room::In(SLOW_WAIT - longest)
+    }
+}
+
+/// A route's score after a wait: up for a slow one, down for a short one. It
+/// takes a run of either to change side, so that a hiccup of the database does
+/// not.
+fn learn(score: u8, waited: Duration) -> u8 {
+    if waited >= SLOW_WAIT {
+        (score + 1).min(2 * SLOW_ROUTE - 1)
+    } else {
+        score.saturating_sub(1)
+    }
+}
+
+/// A suspended request can go on.
+pub(crate) struct Woken {
+    id: u64,
+    at: Instant,
 }
 
 type CoYielder = Yielder<(), ()>;
@@ -79,7 +150,7 @@ thread_local! {
     /// Set while a coroutine runs, cleared while it is suspended.
     static CURRENT: Cell<Option<Current>> = const { Cell::new(None) };
     /// Where a waker sends the id of the coroutine to resume.
-    static READY_TX: RefCell<Option<channel::Sender<u64>>> = const { RefCell::new(None) };
+    static READY_TX: RefCell<Option<channel::Sender<Woken>>> = const { RefCell::new(None) };
     /// The worker's global environment, for the request globals.
     static GLOBAL_ENV: RefCell<Option<Rc<RefCell<Environment>>>> = const { RefCell::new(None) };
     /// Open [`NoYield`] sections.
@@ -158,7 +229,7 @@ const MAX_WAITING_ROUTES: usize = 4096;
 struct WakeFlag {
     id: u64,
     woken: AtomicBool,
-    tx: channel::Sender<u64>,
+    tx: channel::Sender<Woken>,
     /// Where the worker sleeps when it reads its own connections.
     lane: Option<Arc<super::worker_io::Lane>>,
 }
@@ -169,7 +240,10 @@ impl Wake for WakeFlag {
     }
     fn wake_by_ref(self: &Arc<Self>) {
         if !self.woken.swap(true, Ordering::AcqRel) {
-            let _ = self.tx.send(self.id);
+            // The wait ends here: a busy worker resumes the request later.
+            let at = Instant::now();
+            // ignored: the worker is gone
+            let _ = self.tx.send(Woken { id: self.id, at });
             if let Some(lane) = &self.lane {
                 lane.ring();
             }
@@ -302,22 +376,37 @@ fn transferable<F>(body: F) -> F {
 }
 
 /// The coroutines of one worker.
+/// A request started and not finished: between two calls of the scheduler, one
+/// that waits.
+struct Running {
+    task: Task,
+    route: u64,
+    /// When the wait began.
+    since: Instant,
+}
+
 pub(crate) struct Scheduler {
     max: usize,
-    /// Routes ([`route_key`]) seen waiting on the network: their requests
-    /// run on a coroutine. Every other request runs directly on the worker,
-    /// as without coroutines, and costs nothing more.
-    waiting_routes: ahash::AHashSet<u64>,
-    ready_rx: channel::Receiver<u64>,
-    tasks: HashMap<u64, Task>,
+    /// This worker's part of [`BRISK`].
+    share: usize,
+    /// Routes ([`route_key`]) seen waiting on the network, with their score
+    /// ([`learn`]): their requests run on a coroutine. Every other request runs
+    /// directly on the worker, as without coroutines, and costs nothing more.
+    waiting_routes: ahash::AHashMap<u64, u8>,
+    ready_rx: channel::Receiver<Woken>,
+    tasks: HashMap<u64, Running>,
     next_id: u64,
     stacks: Vec<DefaultStack>,
     vms: Vec<crate::vm::Vm>,
+    /// The most requests at once in this [`WINDOW`], and how many finished.
+    peak: usize,
+    finished: u32,
 }
 
 impl Scheduler {
-    /// A scheduler for this worker thread; `global_env` is its interpreter's.
-    pub(crate) fn new(global_env: Rc<RefCell<Environment>>) -> Self {
+    /// A scheduler for this worker thread, one of `workers` that share
+    /// [`BRISK`]; `global_env` is its interpreter's.
+    pub(crate) fn new(global_env: Rc<RefCell<Environment>>, workers: usize) -> Self {
         let (ready_tx, ready_rx) = channel::unbounded();
         READY_TX.with(|t| *t.borrow_mut() = Some(ready_tx));
         // Queries of a suspended request must progress while the worker
@@ -326,18 +415,39 @@ impl Scheduler {
         GLOBAL_ENV.with(|g| *g.borrow_mut() = Some(global_env));
         Self {
             max: concurrency(),
-            waiting_routes: ahash::AHashSet::new(),
+            share: (BRISK / workers.max(1)).max(FEW),
+            waiting_routes: ahash::AHashMap::new(),
             ready_rx,
             tasks: HashMap::new(),
             next_id: 1,
             stacks: Vec::new(),
             vms: Vec::new(),
+            peak: 0,
+            finished: 0,
         }
     }
 
     /// Room for another request?
-    pub(crate) fn has_room(&self) -> bool {
-        self.tasks.len() < self.max
+    pub(crate) fn room(&self) -> Room {
+        let running = self.tasks.len();
+        // Past its share, a request that can go on goes first. It also means
+        // that those left are still waiting, whatever ran meanwhile.
+        if running >= self.share && !self.ready_rx.is_empty() {
+            return Room::No;
+        }
+        let brisk = self.tasks.values().filter(|r| !self.is_slow(r.route));
+        room(
+            running,
+            self.share,
+            self.max,
+            brisk.map(|r| r.since.elapsed()),
+        )
+    }
+
+    fn is_slow(&self, route: u64) -> bool {
+        self.waiting_routes
+            .get(&route)
+            .is_some_and(|score| *score >= SLOW_ROUTE)
     }
 
     /// Requests started and not finished.
@@ -345,8 +455,24 @@ impl Scheduler {
         self.tasks.len()
     }
 
+    fn spares(&self) -> usize {
+        self.stacks.len().max(self.vms.len())
+    }
+
+    /// Does an idle worker hold more stacks and VMs than it needs?
+    pub(crate) fn has_spares(&self) -> bool {
+        self.spares() > FEW
+    }
+
+    /// Frees the stacks and VMs past what `requests` at once need.
+    pub(crate) fn trim(&mut self, requests: usize) {
+        let spares = requests.max(FEW).saturating_sub(self.tasks.len());
+        self.stacks.truncate(spares);
+        self.vms.truncate(spares);
+    }
+
     /// Where the wakers send ids: a channel the worker selects on.
-    pub(crate) fn ready(&self) -> &channel::Receiver<u64> {
+    pub(crate) fn ready(&self) -> &channel::Receiver<Woken> {
         &self.ready_rx
     }
 
@@ -360,7 +486,7 @@ impl Scheduler {
         dev_mode: bool,
     ) {
         let key = route_key(&data.method, &data.path);
-        if !self.waiting_routes.contains(&key) {
+        if !self.waiting_routes.contains_key(&key) {
             // A route that has not waited yet runs on the worker itself: a
             // coroutine costs ~100 ns a request, which a route that never
             // waits would pay for nothing. If it does wait, that wait blocks
@@ -373,7 +499,7 @@ impl Scheduler {
                 if self.waiting_routes.len() >= MAX_WAITING_ROUTES {
                     self.waiting_routes.clear();
                 }
-                self.waiting_routes.insert(key);
+                self.waiting_routes.insert(key, 0);
             }
             return;
         }
@@ -424,33 +550,58 @@ impl Scheduler {
             Done { vm: vm.take() }
         };
         let task = Coroutine::with_stack(stack, transferable(body));
-        self.tasks.insert(id, task);
-        self.resume(id, worker_vm);
+        let since = Instant::now();
+        let route = key;
+        self.tasks.insert(id, Running { task, route, since });
+        self.peak = self.peak.max(self.tasks.len());
+        self.run(id);
     }
 
-    /// Resumes coroutine `id`, if it is still waiting. A stale or repeated
+    /// Resumes a woken coroutine, if it is still waiting. A stale or repeated
     /// wake finds it gone or polls a future still pending: harmless.
-    pub(crate) fn resume(&mut self, id: u64, _worker_vm: &mut Option<crate::vm::Vm>) {
-        let Some(task) = self.tasks.get_mut(&id) else {
+    pub(crate) fn resume(&mut self, woken: Woken) {
+        let Some(running) = self.tasks.get(&woken.id) else {
             return;
         };
-        match task.resume(()) {
-            CoroutineResult::Yield(()) => {}
+        // A stale wake is older than the wait: it says nothing of it.
+        if let Some(waited) = woken.at.checked_duration_since(running.since) {
+            if let Some(score) = self.waiting_routes.get_mut(&running.route) {
+                *score = learn(*score, waited);
+            }
+        }
+        self.run(woken.id);
+    }
+
+    /// Runs coroutine `id` until it finishes or waits.
+    fn run(&mut self, id: u64) {
+        let Some(running) = self.tasks.get_mut(&id) else {
+            return;
+        };
+        match running.task.resume(()) {
+            CoroutineResult::Yield(()) => running.since = Instant::now(),
             CoroutineResult::Return(done) => {
-                let task = self.tasks.remove(&id).expect("task present");
-                self.stacks.push(task.into_stack());
+                let running = self.tasks.remove(&id).expect("task present");
+                self.stacks.push(running.task.into_stack());
                 if let Some(mut vm) = done.vm {
                     vm.reset();
                     self.vms.push(vm);
+                }
+                self.finished += 1;
+                if self.finished == WINDOW {
+                    // One less each time: bursts that come back find theirs.
+                    let held = self.tasks.len() + self.spares();
+                    self.trim(self.peak.max(held.saturating_sub(1)));
+                    self.peak = self.tasks.len();
+                    self.finished = 0;
                 }
             }
         }
     }
 
     /// Resumes every coroutine whose wait is over.
-    pub(crate) fn resume_ready(&mut self, worker_vm: &mut Option<crate::vm::Vm>) {
-        while let Ok(id) = self.ready_rx.try_recv() {
-            self.resume(id, worker_vm);
+    pub(crate) fn resume_ready(&mut self) {
+        while let Ok(woken) = self.ready_rx.try_recv() {
+            self.resume(woken);
         }
     }
 }
@@ -460,8 +611,8 @@ impl Drop for Scheduler {
         // A suspended coroutine is dropped by unwinding its stack with a
         // panic that the request's own `catch_unwind` would swallow, which
         // aborts the process. The worker is going away: let them go unrun.
-        for (_, task) in self.tasks.drain() {
-            std::mem::forget(task);
+        for (_, running) in self.tasks.drain() {
+            std::mem::forget(running.task);
         }
     }
 }
@@ -469,7 +620,6 @@ impl Drop for Scheduler {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     crate::request_local! {
         static WHO: RefCell<Option<&'static str>> = const { RefCell::new(None) };
@@ -510,6 +660,122 @@ mod tests {
         )
     }
 
+    const SHORT: Duration = Duration::from_micros(200);
+
+    #[test]
+    fn past_its_share_a_worker_waits_for_a_slow_one() {
+        let waits = |waited: &[Duration]| room(waited.len(), 4, 32, waited.iter().copied());
+        assert_eq!(waits(&[SHORT; 3]), Room::Yes);
+        assert_eq!(waits(&[SHORT; 4]), Room::In(SLOW_WAIT - SHORT));
+        // The first to turn slow is the one that has waited the longest.
+        let older = Duration::from_micros(900);
+        assert_eq!(
+            waits(&[SHORT, older, SHORT, SHORT]),
+            Room::In(SLOW_WAIT - older)
+        );
+        // It is slow from then on: its place goes to another.
+        assert_eq!(waits(&[SHORT, SLOW_WAIT, SHORT, SHORT]), Room::Yes);
+        assert_eq!(waits(&[SHORT, SLOW_WAIT, SHORT, SHORT, SHORT]), {
+            Room::In(SLOW_WAIT - SHORT)
+        });
+    }
+
+    #[test]
+    fn requests_that_wait_for_long_fill_a_worker_up_to_its_limit() {
+        // None of them is on a route known to be brisk.
+        assert_eq!(room(31, 4, 32, std::iter::empty()), Room::Yes);
+        assert_eq!(room(32, 4, 32, std::iter::empty()), Room::No);
+        // A limit below the share is a limit.
+        assert_eq!(room(1, 4, 2, [SHORT].into_iter()), Room::Yes);
+        assert_eq!(room(2, 4, 2, [SHORT; 2].into_iter()), Room::No);
+    }
+
+    #[test]
+    fn the_workers_share_what_a_fast_database_can_take() {
+        for (workers, share) in [(1, 64), (2, 32), (4, 16), (16, 4), (64, 4)] {
+            with_scheduler_of(workers, move |s| assert_eq!(s.share, share, "{workers}"));
+        }
+    }
+
+    #[test]
+    fn a_route_changes_side_after_a_run_of_waits_not_after_one() {
+        let after = |score, waits: &[Duration]| waits.iter().fold(score, |s, w| learn(s, *w));
+        assert_eq!(after(0, &[SHORT; 3]), 0);
+        assert!(after(0, &[SLOW_WAIT; 7]) < SLOW_ROUTE);
+        assert!(after(0, &[SLOW_WAIT; 8]) >= SLOW_ROUTE);
+        // However long it has been slow, as many short waits bring it back.
+        let slow = after(0, &[SLOW_WAIT; 1000]);
+        assert!(after(slow, &[SHORT; 7]) >= SLOW_ROUTE);
+        assert!(after(slow, &[SHORT; 8]) < SLOW_ROUTE);
+    }
+
+    /// `check` on a scheduler, on a thread of its own.
+    fn with_scheduler(check: impl FnOnce(Scheduler) + Send + 'static) {
+        with_scheduler_of(16, check);
+    }
+
+    fn with_scheduler_of(workers: usize, check: impl FnOnce(Scheduler) + Send + 'static) {
+        std::thread::spawn(move || {
+            let env = Rc::new(RefCell::new(Environment::new()));
+            check(Scheduler::new(env, workers));
+        })
+        .join()
+        .unwrap();
+    }
+
+    /// As many finished requests at once leave these.
+    fn leave_spares(scheduler: &mut Scheduler, requests: usize) {
+        for _ in 0..requests {
+            scheduler
+                .stacks
+                .push(DefaultStack::new(256 * 1024).unwrap());
+            scheduler.vms.push(crate::vm::Vm::new());
+        }
+    }
+
+    #[test]
+    fn an_idle_worker_frees_what_a_burst_left() {
+        with_scheduler(|mut scheduler| {
+            leave_spares(&mut scheduler, FEW);
+            assert!(!scheduler.has_spares(), "what every load needs is kept");
+            leave_spares(&mut scheduler, 28);
+            assert!(scheduler.has_spares());
+            scheduler.trim(0);
+            assert_eq!((scheduler.stacks.len(), scheduler.vms.len()), (4, 4));
+            assert!(!scheduler.has_spares());
+        });
+    }
+
+    #[test]
+    fn a_worker_that_never_rests_frees_them_too() {
+        with_scheduler(|mut scheduler| {
+            leave_spares(&mut scheduler, 32);
+            scheduler.peak = 32;
+            let finish = |scheduler: &mut Scheduler, count: u32| {
+                for id in 0..u64::from(count) {
+                    let stack = scheduler.stacks.pop().unwrap();
+                    let vm = scheduler.vms.pop();
+                    let task = Coroutine::with_stack(stack, move |_: &CoYielder, ()| Done { vm });
+                    let since = Instant::now();
+                    let route = 0;
+                    scheduler.tasks.insert(id, Running { task, route, since });
+                    scheduler.peak = scheduler.peak.max(scheduler.tasks.len());
+                    scheduler.run(id);
+                }
+            };
+            finish(&mut scheduler, WINDOW - 1);
+            assert_eq!(scheduler.stacks.len(), 32);
+            // The window that saw the burst ends: 32 at once were of use.
+            finish(&mut scheduler, 1);
+            assert_eq!(scheduler.stacks.len(), 32);
+            // From the next on, one at a time was: they go one by one.
+            finish(&mut scheduler, WINDOW);
+            assert_eq!((scheduler.stacks.len(), scheduler.vms.len()), (31, 31));
+            finish(&mut scheduler, 40 * WINDOW);
+            assert_eq!((scheduler.stacks.len(), scheduler.vms.len()), (4, 4));
+        });
+    }
+
     #[test]
     fn a_suspended_request_gets_its_own_state_back() {
         std::thread::spawn(|| {
@@ -530,10 +796,10 @@ mod tests {
             );
 
             // B's wait ends first: it finishes with its own state.
-            assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), 2);
+            assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap().id, 2);
             assert!(matches!(b.resume(()), CoroutineResult::Return(Some("b"))));
             // Then A, which must see "a", not what B left behind.
-            assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), 1);
+            assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap().id, 1);
             assert!(matches!(a.resume(()), CoroutineResult::Return(Some("a"))));
         })
         .join()
