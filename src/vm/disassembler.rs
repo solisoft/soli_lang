@@ -596,6 +596,7 @@ fn format_constant(val: Option<&Constant>) -> String {
         Some(Constant::Null) => "null".to_string(),
         Some(Constant::Function(f)) => format!("<fn {}>", f.name),
         Some(Constant::HashKeys(ks)) => format!("HashKeys[{}]", ks.len()),
+        Some(Constant::SharedKeys(ks)) => format!("SharedKeys[{}]", ks.as_slice().len()),
         Some(Constant::ArgNames(names)) => {
             let rendered: Vec<&str> = names
                 .iter()

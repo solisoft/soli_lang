@@ -25,6 +25,8 @@ pub enum Constant {
     /// so we don't push each key onto the value stack just to convert it back to
     /// a HashKey at insertion time.
     HashKeys(Arc<Vec<crate::interpreter::value::HashKey>>),
+    /// The same for keys that every hash the literal makes can share.
+    SharedKeys(crate::interpreter::small_map::SharedKeys),
     /// Argument labels for a `CallNamed`, one entry per argument slot in source
     /// order: `Some(name)` for `f(port: 3000)`, `None` for a positional (or
     /// block) argument. `CallNamed` reads it to split the evaluated arguments
@@ -206,6 +208,7 @@ const LOOKUP_FROM: usize = 32;
 struct ConstantLookup {
     strings: HashMap<crate::interpreter::value::SoliStr, u16>,
     keys: HashMap<Arc<Vec<crate::interpreter::value::HashKey>>, u16>,
+    shared_keys: HashMap<crate::interpreter::small_map::SharedKeys, u16>,
     wide_strings: HashMap<crate::interpreter::value::SoliStr, u32>,
     /// How many of `constants` are in the maps above.
     seen: usize,
@@ -223,6 +226,9 @@ impl ConstantLookup {
                 }
                 Constant::HashKeys(keys) => {
                     self.keys.entry(keys.clone()).or_insert(i);
+                }
+                Constant::SharedKeys(keys) => {
+                    self.shared_keys.entry(*keys).or_insert(i);
                 }
                 _ => {}
             }
@@ -344,7 +350,7 @@ impl Chunk {
     fn find_constant(&mut self, constant: &Constant) -> Option<u16> {
         use crate::interpreter::value::HashKey;
         match constant {
-            Constant::String(_) => {}
+            Constant::String(_) | Constant::SharedKeys(_) => {}
             // `1.5D` and `1.50D` are equal keys that print differently.
             Constant::HashKeys(keys)
                 if !keys
@@ -357,6 +363,7 @@ impl Chunk {
             return match constant {
                 Constant::String(s) => lookup.strings.get(s).copied(),
                 Constant::HashKeys(keys) => lookup.keys.get(keys).copied(),
+                Constant::SharedKeys(keys) => lookup.shared_keys.get(keys).copied(),
                 _ => None,
             };
         }
@@ -365,6 +372,7 @@ impl Chunk {
             .position(|known| match (known, constant) {
                 (Constant::String(a), Constant::String(b)) => a == b,
                 (Constant::HashKeys(a), Constant::HashKeys(b)) => a == b,
+                (Constant::SharedKeys(a), Constant::SharedKeys(b)) => a == b,
                 _ => false,
             })
             .and_then(|i| u16::try_from(i).ok())
