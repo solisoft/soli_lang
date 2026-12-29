@@ -82,6 +82,43 @@ print(Zeus.load("native/libdemo.so").answer)
     Ok(())
 }
 
+/// The five kinds of array that a function can return, empty ones too, and
+/// numbers of 32 bits, which Soli holds in 64.
+#[test]
+fn a_function_returns_an_array() -> Res {
+    let dir = tempfile::tempdir()?;
+    if !library(dir.path(), "demo", &[])? {
+        return Ok(());
+    }
+    let (out, err) = run(
+        dir.path(),
+        r##"
+demo = Zeus.load("demo")
+print(demo.upto(4), demo.halves(4), demo.eighths(3), demo.odd(3))
+print(demo.raw(8).to_array, demo.raw(8).class, demo.total(demo.raw(3)))
+print(demo.upto(0), demo.halves(0), demo.eighths(0), demo.odd(0), demo.raw(0).length)
+mine = demo.upto(2)
+mine.push("text")
+print(mine, demo.upto(2))
+many = demo.upto(700000)
+print(many.length, many[0], many[699999])
+xs = [1.5, 2, 0.1]
+print(demo.multiply(xs, 2), demo.multiply([1], 0.1), xs)
+"##,
+    )?;
+    assert_eq!(err, "");
+    assert_eq!(
+        out,
+        "[0, 1, 2, 3] [0, 0.5, 1, 1.5] [0, 0.125, 0.25] [false, true, false]\n\
+         [250, 251, 252, 253, 254, 255, 0, 1] Bytes 753\n\
+         [] [] [] [] 0\n\
+         [0, 1, text] [0, 1]\n\
+         700000 0 699999\n\
+         2 0.10000000149011612 [3, 4, 0.20000000298023224]\n"
+    );
+    Ok(())
+}
+
 /// Large enough for whole pages of 2 MB, with a value of the wrong type at the
 /// very end; and more arguments than fit on the stack.
 #[test]
@@ -184,6 +221,10 @@ fn a_wrong_argument_is_named() -> Res {
             "demo.zero(\"abc\", 1)",
             "it writes to `data`, so pass an array",
         ),
+        (
+            "demo.multiply([\"a\"], 1)",
+            "`xs[0]` must be a Float, got string",
+        ),
         ("demo.answer(1)", "0"),
         ("demo.sum()", "1"),
     ] {
@@ -214,6 +255,6 @@ fn a_file_that_is_not_a_zeus_library_is_refused() -> Res {
 
     library(dir.path(), "later", &["-DOTHER_ABI"])?;
     let (_, err) = run(dir.path(), "Zeus.load(\"later\")\n")?;
-    assert!(err.contains("built for version 2"), "{err}");
+    assert!(err.contains("built for version 3"), "{err}");
     Ok(())
 }
