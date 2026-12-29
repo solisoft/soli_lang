@@ -1654,6 +1654,31 @@ pub(crate) fn define_routes_dsl(interpreter: &mut Interpreter) -> Result<(), Run
     load_on_vm(interpreter, &program, Path::new("<routes DSL>"))
 }
 
+/// The folders of `app/` loaded after `app/models`, in this order.
+///
+/// - Services: integration classes — Stripe, etc. — visible to controllers
+///   loaded later in this worker.
+/// - Policies: `authorize(...)` and the `<Model>Policy` classes.
+/// - Mailers: the `Mailer` base class they extend is defined by
+///   `ensure_prelude` when the worker interpreter is built.
+const MODEL_SIBLINGS: [&str; 3] = ["services", "policies", "mailers"];
+
+/// The files [`load_models_and_siblings`] runs, in its order, then the
+/// adapters: what code run outside the server (a migration, a seed, `soli
+/// runner`) loads to find the application's classes.
+pub fn model_code_files(root: &Path) -> Vec<PathBuf> {
+    let app = root.join("app");
+    let mut files = super::sl_load_order(&app.join("models"));
+    for sibling in MODEL_SIBLINGS {
+        files.extend(super::sl_load_order(&app.join(sibling)));
+    }
+    files.extend(feature_files(&app).code);
+    // The ports a service asks `adapter(...)` for, bound as the server binds
+    // them: an `adapt` only notes its block, so a migration pays nothing.
+    files.extend(adapter_files(root, false));
+    files
+}
+
 /// Load `app/models/` and the three sibling directories that load with it:
 /// `app/services/`, `app/policies/`, `app/mailers/`.
 ///
@@ -1685,12 +1710,7 @@ pub(crate) fn load_models_and_siblings(
     let Some(parent) = models_dir.parent() else {
         return;
     };
-    // Services: integration classes — Stripe, etc. — visible to controllers
-    // loaded later in this worker.
-    // Policies: `authorize(...)` and the `<Model>Policy` classes.
-    // Mailers: the `Mailer` base class they extend is defined by
-    // `ensure_prelude` when the worker interpreter is built.
-    for sibling in ["services", "policies", "mailers"] {
+    for sibling in MODEL_SIBLINGS {
         let dir = parent.join(sibling);
         if !crate::platform::fs::exists(&dir) {
             continue;

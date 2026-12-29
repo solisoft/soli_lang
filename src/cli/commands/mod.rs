@@ -4406,7 +4406,7 @@ pub fn run_db_import(collections: &[String]) {
 /// `soli runner`: `.env` (+ `.env.{APP_ENV}`) and the cached database config,
 /// so the Model layer reaches its database (JWT auth is acquired lazily by the
 /// CRUD layer on the first authenticated call, as in the test runner), and
-/// `app/models` + `app/services` as a preamble, so a script calls
+/// the application's classes as a preamble, so a script calls
 /// `User.create({...})` without imports, matching migrations and the test
 /// runner (recursive, top-down).
 fn load_app_context(app_path: &Path) -> Vec<(std::path::PathBuf, String)> {

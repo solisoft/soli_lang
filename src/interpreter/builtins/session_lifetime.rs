@@ -6,8 +6,9 @@
 //!   delete and saved it after brought the whole session back, `user_id`
 //!   included, so a logout did not log out a client that kept writing. Each
 //!   of those steps now holds the lock of its id ([`id_lock`]), and a write
-//!   whose session is gone does nothing. The locks are per process: several
-//!   processes sharing one store still need the store's own guarantees.
+//!   whose session is gone does nothing. The locks are per process: between
+//!   processes, SoliDB and SoliKV write only over the session that was read
+//!   ([`rewrite`]), and a disk store is one process's.
 //! - **An absolute lifetime** ([`max_lifetime_secs`]): the TTL slides, so a
 //!   session kept busy never expired, and neither did a stolen id kept busy.
 //!   `SOLI_SESSION_MAX_LIFETIME` (seconds, default 30 days, `0` = none) caps
@@ -30,6 +31,8 @@ use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::Duration;
+
+use crate::solidb_http::ConditionalWrite;
 
 crate::request_local! {
     /// What the session store failed to do in this request, if anything.
@@ -61,6 +64,38 @@ pub(crate) fn clear_failure() {
 /// recorded: no session and no answer are not the same thing to the caller.
 pub(crate) fn read_or_log<T>(outcome: Result<T, String>) -> Option<T> {
     outcome.inspect_err(|e| failed("read", e)).ok()
+}
+
+/// How many times a write starts over because another process wrote first.
+/// One of the writers gets through each time, so this is a bound on a loop,
+/// not a number of processes.
+pub(crate) const MAX_TRIES: usize = 50;
+
+/// Load a session, change it and save it over the one that was loaded. When
+/// another process wrote it in between, start again from what it wrote: saving
+/// without looking lost that write, and brought back a session the other
+/// process had just destroyed (#1342). `None`: there is no such session, or
+/// the store failed ([`failure`]).
+pub(crate) fn rewrite<S, R>(
+    load: impl Fn() -> Option<S>,
+    change: impl Fn(&mut S) -> R,
+    save: impl Fn(&S) -> Result<ConditionalWrite, String>,
+) -> Option<(S, R)> {
+    for _ in 0..MAX_TRIES {
+        let mut session = load()?;
+        let result = change(&mut session);
+        match save(&session) {
+            Ok(ConditionalWrite::Written) => return Some((session, result)),
+            Ok(ConditionalWrite::Changed) => {}
+            Ok(ConditionalWrite::Gone) => return None,
+            Err(e) => {
+                failed("save", e);
+                return None;
+            }
+        }
+    }
+    failed("save", "other writes kept coming first");
+    None
 }
 
 const LOCK_STRIPES: usize = 256;

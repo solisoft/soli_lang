@@ -129,6 +129,7 @@ pub fn install_runtime_hooks() {
         sleep: crate::serve::coroutine::sleep,
         run_blocking: crate::serve::coroutine::run_blocking_boxed,
     });
+    interpreter::builtins::rate_limit::share(interpreter::builtins::rate_limit_shared::HOOKS);
     soli_solidb::hooks::set(soli_solidb::hooks::SolidbHooks {
         block_on_unit: |fut| crate::interpreter::builtins::http_class::block_on_db(fut),
         db_http_client: crate::interpreter::builtins::http_class::db_http_client,
@@ -341,7 +342,7 @@ fn inject_job_facade(interpreter: &mut interpreter::Interpreter, path: &std::pat
 }
 
 /// One interpreter for a whole `db:migrate` run, with `app/models` and
-/// `app/services` loaded once.
+/// the code beside them loaded once.
 ///
 /// Each migration used to get an interpreter of its own and re-run the whole
 /// preamble before its body: on an app with ~50k lines of models and services
@@ -364,7 +365,7 @@ pub(crate) struct MigrationSession {
 }
 
 impl MigrationSession {
-    /// `preamble_files` are `app/models` / `app/services` (see
+    /// `preamble_files` are the application's classes (see
     /// [`crate::migration::collect_model_preamble_files`]).
     pub(crate) fn new(
         preamble_files: &[(std::path::PathBuf, String)],
@@ -422,7 +423,7 @@ impl MigrationSession {
         // Published as `soli run`, seeds and the test runner publish theirs:
         // a builtin that runs application code on a VM of its own (a
         // `custom:` validation, a callback, a mailer action) then sees
-        // `app/models` and `app/services`. Without it, a migration saving a
+        // the application's classes. Without it, a migration saving a
         // model whose validation calls a service raised `Undefined variable`.
         crate::template::vm_template::set_worker_globals(vm_instance.globals.as_map());
         vm_instance.execute(&module.main)?;

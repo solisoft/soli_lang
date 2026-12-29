@@ -2607,6 +2607,172 @@ fn a_solikv_realtime_bus_carries_broadcasts_between_two_servers() {
     two_servers_share_a_realtime_bus(&env);
 }
 
+/// Two `soli serve` processes on one SoliDB, as behind a balancer (#1341,
+/// #1342).
+#[test]
+fn two_servers_share_sessions_and_limits_in_solidb() {
+    use base64::Engine as _;
+    let Some(host) = solidb_test_host() else {
+        return;
+    };
+    let user = std::env::var("SOLIDB_USERNAME").unwrap_or_else(|_| "admin".into());
+    let password = std::env::var("SOLIDB_PASSWORD").unwrap_or_else(|_| "admin".into());
+    let login = base64::engine::general_purpose::STANDARD.encode(format!("{user}:{password}"));
+    let auth = format!("Basic {login}");
+    let database = format!("soli_two_servers_test_{}", std::process::id());
+    let base = format!("http://{host}/_api/database");
+    // ignored: a database that is missing fails the first request of the test.
+    let _ = ureq::post(&base)
+        .set("Authorization", &auth)
+        .send_json(serde_json::json!({ "name": database }));
+    // ignored: the first session creates it when this did not.
+    let _ = ureq::post(&format!("{base}/{database}/collection"))
+        .set("Authorization", &auth)
+        .send_json(serde_json::json!({ "name": "sessions" }));
+    let outcome = two_servers_share_sessions_and_limits(&[
+        ("SOLI_SESSION_DRIVER", "solidb".to_string()),
+        ("SOLI_SOLIDB_HOST", host),
+        ("SOLI_SOLIDB_DATABASE", database.clone()),
+        ("SOLIDB_USERNAME", user),
+        ("SOLIDB_PASSWORD", password),
+    ]);
+    // ignored: a database left behind is swept with the others.
+    let _ = ureq::delete(&format!("{base}/{database}"))
+        .set("Authorization", &auth)
+        .call();
+    assert_eq!(outcome, Ok(()));
+}
+
+/// The same on one SoliKV.
+#[test]
+fn two_servers_share_sessions_and_limits_in_solikv() {
+    let Some((host, port)) = solikv_test_host() else {
+        return;
+    };
+    let mut env = vec![
+        ("SOLI_SESSION_DRIVER", "solikv".to_string()),
+        ("SOLI_SOLIKV_HOST", host),
+        ("SOLI_SOLIKV_PORT", port),
+    ];
+    if let Ok(token) = std::env::var("SOLIKV_TEST_TOKEN") {
+        env.push(("SOLI_SOLIKV_TOKEN", token));
+    }
+    assert_eq!(two_servers_share_sessions_and_limits(&env), Ok(()));
+}
+
+/// Both servers write one session at the same time, one signs it out while the
+/// other writes, and both spend one budget.
+fn two_servers_share_sessions_and_limits(store: &[(&str, String)]) -> Result<(), String> {
+    // The counters of another run are another application's.
+    let manifest = format!("[package]\nname = \"two-servers-{}\"\n", std::process::id());
+    let files: &[(&str, &str)] = &[
+        ("soli.toml", &manifest),
+        (
+            "config/routes.sl",
+            "get(\"/ping\", \"home#ping\")
+get(\"/login\", \"home#login\")
+get(\"/write\", \"home#write\")
+get(\"/logout\", \"home#logout\")
+get(\"/me\", \"home#me\")
+get(\"/try\", \"home#try_it\")
+",
+        ),
+        (
+            "app/controllers/home_controller.sl",
+            "class HomeController < Controller
+  # GET /ping
+  def ping
+    render_text(\"pong\")
+  end
+
+  # GET /login
+  def login
+    session_set(\"user\", \"7\")
+    render_text(\"in\")
+  end
+
+  # GET /write
+  def write
+    session_set(params[\"key\"], \"1\")
+    render_text(\"ok\")
+  end
+
+  # GET /logout
+  def logout
+    session_destroy()
+    render_text(\"out\")
+  end
+
+  # GET /me
+  def me
+    render_text([\"user\", \"a\", \"b\"].map { |key| session_get(key).to_s }.join(\"|\"))
+  end
+
+  # GET /try
+  def try_it
+    render_text(RateLimiter(\"sign-in\", 5, 120).allowed.to_s)
+  end
+end
+",
+        ),
+    ];
+    let mut env: Vec<(&str, &str)> = store.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    // Specs count their limits in memory.
+    env.push(("APP_ENV", "development"));
+    let apps = [
+        tempfile::tempdir().map_err(|e| e.to_string())?,
+        tempfile::tempdir().map_err(|e| e.to_string())?,
+    ];
+    let [here, there] = apps
+        .each_ref()
+        .map(|app| serve_app_in(app.path(), files, &env));
+
+    // The body, and the session's cookie when the answer sets it.
+    let get = |server: &ServerProcess, path: &str, cookie: &str| {
+        let answer = ureq::get(&server.url(path))
+            .set("Cookie", cookie)
+            .timeout(Duration::from_secs(20))
+            .call()
+            .map_err(|e| format!("{path}: {e}"))?;
+        let set = answer.header("set-cookie").unwrap_or_default();
+        let cookie = set.split(';').next().unwrap_or_default().to_string();
+        let body = answer.into_string().map_err(|e| e.to_string())?;
+        Ok::<_, String>((body, cookie))
+    };
+    let at_once = |first: &str, second: &str, cookie: &str| {
+        std::thread::scope(|scope| {
+            let other = scope.spawn(|| get(&there, second, cookie));
+            let mine = get(&here, first, cookie);
+            let other = other.join().map_err(|_| "a request panicked".to_string())?;
+            mine.and(other)
+        })
+    };
+
+    for round in 0..25 {
+        let (_, cookie) = get(&here, "/login", "")?;
+        at_once("/write?key=a", "/write?key=b", &cookie)?;
+        let (held, _) = get(&there, "/me", &cookie)?;
+        if held != "7|1|1" {
+            return Err(format!("round {round}: a write was lost: {held}"));
+        }
+        at_once("/write?key=a", "/logout", &cookie)?;
+        let (held, _) = get(&here, "/me", &cookie)?;
+        if held.starts_with('7') {
+            return Err(format!("round {round}: signed in again: {held}"));
+        }
+    }
+
+    let mut allowed = 0;
+    for _ in 0..10 {
+        for server in [&here, &there] {
+            allowed += usize::from(get(server, "/try", "")?.0 == "true");
+        }
+    }
+    (allowed == 5)
+        .then_some(())
+        .ok_or_else(|| format!("{allowed} requests allowed out of a budget of 5"))
+}
+
 /// Boot two copies of one app on `bus_env`, wait for both to subscribe, and
 /// check that broadcasts cross between them.
 fn two_servers_share_a_realtime_bus(bus_env: &[(&str, String)]) {

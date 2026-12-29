@@ -278,8 +278,15 @@ use a server-side driver (`solidb`, `solikv`, `disk`) instead.
   write loads the session, changes it and saves it back; a write in flight
   during `Session.destroy` or `Session.regenerate` could save it back
   after the delete, `user_id` included. Each step now holds the session id's
-  lock and a write whose session is gone does nothing. The locks are per
-  process: several processes sharing one `disk` directory are not covered.
+  lock and a write whose session is gone does nothing.
+- **Several processes share the sessions of `solidb` and `solikv`.** Two
+  instances behind a balancer, or the old and the new one during a deploy, may
+  write the same session at once. A write replaces the session it has read and
+  no other: when another process wrote it in between, it starts again from what
+  that one wrote, so both changes are kept, and a session destroyed there stays
+  destroyed. `solikv` does it with a script (`EVAL`), which any SoliKV or Redis
+  runs. The `disk` driver is for one process: two of them on one directory
+  can still overwrite each other.
 - **Expired sessions are swept.** The `disk` and `solidb` drivers sweep at
   most once a minute, from session creation (through 2.39.0 the sweep never
   ran on a server, and a public page that writes the session let anyone fill

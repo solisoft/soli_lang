@@ -188,8 +188,8 @@ pub mod websocket;
 // Modularized subcomponents
 pub mod app_loader;
 pub use app_loader::{
-    adapter_files, controller_load_order, feature_controller_key, feature_files, sl_load_order,
-    FeatureFiles,
+    adapter_files, controller_load_order, feature_controller_key, feature_files, model_code_files,
+    sl_load_order, FeatureFiles,
 };
 pub use uploads_prelude::uploads_prelude_source;
 pub mod background_jobs;

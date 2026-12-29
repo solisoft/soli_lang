@@ -6,12 +6,22 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use uuid::Uuid;
 
+use super::rate_limit_shared::{Counters, Held};
 use super::resp::{RespPool, RespValue};
 use super::session::SessionStore;
 use super::session_lifetime::{self as lifetime, id_lock};
 use super::session_request_cache as request_cache;
+use crate::solidb_http::ConditionalWrite;
 
 const DEFAULT_TTL_SECONDS: u64 = 86400;
+
+/// Write `ARGV[2]` over `ARGV[1]` (empty: over nothing) and over no other
+/// value. Answers 1 when it did, 0 when the key holds something else, -1 when
+/// it holds nothing any more.
+const REPLACE: &str = "local held = redis.call('GET', KEYS[1]) or '' \
+     if held ~= ARGV[1] then return held == '' and -1 or 0 end \
+     redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3]) \
+     return 1";
 
 #[derive(Clone, Serialize, Deserialize)]
 struct SessionData {
@@ -75,22 +85,45 @@ impl SolikvSessionStore {
         format!("{}{}", self.prefix, session_id)
     }
 
-    fn load_live(&self, session_id: &str) -> Option<SessionData> {
-        lifetime::read_or_log(self.fetch_session(session_id))
-            .flatten()
-            .filter(|session| session.is_live(self.ttl))
+    /// The live session of this id, with the text it was read from.
+    fn load_live(&self, session_id: &str) -> Option<(String, SessionData)> {
+        let text = lifetime::read_or_log(self.fetch(&self.session_key(session_id))).flatten()?;
+        let session: SessionData = serde_json::from_str(&text).ok()?;
+        session.is_live(self.ttl).then_some((text, session))
     }
 
     /// `load_session`, keeping a transport error apart from "no session" so
     /// only a real answer is remembered by the per-request memo.
     fn fetch_session(&self, session_id: &str) -> Result<Option<SessionData>, String> {
-        let key = self.session_key(session_id);
-        let val = self.pool.execute(&["GET", &key])?;
+        let text = self.fetch(&self.session_key(session_id))?;
+        Ok(text.and_then(|text| serde_json::from_str(&text).ok()))
+    }
 
-        Ok(match val {
-            RespValue::BulkString(s) => serde_json::from_str(&s).ok(),
+    fn fetch(&self, key: &str) -> Result<Option<String>, String> {
+        Ok(match self.pool.execute(&["GET", key])? {
+            RespValue::BulkString(text) => Some(text),
             _ => None,
         })
+    }
+
+    /// See [`REPLACE`].
+    fn replace(
+        &self,
+        key: &str,
+        read: &str,
+        text: &str,
+        ttl: u64,
+    ) -> Result<ConditionalWrite, String> {
+        let ttl = ttl.to_string();
+        let answer = self
+            .pool
+            .execute(&["EVAL", REPLACE, "1", key, read, text, &ttl])?;
+        match answer.as_i64() {
+            Some(1) => Ok(ConditionalWrite::Written),
+            Some(0) => Ok(ConditionalWrite::Changed),
+            Some(-1) => Ok(ConditionalWrite::Gone),
+            _ => Err(format!("unexpected answer to a write: {answer:?}")),
+        }
     }
 
     /// This store's key in the per-request session memo.
@@ -123,8 +156,7 @@ impl SolikvSessionStore {
 
     fn save_session(&self, session_id: &str, session: &SessionData) -> Result<(), String> {
         let key = self.session_key(session_id);
-        let value = serde_json::to_string(session)
-            .map_err(|e| format!("Failed to serialize session: {}", e))?;
+        let value = to_text(session)?;
 
         let ttl_str = self.ttl.to_string();
         self.pool
@@ -141,21 +173,76 @@ impl SolikvSessionStore {
     }
 }
 
+fn to_text(session: &SessionData) -> Result<String, String> {
+    serde_json::to_string(session).map_err(|e| format!("Failed to serialize session: {}", e))
+}
+
 impl SolikvSessionStore {
     /// Change a session that still exists, under its id's lock: a write that
     /// loaded the session before a `destroy`/`regenerate` and saved it after
     /// brought it back, `user_id` included.
-    fn update<R>(&self, session_id: &str, change: impl FnOnce(&mut SessionData) -> R) -> Option<R> {
+    fn update<R>(&self, session_id: &str, change: impl Fn(&mut SessionData) -> R) -> Option<R> {
         let _guard = id_lock(session_id);
         request_cache::forget(self.memo_id(), session_id);
-        let mut session = self.load_live(session_id)?;
-        session.touch();
-        let result = change(&mut session);
-        match self.save_session(session_id, &session) {
-            Ok(()) => request_cache::remember(self.memo_id(), session_id, Some(session)),
-            Err(e) => lifetime::failed("save", e),
-        }
+        let key = self.session_key(session_id);
+        let ((_, session), result) = lifetime::rewrite(
+            || self.load_live(session_id),
+            |(_, session)| {
+                session.touch();
+                change(session)
+            },
+            |(read, session)| self.replace(&key, read, &to_text(session)?, self.ttl),
+        )?;
+        request_cache::remember(self.memo_id(), session_id, Some(session));
         Some(result)
+    }
+}
+
+const COUNTERS: &str = "soli:limit:";
+
+impl Counters for SolikvSessionStore {
+    fn load(&self, key: &str) -> Result<Option<Held>, String> {
+        let text = self.fetch(&format!("{COUNTERS}{key}"))?;
+        Ok(text.map(|text| Held {
+            revision: Some(text.clone()),
+            text,
+        }))
+    }
+
+    fn save(
+        &self,
+        key: &str,
+        text: &str,
+        over: Option<&Held>,
+        ttl: u64,
+    ) -> Result<ConditionalWrite, String> {
+        let read = over.map_or("", |held| &held.text);
+        self.replace(&format!("{COUNTERS}{key}"), read, text, ttl)
+    }
+
+    fn remove(&self, key: &str) -> Result<(), String> {
+        let key = format!("{COUNTERS}{key}");
+        self.pool.execute(&["DEL", &key]).map(|_| ())
+    }
+
+    fn remove_all(&self, app: &str) -> Result<(), String> {
+        let pattern = format!("{COUNTERS}{app}*");
+        let mut cursor = "0".to_string();
+        loop {
+            let page = ["SCAN", &cursor, "MATCH", &pattern, "COUNT", "1000"];
+            let RespValue::Array(page) = self.pool.execute(&page)? else {
+                return Err("unexpected answer to SCAN".to_string());
+            };
+            if let Some(RespValue::Array(keys)) = page.get(1) {
+                for key in keys.iter().filter_map(RespValue::as_str) {
+                    self.pool.execute(&["DEL", key])?;
+                }
+            }
+            match page.first().and_then(RespValue::as_str) {
+                None | Some("0") => return Ok(()),
+                Some(next) => cursor = next.to_string(),
+            }
+        }
     }
 }
 
@@ -227,7 +314,7 @@ impl SessionStore for SolikvSessionStore {
     // document written, so a successful save refreshes the memo with it.
     fn set(&self, session_id: &str, key: &str, value: JsonValue) {
         self.update(session_id, |session| {
-            session.data.insert(key.to_string(), value);
+            session.data.insert(key.to_string(), value.clone());
         });
     }
 
@@ -250,7 +337,7 @@ impl SessionStore for SolikvSessionStore {
         }
         let new_id = Uuid::new_v4().to_string();
 
-        if let Some(mut session) = old_session {
+        if let Some((_, mut session)) = old_session {
             // A new session: its absolute lifetime starts again.
             session.created_at = lifetime::now_ms();
             session.touch();
@@ -280,6 +367,10 @@ impl SessionStore for SolikvSessionStore {
 
     fn driver_name(&self) -> &'static str {
         "solikv"
+    }
+
+    fn counters(&self) -> Option<&dyn Counters> {
+        Some(self)
     }
 
     /// `PING` over a pooled TCP connection — exercises the SoliKV pool so a

@@ -174,8 +174,9 @@ Older records without a checksum appear as `up (unverified)` in `status`. They s
 
 ## Auto-loaded models
 
-Migrations run with your `app/models` (and `app/services`) auto-loaded — same
-recursive walk as `soli serve` and `db:seed`. Model classes are available by
+Migrations run with your application's classes loaded, in the order `soli serve`
+loads them: `app/models`, `app/services`, `app/policies`, `app/mailers`,
+`app/features`, then `config/adapters.sl`. `db:seed` loads the same. Model classes are available by
 name without an `import`, so data migrations can use the Model API:
 
 ```soli
@@ -905,7 +906,7 @@ soli db:seed db/seeds/20260623161240_demo_users.sl
 soli db:seed ./myapp
 ```
 
-Seeds run with your `app/models` (and `app/services`) auto-loaded (same as migrations),
+Seeds run with your application's classes loaded (the same as migrations),
 so they can use the Model API directly — no imports needed:
 
 ```soli

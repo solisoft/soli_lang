@@ -300,6 +300,7 @@ pub mod pop3;
 pub use soli_stdlib::primitives;
 pub mod push;
 pub use soli_stdlib::rate_limit;
+pub mod rate_limit_shared;
 pub use soli_stdlib::regex;
 pub mod request_helpers;
 pub use soli_stdlib::resilience;

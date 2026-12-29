@@ -1014,8 +1014,8 @@ soli runner tmp/report.sl ~/apps/shop           # the app's folder as an argumen
             </div>
         </div>
         <p class="text-gray-400 mb-4">
-            It loads <code>.env</code> (and <code>.env.$APP_ENV</code>), the database configuration, then <code>app/models</code> and
-            <code>app/services</code>, and runs from the app's folder; a script path is read from where you typed it, else from the app.
+            It loads <code>.env</code> (and <code>.env.$APP_ENV</code>), the database configuration, then the application's classes
+            (<a href="/docs/database/migrations#auto-loaded-models" class="text-amber-400 hover:underline">the same as migrations</a>), and runs from the app's folder; a script path is read from where you typed it, else from the app.
             Controllers, helpers and routes are not loaded. Output is whatever the code prints; an error prints <code>Error: &hellip;</code>
             and exits non-zero, so it fits in a cron line or a deploy step.
         </p>

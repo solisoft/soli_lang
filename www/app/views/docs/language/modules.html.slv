@@ -465,7 +465,7 @@ test = "soli test"</code></pre>
             the field. Omit it to accept any Soli version, without this protection.
         </p>
 
-        <h3 class="text-xl font-semibold text-white mt-8 mb-3">An exact pin</h3>
+        <h3 id="exact-pin" class="text-xl font-semibold text-white mt-8 mb-3">An exact pin</h3>
         <p class="text-gray-400 leading-relaxed">
             Prefix the version with <code class="text-amber-300">=</code> and the field stops being a floor and becomes a
             <strong class="text-white">pin</strong>: <code class="text-amber-300">soli</code> run inside the project switches to that
@@ -511,6 +511,9 @@ soli 2.0.3
                 <code class="text-amber-300">soli which</code>, <code class="text-amber-300">--version</code> and <code class="text-amber-300">--help</code>.</li>
             <li><strong class="text-white">Escape hatch.</strong> <code class="text-amber-300">SOLI_NO_PIN=1</code> skips the switch
                 entirely &mdash; for CI, an air-gapped machine, or bisecting a version-dependent bug.</li>
+            <li id="soli-version-alone"><strong class="text-white">The rest of the file does not matter.</strong> The pin and the minimum are
+                read even when <code class="text-amber-300">soli.toml</code> holds a key, a section or a dependency this soli does not know, as
+                the manifest of a newer project does.</li>
             <li><strong class="text-white">Older soli binaries ignore the pin</strong> rather than failing on it: they
                 read <code class="text-amber-300">"=2.0.3"</code> as an unrecognised minimum, conclude it is satisfied, and carry on. So
                 adding a pin does not break collaborators who have not upgraded &mdash; it just does not switch for

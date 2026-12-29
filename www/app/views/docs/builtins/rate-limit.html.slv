@@ -106,13 +106,32 @@ println("Remaining: " + str(status["remaining"]) + "/" + str(status["limit"]))</
         <div class="space-y-6">
             <div class="bg-[#171412] rounded-xl border border-gray-700 p-6">
                 <h3 class="text-lg font-semibold text-white mb-2">RateLimiter.reset_all()</h3>
-                <p class="text-gray-400">Resets all rate limit counters.</p>
+                <p class="text-gray-400">Resets all rate limit counters of the application.</p>
             </div>
             <div class="bg-[#171412] rounded-xl border border-gray-700 p-6">
                 <h3 class="text-lg font-semibold text-white mb-2">RateLimiter.cleanup()</h3>
                 <p class="text-gray-400">Cleans up expired rate limit entries.</p>
             </div>
         </div>
+    </section>
+
+    <!-- Several processes -->
+    <section class="mb-16" id="several-processes">
+        <h2 class="text-2xl font-bold text-white mb-6">Several Processes</h2>
+        <p class="text-gray-400 mb-4">Every worker of a process counts the same limit. Several processes (instances behind a balancer, or the old and the new one during a deploy) count it together when the <a href="/docs/security/sessions" class="text-amber-400 hover:underline">sessions</a> are in SoliDB or SoliKV: the counters live beside them, and survive a restart. Nothing to set.</p>
+        <p class="text-gray-400 mb-4">With sessions in memory, on disk or in a cookie, each process counts alone: a client gets the limit once per process, and again after a restart. Name a store to change that:</p>
+        <div class="bg-[#171412] rounded-xl border border-gray-700 p-6 mb-6">
+            <pre class="text-sm text-gray-300 overflow-x-auto"><code class="language-bash">SOLI_RATE_LIMIT_STORE=solidb   # SOLI_SOLIDB_HOST, SOLI_SOLIDB_DATABASE and the credentials
+SOLI_RATE_LIMIT_STORE=solikv   # SOLI_SOLIKV_HOST, SOLI_SOLIKV_PORT, SOLI_SOLIKV_TOKEN
+SOLI_RATE_LIMIT_STORE=memory   # one count per process, whatever the sessions use</code></pre>
+        </div>
+        <ul class="list-disc list-inside space-y-2 text-gray-400">
+            <li>A shared limit asks the store twice per <code class="text-amber-300">allowed()</code>, once per <code class="text-amber-300">throttle()</code>, <code class="text-amber-300">status()</code> or <code class="text-amber-300">headers()</code>. A spent budget is refused without asking for up to a second. <code class="text-amber-300">memory</code> avoids that cost for a limiter in front of every request.</li>
+            <li>A request counts for its window, plus up to a sixtieth of it.</li>
+            <li>When the store does not answer, nobody is refused for it: the process counts alone for 10 seconds, says so in the log, then asks again.</li>
+            <li>Applications that share a store do not share a budget: the counters carry the <code class="text-amber-300">name</code> of <code class="text-amber-300">soli.toml</code>. Keys are stored hashed.</li>
+            <li>Specs count in memory (<code class="text-amber-300">APP_ENV=test</code>) unless the variable is set.</li>
+        </ul>
     </section>
 
     <!-- Helper Functions -->

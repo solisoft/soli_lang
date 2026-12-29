@@ -141,6 +141,47 @@ fn collect_model_preamble_files_loads_models_and_services_recursively() {
     assert!(files.iter().any(|(_, src)| src.contains("class Invoice")));
 }
 
+/// The folders `soli serve` loads with the models, in its order. The specs of
+/// a feature, its controllers and its jobs are not classes a migration uses.
+#[test]
+fn the_preamble_holds_what_the_server_loads_with_the_models() -> std::io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    for file in [
+        "app/models/order.sl",
+        "app/services/tax.sl",
+        "app/policies/order_policy.sl",
+        "app/mailers/order_mailer.sl",
+        "app/features/billing/pay/pay.sl",
+        "app/features/billing/pay/pay_spec.sl",
+        "app/features/billing/pay/pay_controller.sl",
+        "app/features/billing/pay/remind_job.sl",
+        "app/controllers/orders_controller.sl",
+        "config/adapters.sl",
+    ] {
+        let path = tmp.path().join(file);
+        fs::create_dir_all(path.parent().unwrap_or(tmp.path()))?;
+        fs::write(path, "class Anything\nend\n")?;
+    }
+    let root = tmp.path().canonicalize()?;
+    let loaded: Vec<String> = collect_model_preamble_files(tmp.path())
+        .iter()
+        .filter_map(|(path, _)| path.strip_prefix(&root).ok())
+        .map(|path| path.to_string_lossy().replace('\\', "/"))
+        .collect();
+    assert_eq!(
+        loaded,
+        [
+            "app/models/order.sl",
+            "app/services/tax.sl",
+            "app/policies/order_policy.sl",
+            "app/mailers/order_mailer.sl",
+            "app/features/billing/pay/pay.sl",
+            "config/adapters.sl",
+        ]
+    );
+    Ok(())
+}
+
 #[test]
 fn migration_preamble_exposes_model_classes_without_import() {
     // End-to-end of the auto-load path used by execute_migration: models

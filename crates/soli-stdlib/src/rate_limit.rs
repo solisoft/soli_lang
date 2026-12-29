@@ -6,9 +6,50 @@ use soli_ctx::tenant::TenantValue;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::OnceLock;
 use web_time::{Duration, Instant};
 
-/// Rate-limit buckets for the application on this thread.
+/// Counts a limit where every process of the application sees it, installed by
+/// the host ([`share`]). `None`: it is not shared, count it here.
+#[derive(Clone, Copy)]
+pub struct SharedLimits {
+    /// Spend one request of the key's budget: was there one left?
+    pub spend: fn(&str, usize, Duration) -> Option<bool>,
+    /// The requests left, and when the oldest one stops counting.
+    pub usage: fn(&str, usize, Duration) -> Option<(usize, Duration)>,
+    pub reset: fn(&str),
+    pub reset_all: fn(),
+}
+
+static SHARED: OnceLock<SharedLimits> = OnceLock::new();
+
+/// Install the host's shared counters. First call wins.
+pub fn share(limits: SharedLimits) {
+    // ignored: a second install is the same functions again.
+    let _ = SHARED.set(limits);
+}
+
+/// Spend one request of `key`'s budget: `limit` per `window`.
+fn spend(key: &str, limit: usize, window: Duration) -> bool {
+    let shared = SHARED.get().and_then(|s| (s.spend)(key, limit, window));
+    shared.unwrap_or_else(|| {
+        RATE_LIMIT_STORE.write(|store| store.get_or_create(key, limit, window).is_allowed().0)
+    })
+}
+
+/// What is left of `key`'s budget: allowed, how many, and when the oldest
+/// request stops counting.
+fn usage(key: &str, limit: usize, window: Duration) -> (bool, usize, Duration) {
+    let shared = SHARED.get().and_then(|s| (s.usage)(key, limit, window));
+    match shared {
+        Some((remaining, reset)) => (remaining > 0, remaining, reset),
+        None => RATE_LIMIT_STORE.read(|store| store.status(key, limit, window)),
+    }
+}
+
+/// Rate-limit buckets of an application, shared by the threads of this process.
+/// Several processes count together through [`SharedLimits`]; these are for one
+/// that is alone, or whose shared store does not answer.
 ///
 /// Per application, not per process: buckets are keyed by whatever the app
 /// throttles on (an IP, a user, a route name). Shared, one application's
@@ -267,11 +308,7 @@ pub fn register_rate_limit_builtins(env: &mut Environment) {
                     return Ok(Value::Bool(true));
                 }
 
-                let allowed = RATE_LIMIT_STORE.write(|store| {
-                    let bucket = store.get_or_create(&key, limit, Duration::from_secs(window));
-                    bucket.is_allowed().0
-                });
-                Ok(Value::Bool(allowed))
+                Ok(Value::Bool(spend(&key, limit, Duration::from_secs(window))))
             },
         )),
     );
@@ -310,8 +347,7 @@ pub fn register_rate_limit_builtins(env: &mut Environment) {
                 // A read, like status(): asking how long to wait must not use
                 // up one of the attempts it is asking about. It used to call
                 // is_allowed(), which records a request whenever one fits.
-                let (allowed, _remaining, reset) = RATE_LIMIT_STORE
-                    .read(|store| store.status(&key, limit, Duration::from_secs(window)));
+                let (allowed, _remaining, reset) = usage(&key, limit, Duration::from_secs(window));
                 if allowed {
                     return Ok(Value::Int(0));
                 }
@@ -341,8 +377,7 @@ pub fn register_rate_limit_builtins(env: &mut Environment) {
                 _ => return Err("RateLimiter instance missing window".to_string()),
             };
 
-            let (allowed, remaining, reset) = RATE_LIMIT_STORE
-                .read(|store| store.status(&key, limit, Duration::from_secs(window)));
+            let (allowed, remaining, reset) = usage(&key, limit, Duration::from_secs(window));
 
             let mut result: HashPairs = HashPairs::default();
             result.insert(HashKey::String("allowed".into()), Value::Bool(allowed));
@@ -379,36 +414,21 @@ pub fn register_rate_limit_builtins(env: &mut Environment) {
                     Some(Value::Int(i)) => i as usize,
                     _ => return Err("RateLimiter instance missing limit".to_string()),
                 };
+                let key = match this.borrow().fields.get("key").cloned() {
+                    Some(Value::String(s)) => s.clone(),
+                    _ => return Err("RateLimiter instance missing key".to_string()),
+                };
+                let window = match this.borrow().fields.get("window").cloned() {
+                    Some(Value::Int(i)) => i as u64,
+                    _ => return Err("RateLimiter instance missing window".to_string()),
+                };
+                let (_, left, reset) = usage(&key, limit, Duration::from_secs(window));
                 let remaining = match this.borrow().fields.get("remaining").cloned() {
                     Some(Value::Int(i)) => i as usize,
-                    _ => {
-                        let key = match this.borrow().fields.get("key").cloned() {
-                            Some(Value::String(s)) => s.clone(),
-                            _ => return Err("RateLimiter instance missing key".to_string()),
-                        };
-                        let window = match this.borrow().fields.get("window").cloned() {
-                            Some(Value::Int(i)) => i as u64,
-                            _ => return Err("RateLimiter instance missing window".to_string()),
-                        };
-                        let (_, rem, _) = RATE_LIMIT_STORE
-                            .read(|store| store.status(&key, limit, Duration::from_secs(window)));
-                        rem
-                    }
+                    _ => left,
                 };
-                let reset = {
-                    let key = match this.borrow().fields.get("key").cloned() {
-                        Some(Value::String(s)) => s.clone(),
-                        _ => return Err("RateLimiter instance missing key".to_string()),
-                    };
-                    let window = match this.borrow().fields.get("window").cloned() {
-                        Some(Value::Int(i)) => i as u64,
-                        _ => return Err("RateLimiter instance missing window".to_string()),
-                    };
-                    let (_, _, reset_time) = RATE_LIMIT_STORE
-                        .read(|store| store.status(&key, limit, Duration::from_secs(window)));
-                    // Rounded up, as `retry_after`: 0 would say "now".
-                    reset_time.as_millis().div_ceil(1000) as i64
-                };
+                // Rounded up, as `retry_after`: 0 would say "now".
+                let reset = reset.as_millis().div_ceil(1000) as i64;
 
                 let mut headers: HashPairs = HashPairs::default();
                 headers.insert(
@@ -441,6 +461,10 @@ pub fn register_rate_limit_builtins(env: &mut Environment) {
                 _ => return Err("RateLimiter instance missing key".to_string()),
             };
 
+            // Here too: this process counts alone while the store is away.
+            if let Some(shared) = SHARED.get() {
+                (shared.reset)(&key);
+            }
             RATE_LIMIT_STORE.write(|store| store.buckets.remove(&*key));
             Ok(Value::Bool(true))
         })),
@@ -454,6 +478,9 @@ pub fn register_rate_limit_builtins(env: &mut Environment) {
             "RateLimiter.reset_all",
             Some(0),
             |_args| {
+                if let Some(shared) = SHARED.get() {
+                    (shared.reset_all)();
+                }
                 RATE_LIMIT_STORE.write(|store| store.buckets.clear());
                 Ok(Value::Bool(true))
             },
@@ -798,12 +825,7 @@ pub fn allow(key: &str, limit: usize, window_secs: u64) -> bool {
     if limit == 0 {
         return true;
     }
-    RATE_LIMIT_STORE.write(|store| {
-        store
-            .get_or_create(key, limit, Duration::from_secs(window_secs))
-            .is_allowed()
-            .0
-    })
+    spend(key, limit, Duration::from_secs(window_secs))
 }
 
 #[cfg(test)]

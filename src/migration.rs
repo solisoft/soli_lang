@@ -314,33 +314,18 @@ pub fn strip_connection_declaration(source: &str) -> String {
     out.join("\n")
 }
 
-/// Collect `.sl` files under `app/models` and `app/services`, then the
-/// adapter files of `config/`, for use as interpreter preambles when running
-/// migrations (or seeds, or `soli runner`).
-///
-/// In the order `soli serve` loads them ([`crate::serve::sl_load_order`]):
-/// value objects, enums and mixin modules first, then each directory's files
-/// before its subdirectories — so a model that includes a concern of
-/// `app/models/concerns/` loads here as it does in the server.
+/// The application's code a migration runs over (and seeds, and `soli
+/// runner`): the models, services, policies, mailers and features the server
+/// loads, in the server's order ([`crate::serve::model_code_files`]), so a
+/// class that loads there loads here.
 pub fn collect_model_preamble_files(app_path: &Path) -> Vec<(PathBuf, String)> {
-    let mut out = Vec::new();
-    for sub in ["models", "services"] {
-        for path in crate::serve::sl_load_order(&app_path.join("app").join(sub)) {
-            if let Ok(content) = fs::read_to_string(&path) {
-                let absolute = path.canonicalize().unwrap_or(path);
-                out.push((absolute, content));
-            }
-        }
-    }
-    // The ports a service asks `adapter(...)` for, bound as the server binds
-    // them: an `adapt` only notes its block, so a migration pays nothing.
-    for path in crate::serve::adapter_files(app_path, false) {
-        if let Ok(content) = fs::read_to_string(&path) {
-            let absolute = path.canonicalize().unwrap_or(path);
-            out.push((absolute, content));
-        }
-    }
-    out
+    crate::serve::model_code_files(app_path)
+        .into_iter()
+        .filter_map(|path| {
+            let content = fs::read_to_string(&path).ok()?;
+            Some((path.canonicalize().unwrap_or(path), content))
+        })
+        .collect()
 }
 
 /// A history row can outlive its file. A file can also be pending.
@@ -1020,7 +1005,7 @@ let db = MigrationDb();
     }
 
     /// Run a migration's full source in this runner's [`MigrationSession`],
-    /// loading `app/models` and `app/services` into it on first use — once
+    /// loading the application's classes into it on first use — once
     /// per run, not once per migration — so migrations can call
     /// `User.create(...)`, run data backfills through the Model API, etc.
     /// without explicit imports, as seeds and the test runner do.
@@ -1179,7 +1164,7 @@ let db = MigrationDb();
 "#
         );
 
-        // `app/models` and `app/services` are loaded once per run, same as the
+        // The application's classes are loaded once per run, same as the
         // SoliDB path, so a data migration can use the Model API without an
         // explicit `import`.
         self.run_in_session(&full_source, None)
@@ -2149,6 +2134,44 @@ end
 
 def down(db)
   db.drop_table("members")
+end
+"#,
+                    );
+                    runner(app).migrate_up().map(|_| ())
+                })();
+                assert!(result.is_ok(), "{result:?}");
+            });
+        }
+
+        /// `config/adapters.sl` binding an interface that lives in
+        /// `app/features/`: `Undefined variable 'Billing' at 1:7` stopped every
+        /// migration of an app the server loads (#1409).
+        #[test]
+        fn an_adapter_of_a_feature_does_not_stop_the_migrations() {
+            with_sqlite_app(&["features"], |app| {
+                let result = (|| -> Result<(), String> {
+                    let feature = app.join("app/features/billing");
+                    fs::create_dir_all(&feature).map_err(|e| e.to_string())?;
+                    fs::create_dir_all(app.join("config")).map_err(|e| e.to_string())?;
+                    fs::write(
+                        feature.join("billing.sl"),
+                        "module Billing\n  interface Gateway\n    def charge(cents: Int) -> Int\n  end\n\n  class Free implements Gateway\n    def charge(cents: Int) -> Int\n      0\n    end\n  end\nend\n",
+                    )
+                    .map_err(|e| e.to_string())?;
+                    fs::write(
+                        app.join("config/adapters.sl"),
+                        "adapt(Billing::Gateway) { Billing::Free.new }\n",
+                    )
+                    .map_err(|e| e.to_string())?;
+                    write_migration(
+                        app,
+                        "20260813000006_charges.sl",
+                        r#"
+def up(db)
+  throw "another adapter" if adapter(Billing::Gateway).charge(5) != 0
+end
+
+def down(db)
 end
 "#,
                     );

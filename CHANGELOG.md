@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-Typed functions run as machine code under `soli serve`, as they do in scripts: a checksum of 256 KB written in Soli goes from 1.8 s to 83 ms in a request. A server with many workers answers its slowest database pages sooner, and `soli serve` gives back the memory that a burst of requests took.
+Typed functions run as machine code under `soli serve`, as they do in scripts: a checksum of 256 KB written in Soli goes from 1.8 s to 83 ms in a request. A server with many workers answers its slowest database pages sooner, and `soli serve` gives back the memory that a burst of requests took. Several processes can serve one application, behind a balancer or during a deploy, without undoing each other's sign-outs or giving a client their rate limits twice. A migration loads what the server loads, and an unknown key in `soli.toml` no longer turns the pinned version off.
 
 ### Performance
 
@@ -10,6 +10,14 @@ Typed functions run as machine code under `soli serve`, as they do in scripts: a
 - **A typed `static def` is compiled**, in applications and in scripts. Of any class or module, with a superclass or not, when it uses no field of the class: `Price.rounded(value, by)`. [Static methods](https://soli.solisoft.net/docs/language/native-kernels#static-methods)
 - **Database pages wait less on a server with many workers.** Each worker ran up to 32 requests at once, which only made the queue of a fast database longer. While the waits are under 1 ms, the workers now share 64. With 16 HTTP workers on 16 processors, the slowest 1% of a page that reads 50 rows takes 1.7 ms instead of 2.8, for about as many requests per second (282,000 against 285,000). An action that calls a slow API still leaves its worker to up to 31 others. With 2 workers, the default in production, or with `SOLI_WORKER_IO=1`, a worker still runs 32. [Requests per worker](https://soli.solisoft.net/docs/getting-started/configuration#worker-concurrency)
 - **`soli serve` gives back the memory of a burst.** A worker kept the memory of all the requests it had run at once until the server stopped. It now keeps that of 4 after 200 ms without a request, and frees the rest little by little when it never rests. After the same test, a server with 16 workers holds 132 MB instead of 287, and one with 2 workers 59 MB instead of 68. [Keeping memory low](https://soli.solisoft.net/docs/getting-started/configuration#keeping-memory-low)
+
+### Fixes
+
+- **A sign-out holds when several processes share the sessions.** With `SOLI_SESSION_DRIVER=solikv`, a request that was writing the session on one process while another signed the user out could save it back, signed in: 99 sign-outs out of 300 in a test made for it. A write now replaces the session it has read and no other; if another process changed it, the write starts again from there. [Shared sessions](https://soli.solisoft.net/docs/security/sessions#several-processes)
+- **Two processes that write the same session keep both writes.** On the `solidb` and `solikv` drivers, the last one to save erased what the other had written: a cart, a flash message, a CSRF token. On `solidb`, a write that met a sign-out made on another process answered a 500; it now does nothing. [Shared sessions](https://soli.solisoft.net/docs/security/sessions#several-processes)
+- **A rate limit is counted once for all the processes of an app.** Each process had its own count, so a limit of 10 sign-in attempts gave 20 with two processes, and 10 more after each restart. When the sessions are in SoliDB or SoliKV, `RateLimiter`, `rate_limiter_from_ip` and `spam_check` now count in the same store. For an app with cookie sessions, set `SOLI_RATE_LIMIT_STORE=solidb` or `solikv`; `memory` keeps one count per process. [Several processes](https://soli.solisoft.net/docs/builtins/rate-limit#several-processes)
+- **Migrations, seeds and `soli runner` load `app/features`, `app/policies` and `app/mailers`.** They loaded the models, the services and `config/adapters.sl` only: an adapter for an interface declared in `app/features` stopped every `soli db:migrate` with "Undefined variable", in an app that `soli serve` runs. The order is now the server's. [Loaded classes](https://soli.solisoft.net/docs/database/migrations#auto-loaded-models)
+- **`soli_version` is read whatever else `soli.toml` holds.** A key this soli did not know, such as `license = "MIT"`, or an array on several lines made it ignore the pinned version and the minimum one without a word: `soli which` said "pinned no". Both are now read on their own. [Exact pin](https://soli.solisoft.net/docs/language/modules#exact-pin)
 
 ## [3.11.5] - 2026-12-29
 

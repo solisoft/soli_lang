@@ -30,12 +30,54 @@ pub(crate) struct Held {
     /// The bodies of the queries.
     queries: Vec<Value>,
     refuses_writes: bool,
+    /// Nobody has written to the collection yet.
+    no_collection: bool,
+    /// What another process does between the next reads and the writes that
+    /// follow them.
+    meanwhile: Vec<Meanwhile>,
+    revision: u64,
+}
+
+/// A write of another process, to the document that was just read.
+#[derive(Clone)]
+pub(crate) enum Meanwhile {
+    Writes(Value),
+    Destroys,
 }
 
 impl Held {
     fn answers(&mut self, writes: bool, request: String) -> bool {
         self.asked.push(request);
         !(writes && self.refuses_writes)
+    }
+
+    /// Store a document as SoliDB does: merged into the one there is, under a
+    /// new revision.
+    fn store(&mut self, key: &str, document: Value) {
+        self.revision += 1;
+        if !document.is_object() {
+            self.sessions.insert(key.to_string(), document);
+            return;
+        }
+        let held = self.sessions.entry(key.to_string()).or_insert(json!({}));
+        for (name, value) in document.as_object().into_iter().flatten() {
+            held[name] = value.clone();
+        }
+        held["_rev"] = json!(format!("r{}", self.revision));
+    }
+
+    /// Answer a read, then let the other process act.
+    fn read(&mut self, key: &str) -> Option<Value> {
+        let read = self.sessions.get(key).cloned();
+        if !self.meanwhile.is_empty() {
+            match self.meanwhile.remove(0) {
+                Meanwhile::Writes(data) => self.store(key, data),
+                Meanwhile::Destroys => {
+                    self.sessions.remove(key);
+                }
+            }
+        }
+        read
     }
 }
 
@@ -82,7 +124,7 @@ impl Fake {
         self.held.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    fn session(&self, id: &str) -> Option<Value> {
+    pub(crate) fn session(&self, id: &str) -> Option<Value> {
         self.held().sessions.get(id).cloned()
     }
 
@@ -91,6 +133,7 @@ impl Fake {
         let now = lifetime::now_ms();
         let session = json!({
             "_key": id,
+            "_rev": "r0",
             "data": {"user_id": 7},
             "last_accessed": now - idle_secs * 1000,
             "created_at": now - created_ms,
@@ -104,7 +147,16 @@ impl Fake {
         Some((lifetime::now_ms() - at) / 1000)
     }
 
-    fn refuses_writes(&self, refuses: bool) {
+    /// What another process does after each of the next reads.
+    pub(crate) fn meanwhile(&self, acts: &[Meanwhile]) {
+        self.held().meanwhile = acts.to_vec();
+    }
+
+    pub(crate) fn has_no_collection(&self, none: bool) {
+        self.held().no_collection = none;
+    }
+
+    pub(crate) fn refuses_writes(&self, refuses: bool) {
         self.held().refuses_writes = refuses;
     }
 
@@ -162,28 +214,43 @@ fn answer_http(stream: TcpStream, held: &Mutex<Held>) -> std::io::Result<()> {
                 held.asked.push(format!("{name} {value}"));
             }
         }
-        let key = path.rsplit('/').next().unwrap_or_default().to_string();
+        let key = path.rsplit('/').next().unwrap_or_default();
+        let key = key.replace("%3A", ":");
         let query = path.ends_with("/cursor");
         let writes = method != "GET" && !query;
         if !held.answers(writes, format!("{method} {path}")) {
             (503, json!({"error": "no room"}))
+        } else if held.no_collection && (query || method != "POST") {
+            (404, json!({"type": "CollectionNotFound"}))
         } else if query {
             held.queries.push(body);
             (200, json!({"result": [], "has_more": false}))
         } else {
             match method {
-                "GET" => match held.sessions.get(&key) {
-                    Some(session) => (200, session.clone()),
-                    None => (404, json!({"error": "DocumentNotFound"})),
+                "GET" => match held.read(&key) {
+                    Some(session) => (200, session),
+                    None => (404, json!({"type": "DocumentNotFound"})),
                 },
                 "POST" => {
                     let key = body["_key"].as_str().unwrap_or_default().to_string();
-                    held.sessions.insert(key, body);
-                    (201, json!({}))
+                    if held.sessions.contains_key(&key) {
+                        (409, json!({"type": "ConflictError"}))
+                    } else {
+                        held.store(&key, body);
+                        (201, json!({}))
+                    }
+                }
+                _ if !held.sessions.contains_key(&key) => {
+                    (404, json!({"type": "DocumentNotFound"}))
                 }
                 "PUT" => {
-                    held.sessions.insert(key, body);
-                    (200, json!({}))
+                    let expected = header(&head, "if-match").map(|rev| rev.trim_matches('"'));
+                    if expected.is_some_and(|rev| held.sessions[&key]["_rev"] != rev) {
+                        (409, json!({"type": "ConflictError"}))
+                    } else {
+                        held.store(&key, body);
+                        (200, json!({}))
+                    }
                 }
                 _ => {
                     held.sessions.remove(&key);
@@ -222,26 +289,49 @@ fn answer_resp(stream: TcpStream, held: &Mutex<Held>) -> std::io::Result<()> {
         let key = word(1).trim_start_matches("soli:session:");
         let answer = {
             let mut held = held.lock().unwrap_or_else(|p| p.into_inner());
-            let writes = matches!(word(0), "SET" | "DEL");
+            let writes = matches!(word(0), "SET" | "DEL" | "EVAL");
             let said = match word(0) {
                 "SET" => format!("SET {} {} {}", word(1), word(3), word(4)),
+                "EVAL" => format!("EVAL {} EX {}", word(3), word(6)),
                 _ => words.join(" "),
             };
             if !held.answers(writes, said) {
                 "-ERR no room\r\n".to_string()
             } else {
                 match word(0) {
-                    "GET" => match held.sessions.get(key) {
+                    "GET" => match held.read(key) {
                         Some(session) => {
                             let session = session.to_string();
                             format!("${}\r\n{session}\r\n", session.len())
                         }
                         None => "$-1\r\n".to_string(),
                     },
+                    // The one script there is: write over what was read.
+                    "EVAL" => {
+                        let key = word(3).trim_start_matches("soli:session:");
+                        let there = held.sessions.get(key).map(Value::to_string);
+                        if there.as_deref().unwrap_or_default() == word(4) {
+                            held.sessions.remove(key);
+                            held.store(key, serde_json::from_str(word(5)).unwrap_or_default());
+                            ":1\r\n".to_string()
+                        } else if there.is_some() {
+                            ":0\r\n".to_string()
+                        } else {
+                            ":-1\r\n".to_string()
+                        }
+                    }
                     "SET" => {
                         let session = serde_json::from_str(word(2)).unwrap_or_default();
                         held.sessions.insert(key.to_string(), session);
                         "+OK\r\n".to_string()
+                    }
+                    "SCAN" => {
+                        let ours = word(3).trim_end_matches('*');
+                        let keys = held.sessions.keys().filter(|key| key.starts_with(ours));
+                        let keys: Vec<String> = keys
+                            .map(|key| format!("${}\r\n{key}\r\n", key.len()))
+                            .collect();
+                        format!("*2\r\n$1\r\n0\r\n*{}\r\n{}", keys.len(), keys.concat())
                     }
                     "DEL" => {
                         held.sessions.remove(key);
@@ -346,6 +436,58 @@ fn keeps_the_contract(store: &dyn SessionStore, fake: &Fake) {
     assert!(store.exists("kept"));
 }
 
+/// Another process has the same session (#1342): what it wrote since the read
+/// is kept, and a session it destroyed is not brought back.
+fn lets_the_other_process_write(store: &dyn SessionStore, fake: &Fake) {
+    lifetime::clear_failure();
+    let theirs = |key: &str| {
+        let now = lifetime::now_ms();
+        Meanwhile::Writes(json!({
+            "_key": "both",
+            "data": {"user_id": 7, key: true},
+            "last_accessed": now,
+            "created_at": now,
+        }))
+    };
+    fake.put("both", 0, DAY_MS);
+    fake.meanwhile(&[theirs("a"), theirs("b")]);
+    store.set("both", "ours", json!(1));
+    for (key, value) in [("ours", Some(json!(1))), ("b", Some(json!(true)))] {
+        assert_eq!(store.get("both", key), value, "{key}");
+    }
+    fake.meanwhile(&[theirs("cart")]);
+    assert_eq!(store.delete("both", "cart"), Some(json!(true)));
+    assert_eq!(store.get("both", "cart"), None);
+    assert_eq!(store.get("both", "user_id"), Some(json!(7)));
+
+    // A write, a removal and a refresh, each after the session was read.
+    for write in [
+        |store: &dyn SessionStore| store.set("both", "k", json!(1)),
+        |store: &dyn SessionStore| assert_eq!(store.delete("both", "user_id"), None),
+        |store: &dyn SessionStore| {
+            store.exists("both");
+        },
+    ] {
+        fake.put("both", 60, DAY_MS);
+        fake.meanwhile(&[Meanwhile::Destroys]);
+        write(store);
+        assert_eq!(fake.session("both"), None);
+    }
+
+    // Two processes that destroy it both succeed.
+    store.destroy("both");
+    assert_eq!(failure(), "");
+
+    // Never quiet for long enough: said, not looped on for good.
+    fake.put("both", 0, DAY_MS);
+    fake.meanwhile(&vec![theirs("busy"); lifetime::MAX_TRIES + 5]);
+    store.set("both", "late", json!(1));
+    assert!(failure().starts_with("Failed to save a session"));
+    fake.meanwhile(&[]);
+    assert_eq!(store.get("both", "late"), None);
+    store.destroy("both");
+}
+
 /// In a request, a session is loaded once, and a write is seen after it.
 fn remembers_in_a_request(store: &dyn SessionStore, fake: &Fake, neighbour: &dyn SessionStore) {
     let reads = || fake.asked("GET");
@@ -388,7 +530,7 @@ fn says_when_nobody_answers(store: &dyn SessionStore) {
     assert!(failure().starts_with("Failed to read a session"));
 }
 
-fn nobody() -> Result<u16, String> {
+pub(crate) fn nobody() -> Result<u16, String> {
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     Ok(port)
@@ -399,12 +541,14 @@ fn solidb_keeps_the_session_contract() -> Outcome {
     let (fake, other) = (Fake::solidb()?, Fake::solidb()?);
     let store = fake.solidb_store();
     keeps_the_contract(&store, &fake);
+    lets_the_other_process_write(&store, &fake);
     remembers_in_a_request(&store, &fake, &other.solidb_store());
     says_when_nobody_answers(&SolidbSessionStore::new(
         format!("127.0.0.1:{}", nobody()?),
         "app".to_string(),
     ));
     assert_eq!(store.driver_name(), "solidb");
+    assert!(store.counters().is_some());
     Ok(())
 }
 
@@ -413,6 +557,7 @@ fn solikv_keeps_the_session_contract() -> Outcome {
     let (fake, other) = (Fake::solikv()?, Fake::solikv()?);
     let store = fake.solikv_store();
     keeps_the_contract(&store, &fake);
+    lets_the_other_process_write(&store, &fake);
     remembers_in_a_request(&store, &fake, &other.solikv_store());
     says_when_nobody_answers(&SolikvSessionStore::new(
         "127.0.0.1".to_string(),
@@ -420,6 +565,7 @@ fn solikv_keeps_the_session_contract() -> Outcome {
         None,
     ));
     assert_eq!(store.driver_name(), "solikv");
+    assert!(store.counters().is_some());
     Ok(())
 }
 

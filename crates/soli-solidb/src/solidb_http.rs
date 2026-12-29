@@ -37,7 +37,31 @@ pub enum SoliDBError {
     CommitUnknown { tx_id: String, detail: String },
 }
 
+/// What a write that expects a given state of its target did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConditionalWrite {
+    Written,
+    /// Someone else wrote it since it was read: read it again.
+    Changed,
+    /// It is not there any more.
+    Gone,
+}
+
 impl SoliDBError {
+    /// The document, not the collection: that one stays an error.
+    fn is_document_not_found(&self) -> bool {
+        matches!(self, Self::Request { message } if message.contains("DocumentNotFound"))
+    }
+
+    /// The collection does not exist: nobody has written to it yet.
+    pub fn is_collection_not_found(&self) -> bool {
+        matches!(self, Self::Request { message } if message.contains("CollectionNotFound"))
+    }
+
+    fn is_conflict(&self) -> bool {
+        matches!(self, Self::Request { message } if message.starts_with("HTTP 409"))
+    }
+
     pub fn is_commit_outcome_unknown(&self) -> bool {
         matches!(self, Self::CommitUnknown { .. })
     }
@@ -257,7 +281,7 @@ impl SoliDBClient {
         body: Option<&Value>,
         timeout: Option<std::time::Duration>,
     ) -> Result<Value, SoliDBError> {
-        self.request_sized(method, path, body, timeout)
+        self.request_sized(method, path, body, timeout, None)
             .map(|(value, _)| value)
     }
 
@@ -267,12 +291,16 @@ impl SoliDBClient {
         path: &str,
         body: Option<&Value>,
         timeout: Option<std::time::Duration>,
+        if_match: Option<&str>,
     ) -> Result<(Value, usize), SoliDBError> {
         let url = format!("{}{}", self.base_url, path);
         let client = crate::hooks::db_http_client();
         let mut request = self.apply_auth(client.request(method.clone(), &url));
 
         request = request.header("Accept", "application/json");
+        if let Some(rev) = if_match {
+            request = request.header("If-Match", format!("\"{rev}\""));
+        }
 
         // An explicit per-call timeout (readiness probe) wins; otherwise the
         // ORM's thread-local `.timeout(secs)` / `db.timeout(secs)` override
@@ -579,8 +607,7 @@ impl SoliDBClient {
         );
         match self.request(reqwest::Method::GET, &path, None) {
             Ok(response) => Ok(Some(response)),
-            // The document, not the collection: that one stays an error.
-            Err(e) if e.to_string().contains("DocumentNotFound") => Ok(None),
+            Err(e) if e.is_document_not_found() => Ok(None),
             Err(e) => Err(e),
         }
     }
@@ -602,6 +629,53 @@ impl SoliDBClient {
         );
         let response: Value = self.request(reqwest::Method::PUT, &path, Some(&document))?;
         Ok(response)
+    }
+
+    /// [`update`](Self::update) of the revision `rev` alone (of any, without
+    /// one), and of a document that exists.
+    pub fn update_if(
+        &self,
+        collection: &str,
+        key: &str,
+        document: &Value,
+        rev: Option<&str>,
+    ) -> Result<ConditionalWrite, SoliDBError> {
+        crate::hooks::mark_durable_write();
+        let path = format!(
+            "/_api/database/{}/document/{}/{}",
+            seg(self.get_db()?)?,
+            seg(collection)?,
+            seg(key)?
+        );
+        match self.request_sized(reqwest::Method::PUT, &path, Some(document), None, rev) {
+            Ok(_) => Ok(ConditionalWrite::Written),
+            Err(e) if e.is_document_not_found() => Ok(ConditionalWrite::Gone),
+            Err(e) if e.is_conflict() => Ok(ConditionalWrite::Changed),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// [`insert`](Self::insert) that says when the key is taken.
+    pub fn insert_new(
+        &self,
+        collection: &str,
+        key: &str,
+        document: Value,
+    ) -> Result<ConditionalWrite, SoliDBError> {
+        match self.insert(collection, Some(key), document) {
+            Ok(_) => Ok(ConditionalWrite::Written),
+            Err(e) if e.is_conflict() => Ok(ConditionalWrite::Changed),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// [`delete`](Self::delete) that says whether the document was there.
+    pub fn delete_existing(&self, collection: &str, key: &str) -> Result<bool, SoliDBError> {
+        match self.delete(collection, key) {
+            Ok(()) => Ok(true),
+            Err(e) if e.is_document_not_found() => Ok(false),
+            Err(e) => Err(e),
+        }
     }
 
     pub fn delete(&self, collection: &str, key: &str) -> Result<(), SoliDBError> {
@@ -677,7 +751,7 @@ impl SoliDBClient {
         }
         let path = format!("/_api/database/{}/cursor", seg(db)?);
         let (mut response, mut size) =
-            self.request_sized(reqwest::Method::POST, &path, Some(&payload), None)?;
+            self.request_sized(reqwest::Method::POST, &path, Some(&payload), None, None)?;
         let stats = observe(&response);
 
         // Drain the cursor to completion. SolidB caps each batch at `batchSize`
@@ -704,6 +778,7 @@ impl SoliDBClient {
             let (mut batch, len) = self.request_sized(
                 reqwest::Method::PUT,
                 &format!("/_api/cursor/{}", seg(id)?),
+                None,
                 None,
                 None,
             )?;

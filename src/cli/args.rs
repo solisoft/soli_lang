@@ -281,7 +281,8 @@ pub enum Command {
         folder: String,
     },
     /// `soli runner <file.sl | -e code> [folder]`: run code with the app
-    /// loaded (`.env`, the database config, `app/models`, `app/services`).
+    /// loaded (`.env`, the database config, the models and the classes beside
+    /// them).
     Runner {
         folder: String,
         script: RunnerScript,

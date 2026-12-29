@@ -6448,7 +6448,7 @@ Resets the rate limit for this instance's key.
 
 **RateLimiter.reset_all()**
 
-Resets all rate limit counters.
+Resets all rate limit counters of the application.
 
 **Returns:** Bool
 
@@ -6457,6 +6457,33 @@ Resets all rate limit counters.
 Cleans up expired rate limit entries.
 
 **Returns:** Bool
+
+### Several processes
+
+Every worker of a process counts the same limit. Several processes (instances
+behind a balancer, or the old and the new one during a deploy) count it together
+when the sessions are in SoliDB or SoliKV: the counters live beside them, and
+survive a restart. Nothing to set.
+
+With sessions in memory, on disk or in a cookie, each process counts alone: a
+client gets the limit once per process, and again after a restart. Name a store
+to change that:
+
+```bash
+SOLI_RATE_LIMIT_STORE=solidb   # SOLI_SOLIDB_HOST, SOLI_SOLIDB_DATABASE and the credentials
+SOLI_RATE_LIMIT_STORE=solikv   # SOLI_SOLIKV_HOST, SOLI_SOLIKV_PORT, SOLI_SOLIKV_TOKEN
+SOLI_RATE_LIMIT_STORE=memory   # one count per process, whatever the sessions use
+```
+
+- A shared limit asks the store twice per `allowed()`, once per `throttle()`,
+  `status()` or `headers()`. A spent budget is refused without asking for up to a
+  second. `memory` avoids that cost for a limiter in front of every request.
+- A request counts for its window, plus up to a sixtieth of it.
+- When the store does not answer, nobody is refused for it: the process counts
+  alone for 10 seconds, says so in the log, then asks again.
+- Applications that share a store do not share a budget: the counters carry the
+  `name` of `soli.toml`. Keys are stored hashed.
+- Specs count in memory (`APP_ENV=test`) unless the variable is set.
 
 ### Helper Functions
 

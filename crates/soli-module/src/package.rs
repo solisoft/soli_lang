@@ -652,35 +652,70 @@ pub fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
 /// pins, with the manifest's path for use in messages.
 ///
 /// `None` when there is no manifest, no `soli_version`, a minimum-only
-/// `soli_version`, an unparseable manifest, or a pin that fails
-/// [`is_valid_version`] — the same best-effort posture as
-/// [`enforce_min_soli_version`]. A project whose manifest we cannot read must
-/// keep working on the soli the user invoked.
+/// `soli_version`, or a pin that fails [`is_valid_version`]. A manifest this
+/// soli cannot read otherwise still pins (see [`declared`]).
 ///
 /// **`start_dir` must be absolute.** [`Package::find`] walks by `PathBuf::pop`,
 /// which on a relative `"."` pops once and stops, so a relative argument only
 /// ever examines its own directory.
 pub fn pinned_soli_version(start_dir: &Path) -> Option<(String, PathBuf)> {
-    let manifest = Package::find(start_dir)?;
-    let pkg = Package::load(&manifest).ok()?;
-    let pin = pkg.exact_pin()?.to_string();
+    let (package, manifest) = requirement_from(start_dir)?;
+    let pin = package.exact_pin()?.to_string();
     Some((pin, manifest))
 }
 
 /// Walk up from `start_dir` for a `soli.toml` and enforce its `soli_version`.
 ///
-/// Best-effort: no manifest, no `soli_version`, or a manifest the subset parser
-/// can't fully read all resolve to `Ok(())` — this check never *newly* blocks a
-/// project the parser chokes on. Returns `Err` only when a minimum is declared
-/// and the running interpreter is older than it.
+/// `Ok(())` without a manifest or a `soli_version`. A manifest with something
+/// this soli does not know is not a reason to skip the check: it is what a
+/// project written for a newer soli looks like.
 pub fn enforce_min_soli_version(start_dir: &Path) -> Result<(), String> {
-    let Some(manifest) = Package::find(start_dir) else {
-        return Ok(());
+    match requirement_from(start_dir) {
+        Some((package, _)) => package.check_soli_version(crate::hooks::soli_version()),
+        None => Ok(()),
+    }
+}
+
+/// The `soli_version` of the project `start_dir` is in, alone in a package,
+/// and the manifest it was read from.
+fn requirement_from(start_dir: &Path) -> Option<(Package, PathBuf)> {
+    let manifest = Package::find(start_dir)?;
+    let content = fs::read_to_string(&manifest).ok()?;
+    let package = Package {
+        soli_version: declared(&content, "soli_version"),
+        ..Package::default()
     };
-    let Ok(pkg) = Package::load(&manifest) else {
-        return Ok(());
-    };
-    pkg.check_soli_version(crate::hooks::soli_version())
+    Some((package, manifest))
+}
+
+/// The `name` a manifest declares, whatever else it holds.
+pub fn declared_name(manifest: &Path) -> Option<String> {
+    declared(&fs::read_to_string(manifest).ok()?, "name")
+}
+
+/// A text of `[package]`, whatever the rest of the manifest holds.
+///
+/// Not through [`Package::parse`], which refuses a key it does not know: that
+/// turned the pin off in the one case it is for, an older soli meeting the
+/// manifest of a newer project. A text that is not TOML (the parser also takes
+/// `name = app`) is read line by line.
+fn declared(content: &str, key: &str) -> Option<String> {
+    let manifest = content.parse::<toml::Table>().unwrap_or_default();
+    let value = manifest.get("package").and_then(|p| p.get(key));
+    if let Some(text) = value.and_then(|v| v.as_str()) {
+        return Some(text.to_string());
+    }
+    let mut in_package = false;
+    for line in content.lines().map(|line| strip_comment(line).trim()) {
+        if line.starts_with('[') && line.ends_with(']') {
+            in_package = line == "[package]";
+        } else if let Some((found, value)) = line.split_once('=').filter(|_| in_package) {
+            if found.trim() == key {
+                return parse_string_value(value).ok();
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -896,6 +931,63 @@ soli_version = "=2.35.1" # pinned until the audit is done
         assert_eq!(pkg.description.as_deref(), Some("tracks #hashtags"));
         assert_eq!(pkg.soli_version.as_deref(), Some("=2.35.1"));
         assert_eq!(pkg.exact_pin(), Some("2.35.1"));
+    }
+
+    /// A manifest from a newer soli still says which soli runs it.
+    #[test]
+    fn the_required_version_is_read_from_a_manifest_soli_cannot_load() {
+        let pinned = "name = \"a\"\nsoli_version = \"=3.3.1\"";
+        for manifest in [
+            format!("[package]\n{pinned}"),
+            format!("[package]\n{pinned}\n\n[later]\nx = true"),
+            format!("[package]\nlicense = \"MIT\"\n{pinned}"),
+            format!("[package]\nauthors = [\n  \"x\",\n]\n{pinned}"),
+            format!("[package]\n{pinned}\n[dependencies]\nx = {{ registry = \"y\" }}"),
+            format!("edition = 4\n[package]\n{pinned}"),
+            "[package]\nsoli_version = '=3.3.1'".to_string(),
+            // Not TOML: a bare value, which the parser takes.
+            "[package]\nname = a\nsoli_version = \"=3.3.1\" # audit".to_string(),
+            "[package]\nname = a\nsoli_version = =3.3.1".to_string(),
+        ] {
+            assert_eq!(
+                declared(&manifest, "soli_version").as_deref(),
+                Some("=3.3.1"),
+                "{manifest}"
+            );
+        }
+        for manifest in [
+            "",
+            "[package]\nname = \"a\"",
+            "[tool]\nsoli_version = \"=3.3.1\"",
+            "[tool]\nname = a\nsoli_version = \"=3.3.1\"",
+            "soli_version = \"=3.3.1\"",
+        ] {
+            assert_eq!(declared(manifest, "soli_version"), None, "{manifest}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_key_turns_neither_the_pin_nor_the_minimum_off() -> Result<(), String> {
+        let project = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let manifest = project.path().join("soli.toml");
+        let declare = |version: &str| {
+            let text = format!(
+                "[package]\nname = \"a\"\nlicense = \"MIT\"\nsoli_version = \"{version}\"\n"
+            );
+            fs::write(&manifest, text).map_err(|e| e.to_string())
+        };
+        declare("=3.3.1")?;
+        assert_eq!(
+            pinned_soli_version(project.path()),
+            Some(("3.3.1".to_string(), manifest.clone()))
+        );
+        assert_eq!(declared_name(&manifest).as_deref(), Some("a"));
+        declare("999.0.0")?;
+        assert_eq!(pinned_soli_version(project.path()), None);
+        assert!(enforce_min_soli_version(project.path()).is_err());
+        declare("=../../evil")?;
+        assert_eq!(pinned_soli_version(project.path()), None);
+        Ok(())
     }
 
     #[test]

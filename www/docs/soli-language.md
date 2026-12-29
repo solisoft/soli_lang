@@ -5062,6 +5062,10 @@ invoked: `soli update`, `soli new`, `soli which`, `--version` and `--help`.
 **Escape hatch.** `SOLI_NO_PIN=1` skips the switch entirely, for CI, an
 air-gapped machine, or bisecting a version-dependent bug.
 
+**The rest of the file does not matter.** The pin and the minimum are read even
+when `soli.toml` holds a key, a section or a dependency this soli does not know,
+as the manifest of a newer project does.
+
 **Older soli binaries ignore the pin** rather than failing on it: they read
 `"=2.0.3"` as an unrecognised minimum, conclude it is satisfied, and carry on.
 So adding a pin does not break collaborators who have not upgraded — it just

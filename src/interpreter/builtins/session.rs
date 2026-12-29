@@ -101,6 +101,12 @@ pub trait SessionStore: Send + Sync {
     fn cleanup(&self);
     fn driver_name(&self) -> &'static str;
 
+    /// Where the processes of an application count its rate limits together:
+    /// a store that all of them reach has one.
+    fn counters(&self) -> Option<&dyn super::rate_limit_shared::Counters> {
+        None
+    }
+
     /// Does a session with this id exist, without creating one?
     ///
     /// The default probes with `get`, which every store implements as a

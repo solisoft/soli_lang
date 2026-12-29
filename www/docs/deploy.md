@@ -545,6 +545,10 @@ keeps in memory decides what else to set:
   instance it connected to for its whole life, so WebSockets need no sticky sessions.
 - **Sessions.** The default `in_memory` session driver is per process: pick `cookie`, `solidb`
   or `solikv` (`SOLI_SESSION_DRIVER`), or make the balancer sticky.
+- **Rate limits.** With `solidb` or `solikv` sessions, the instances count `RateLimiter` limits
+  together, in the same store. With `cookie` sessions each one counts alone, so a client gets the
+  limit once per instance, and again after a restart: set `SOLI_RATE_LIMIT_STORE=solidb` (or
+  `solikv`) — see [several processes](builtins.md#several-processes).
 - **LiveView.** `live_update` already crosses processes through the `_live_bus` collection on
   SoliDB. A LiveView file upload is stashed by the process that received `POST /live/upload`,
   so that request must reach the instance holding the view's socket: keep LiveView pages on a

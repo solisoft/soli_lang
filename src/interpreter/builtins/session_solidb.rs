@@ -6,9 +6,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use uuid::Uuid;
 
-use crate::solidb_http::{SoliDBClient, SoliDBError};
+use crate::solidb_http::{ConditionalWrite, SoliDBClient, SoliDBError};
 
 use super::model::crud;
+use super::rate_limit_shared::{Counters, Held};
 use super::session::SessionStore;
 use super::session_lifetime::{self as lifetime, id_lock};
 use super::session_request_cache as request_cache;
@@ -20,6 +21,9 @@ struct SessionDocument {
     data: HashMap<String, JsonValue>,
     created_at: i64,
     last_accessed: i64,
+    /// The revision that was read, which a write replaces (`update_if`).
+    #[serde(rename = "_rev", default, skip_serializing)]
+    rev: Option<String>,
 }
 
 impl SessionDocument {
@@ -30,6 +34,7 @@ impl SessionDocument {
             data: HashMap::new(),
             created_at: now,
             last_accessed: now,
+            rev: None,
         }
     }
 
@@ -57,6 +62,8 @@ pub struct SolidbSessionStore {
     request_counter: AtomicU64,
     /// Unix seconds of the last sweep of expired sessions (`cleanup_due`).
     last_cleanup: AtomicU64,
+    /// The same for the counters of the rate limits.
+    last_count_sweep: AtomicU64,
     /// SEC-025: authenticate worker → SoliDB calls so a network attacker
     /// (or an unrelated tenant on the same DB) can't read or forge
     /// session documents. At most one of {api_key} or {username+password}
@@ -75,6 +82,7 @@ impl SolidbSessionStore {
             max_age: Duration::from_secs(24 * 60 * 60),
             request_counter: AtomicU64::new(0),
             last_cleanup: AtomicU64::new(lifetime::now_secs()),
+            last_count_sweep: AtomicU64::new(lifetime::now_secs()),
             api_key: None,
             username: None,
             password: None,
@@ -139,6 +147,16 @@ impl SolidbSessionStore {
         Ok(client)
     }
 
+    /// Delete the rate limit counters whose window has passed.
+    fn purge_counters(client: &SoliDBClient) {
+        let sdbql =
+            format!("FOR doc IN {COUNTERS} FILTER doc.ends < @now REMOVE doc IN {COUNTERS}");
+        let now = HashMap::from([("now".to_string(), serde_json::json!(lifetime::now_ms()))]);
+        if let Err(e) = client.query(&sdbql, Some(now)) {
+            eprintln!("Rate limit cleanup failed: {}", e);
+        }
+    }
+
     /// Delete every expired session in one server-side bulk `REMOVE`,
     /// instead of listing up to 1000 docs and firing a separate blocking
     /// HTTP DELETE per expired key. The collection name is operator-set
@@ -168,17 +186,20 @@ impl SolidbSessionStore {
     /// with the CPU otherwise idle. Now it's one bulk query on a detached
     /// thread, so no user request ever waits on GC.
     fn spawn_cleanup(&self) {
+        let (collection, max_age) = (self.collection.clone(), self.max_age);
+        self.spawn(move |client| Self::purge_expired(client, &collection, max_age));
+    }
+
+    fn spawn(&self, sweep: impl FnOnce(&SoliDBClient) + Send + 'static) {
         let host = self.host.clone();
         let database = self.database.clone();
-        let collection = self.collection.clone();
         let api_key = self.api_key.clone();
         let username = self.username.clone();
         let password = self.password.clone();
-        let max_age = self.max_age;
 
         std::thread::spawn(move || {
             match Self::build_client(&host, &database, &api_key, &username, &password) {
-                Ok(client) => Self::purge_expired(&client, &collection, max_age),
+                Ok(client) => sweep(&client),
                 Err(e) => eprintln!("Session cleanup: failed to connect to SoliDB: {}", e),
             }
         });
@@ -235,16 +256,23 @@ impl SolidbSessionStore {
     // of the handler on the tree-walker writes the same session again. A
     // handler that set a session key and then raised its own error would
     // otherwise be demoted for good, as if it had written app data.
-    fn save_session(&self, session: &SessionDocument) -> Result<(), String> {
+    fn save_session(&self, session: &SessionDocument) -> Result<ConditionalWrite, String> {
         let client = self.create_client().map_err(|e| e.to_string())?;
         let doc_value = serde_json::to_value(session)
             .map_err(|e| format!("Failed to serialize session: {}", e))?;
+        let read = session.rev.as_deref();
 
         crud::without_durable_mark(|| {
-            client.update(&self.collection, &session.key, doc_value, true)
+            client.update_if(&self.collection, &session.key, &doc_value, read)
         })
-        .map_err(|e| e.to_string())?;
-        Ok(())
+        .map_err(|e| e.to_string())
+    }
+
+    fn delete_document(&self, collection: &str, key: &str) -> Result<(), String> {
+        let client = self.create_client().map_err(|e| e.to_string())?;
+        crud::without_durable_mark(|| client.delete_existing(collection, key))
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
 
     fn insert_session(&self, session: &SessionDocument) -> Result<(), String> {
@@ -265,20 +293,78 @@ impl SolidbSessionStore {
     /// loaded the session before a `destroy`/`regenerate` and saved it after
     /// brought it back. The memo is dropped rather than trusted — the stored
     /// document is whatever SoliDB's merging update made of ours.
-    fn update<R>(
-        &self,
-        session_id: &str,
-        change: impl FnOnce(&mut SessionDocument) -> R,
-    ) -> Option<R> {
+    fn update<R>(&self, session_id: &str, change: impl Fn(&mut SessionDocument) -> R) -> Option<R> {
         let _guard = id_lock(session_id);
         request_cache::forget(self.memo_id(), session_id);
-        let mut session = self.load_live(session_id)?;
-        session.touch();
-        let result = change(&mut session);
-        if let Err(e) = self.save_session(&session) {
-            lifetime::failed("save", e);
+        lifetime::rewrite(
+            || self.load_live(session_id),
+            |session| {
+                session.touch();
+                change(session)
+            },
+            |session| self.save_session(session),
+        )
+        .map(|(_, result)| result)
+    }
+}
+
+/// The collection of the rate limits, beside the sessions.
+const COUNTERS: &str = "_rate_limits";
+
+/// A counter is `{app, count, ends}`: `ends` is when nothing of it counts any
+/// more, in milliseconds.
+impl Counters for SolidbSessionStore {
+    fn load(&self, key: &str) -> Result<Option<Held>, String> {
+        let client = self.create_client().map_err(|e| e.to_string())?;
+        let doc = client.get(COUNTERS, key);
+        // No collection yet: the first write creates it.
+        let doc = doc.or_else(|e| match e.is_collection_not_found() {
+            true => Ok(None),
+            false => Err(e.to_string()),
+        })?;
+        Ok(doc.map(|doc| Held {
+            text: doc["count"].as_str().unwrap_or_default().to_string(),
+            revision: doc["_rev"].as_str().map(str::to_string),
+        }))
+    }
+
+    fn save(
+        &self,
+        key: &str,
+        text: &str,
+        over: Option<&Held>,
+        ttl: u64,
+    ) -> Result<ConditionalWrite, String> {
+        let client = self.create_client().map_err(|e| e.to_string())?;
+        let app = key.split(':').next();
+        let ends = lifetime::now_ms() + ttl as i64 * 1000;
+        let doc = serde_json::json!({"app": app, "count": text, "ends": ends});
+        let Some(held) = over else {
+            if lifetime::cleanup_due(&self.last_count_sweep, lifetime::now_secs()) {
+                self.spawn(Self::purge_counters);
+            }
+            return crud::without_durable_mark(|| client.insert_new(COUNTERS, key, doc))
+                .map_err(|e| e.to_string());
+        };
+        crud::without_durable_mark(|| {
+            client.update_if(COUNTERS, key, &doc, held.revision.as_deref())
+        })
+        .map_err(|e| e.to_string())
+    }
+
+    fn remove(&self, key: &str) -> Result<(), String> {
+        self.delete_document(COUNTERS, key)
+    }
+
+    fn remove_all(&self, app: &str) -> Result<(), String> {
+        let client = self.create_client().map_err(|e| e.to_string())?;
+        let sdbql =
+            format!("FOR doc IN {COUNTERS} FILTER doc.app == @app REMOVE doc IN {COUNTERS}");
+        let app = HashMap::from([("app".to_string(), serde_json::json!(app))]);
+        match crud::without_durable_mark(|| client.query(&sdbql, Some(app))) {
+            Err(e) if !e.is_collection_not_found() => Err(e.to_string()),
+            _ => Ok(()),
         }
-        Some(result)
     }
 }
 
@@ -362,7 +448,7 @@ impl SessionStore for SolidbSessionStore {
     // made of ours, so the next read in this request reloads it.
     fn set(&self, session_id: &str, key: &str, value: JsonValue) {
         self.update(session_id, |session| {
-            session.data.insert(key.to_string(), value);
+            session.data.insert(key.to_string(), value.clone());
         });
     }
 
@@ -374,10 +460,8 @@ impl SessionStore for SolidbSessionStore {
     fn destroy(&self, session_id: &str) {
         let _guard = id_lock(session_id);
         request_cache::forget(self.memo_id(), session_id);
-        let deleted = self.create_client().and_then(|client| {
-            crud::without_durable_mark(|| client.delete(&self.collection, session_id))
-        });
-        if let Err(e) = deleted {
+        // One another process has just destroyed is as gone as it should be.
+        if let Err(e) = self.delete_document(&self.collection, session_id) {
             lifetime::failed("destroy", e);
         }
     }
@@ -428,6 +512,10 @@ impl SessionStore for SolidbSessionStore {
         "solidb"
     }
 
+    fn counters(&self) -> Option<&dyn Counters> {
+        Some(self)
+    }
+
     /// Read-only `RETURN 1` over the pooled connection — keeps the shared
     /// HTTP client's keep-alive to the session host from idling out. See
     /// `session::spawn_session_keep_warm`.
@@ -464,6 +552,45 @@ mod tests {
         let _ = store.regenerate(&id);
         store.cleanup();
         assert!(!crud::had_durable_commit());
+    }
+
+    /// A counter of the rate limits goes once its window has passed: the first
+    /// one of a minute sweeps the others.
+    #[test]
+    fn a_new_counter_sweeps_at_most_once_a_minute() -> Result<(), String> {
+        let fake = super::super::session::store_tests::Fake::solidb()?;
+        let store = fake.solidb_store();
+        store.save("app:1", "[]", None, 60)?;
+        assert_eq!(fake.queries(), 0);
+        store.last_count_sweep.store(0, Ordering::Relaxed);
+        store.save("app:2", "[]", None, 60)?;
+        let query = fake.swept().ok_or("no sweep")?;
+        let sdbql = query["query"].as_str().unwrap_or_default();
+        assert!(sdbql.starts_with("FOR doc IN _rate_limits FILTER doc.ends < @now"));
+        let now = query["bindVars"]["now"].as_i64().unwrap_or_default();
+        assert!((lifetime::now_ms() - now).abs() < 5_000, "{now}");
+
+        let counter = fake.session("app:2").unwrap_or_default();
+        assert_eq!(
+            (&counter["app"], &counter["count"]),
+            (&"app".into(), &"[]".into())
+        );
+        let lasts = counter["ends"].as_i64().unwrap_or_default() - lifetime::now_ms();
+        assert!((55_000..=60_000).contains(&lasts), "{lasts}");
+        Ok(())
+    }
+
+    #[test]
+    fn a_collection_nobody_wrote_to_holds_no_counter() -> Result<(), String> {
+        use super::super::session::store_tests::{nobody, Fake};
+        let fake = Fake::solidb()?;
+        fake.has_no_collection(true);
+        let store = fake.solidb_store();
+        assert!(store.load("app:1")?.is_none());
+        assert_eq!(store.remove_all("app"), Ok(()));
+        let away = SolidbSessionStore::new(format!("127.0.0.1:{}", nobody()?), "app".to_string());
+        assert!(away.load("app:1").is_err() && away.remove_all("app").is_err());
+        Ok(())
     }
 
     /// Creating a session sweeps once the last sweep is a minute old.
