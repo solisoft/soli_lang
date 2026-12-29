@@ -102,6 +102,9 @@ fn write_value(out: &mut Vec<u8>, value: &Value, depth: usize) -> Result<(), Str
                 write_str(out, &xml);
                 return Ok(());
             }
+            if let Some(numbers) = super::floats::numbers(&instance) {
+                return write_value(out, &super::floats::to_array(&numbers), depth);
+            }
             // Enum value: a bare tag for a unit variant, otherwise
             // `{"variant": tag, ...payload}`.
             if let Some(tag) = enum_variant_tag(&instance) {

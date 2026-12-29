@@ -244,6 +244,9 @@ pub fn value_to_json(value: &Value) -> Result<serde_json::Value, String> {
                 if let Some(xml) = crate::hooks::xml_display(&borrow) {
                     return Ok(serde_json::Value::String(xml));
                 }
+                if let Some(numbers) = super::floats::numbers(&borrow) {
+                    return inner(&super::floats::to_array(&numbers), depth);
+                }
                 // Enum value → tag string (unit) or { "variant": tag, ...payload }
                 // (payload). This is what gets stored in the DB; the model
                 // `enum_field` DSL reconstructs it on read.

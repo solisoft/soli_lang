@@ -994,6 +994,17 @@ impl TypeChecker {
             // A Future resolves transparently at runtime (`HTTP.get(url)["status"]`),
             // the same way member access on one is permissive above.
             Type::Future(_) => Ok(Type::Any),
+            // The one class whose instances have a place for each index.
+            Type::Class(class) if class.name == "Floats" => {
+                if !matches!(idx_type, Type::Int | Type::Any | Type::Unknown) {
+                    return Err(TypeError::mismatch(
+                        "Int",
+                        format!("{}", idx_type),
+                        index.span,
+                    ));
+                }
+                Ok(Type::Float)
+            }
             // An instance reads and writes its fields by name — `this[champ]`,
             // `record[field] = value` — as both engines do for any class. A
             // class whose parent is not in this file may also be indexed by

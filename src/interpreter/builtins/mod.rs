@@ -210,6 +210,7 @@ pub mod factories;
 pub mod fcm;
 pub mod file;
 pub mod flash;
+pub mod floats;
 pub mod framework_classes;
 pub use soli_crypto::hash;
 pub use soli_crypto::hex;

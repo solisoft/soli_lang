@@ -49,6 +49,18 @@ fn type_of(written: &str) -> Type {
     }
 }
 
+/// What Soli gives for a parameter: numbers in an array, or in a `Floats`.
+fn param_of(written: &str) -> Type {
+    let array = type_of(written);
+    match written {
+        "Float[]" | "Float32[]" => {
+            let floats = Type::Class(ClassType::new("Floats".to_string()));
+            Type::union(vec![array, floats])
+        }
+        _ => array,
+    }
+}
+
 impl TypeChecker {
     /// Declares the class of a block under `name`, or under a name of its own
     /// when it is not a class of the application (`codec = @zeus{ … }`).
@@ -75,7 +87,7 @@ impl TypeChecker {
             let method = MethodInfo {
                 name: function.name.to_string(),
                 params: params
-                    .map(|(name, ty)| (name.to_string(), type_of(ty)))
+                    .map(|(name, ty)| (name.to_string(), param_of(ty)))
                     .collect(),
                 return_type: function.returns.map_or(Type::Any, type_of),
                 is_private: false,

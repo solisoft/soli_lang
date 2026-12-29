@@ -14,19 +14,29 @@ use mimalloc::MiMalloc;
 struct CountingAlloc;
 
 #[cfg(not(target_arch = "wasm32"))]
+impl CountingAlloc {
+    /// Counts the memory at `ptr`, unless the system had none to give: a
+    /// program goes on after `Floats.new` of a length that no machine holds.
+    #[inline]
+    fn count(ptr: *mut u8, size: usize) -> *mut u8 {
+        if !ptr.is_null() {
+            solilang::debug::profiler::note_alloc(size);
+            solilang::debug::heap::note_alloc(size);
+        }
+        ptr
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 unsafe impl std::alloc::GlobalAlloc for CountingAlloc {
     #[inline]
     unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
-        solilang::debug::profiler::note_alloc(layout.size());
-        solilang::debug::heap::note_alloc(layout.size());
-        MiMalloc.alloc(layout)
+        Self::count(MiMalloc.alloc(layout), layout.size())
     }
 
     #[inline]
     unsafe fn alloc_zeroed(&self, layout: std::alloc::Layout) -> *mut u8 {
-        solilang::debug::profiler::note_alloc(layout.size());
-        solilang::debug::heap::note_alloc(layout.size());
-        MiMalloc.alloc_zeroed(layout)
+        Self::count(MiMalloc.alloc_zeroed(layout), layout.size())
     }
 
     #[inline]
@@ -37,13 +47,12 @@ unsafe impl std::alloc::GlobalAlloc for CountingAlloc {
 
     #[inline]
     unsafe fn realloc(&self, ptr: *mut u8, layout: std::alloc::Layout, new_size: usize) -> *mut u8 {
+        let moved = MiMalloc.realloc(ptr, layout, new_size);
         if new_size > layout.size() {
-            solilang::debug::profiler::note_alloc(new_size - layout.size());
-            solilang::debug::heap::note_alloc(new_size - layout.size());
-        } else {
-            solilang::debug::heap::note_free(layout.size() - new_size);
+            return Self::count(moved, new_size - layout.size());
         }
-        MiMalloc.realloc(ptr, layout, new_size)
+        solilang::debug::heap::note_free(layout.size() - new_size);
+        moved
     }
 }
 

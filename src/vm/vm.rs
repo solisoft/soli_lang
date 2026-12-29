@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use crate::error::RuntimeError;
 use crate::interpreter::executor::MAX_CALL_DEPTH;
+use crate::interpreter::floats;
 use crate::interpreter::value::{
     build_interpolated, hash_get_value, hash_set_value, same_string, Class, HashKey, HashPairs,
     IntKey, StrKey, Value,
@@ -7054,6 +7055,11 @@ impl Vm {
                     .map_err(|message| RuntimeError::General { message, span })?;
                 self.create_iterator(rows, span)
             }
+            // `for x in samples`: the numbers it holds as the loop starts.
+            Value::Instance(_) if floats::of(&iterable).is_some() => {
+                let numbers = floats::of(&iterable).unwrap_or_default();
+                self.create_iterator(floats::to_array(&numbers), span)
+            }
             _ => Err(crate::interpreter::executor::statements::not_iterable(
                 &iterable, span,
             )),
@@ -7369,6 +7375,12 @@ impl Vm {
             let index = Self::force_lazy_receiver(index, span)?;
             return self.op_get_index(&object, &index, span);
         }
+        if let Some(numbers) = floats::of(object) {
+            let numbers = numbers.borrow();
+            return Ok(Value::Float(
+                numbers[floats_place(index, numbers.len(), span)?],
+            ));
+        }
         match (object, index) {
             (Value::Array(arr), Value::Int(i)) => {
                 let arr = arr.borrow();
@@ -7515,6 +7527,15 @@ impl Vm {
         value: Value,
         span: Span,
     ) -> Result<(), RuntimeError> {
+        if let Some(numbers) = floats::of(object) {
+            let mut numbers = numbers.borrow_mut();
+            let at = floats_place(index, numbers.len(), span)?;
+            numbers[at] = floats::number(&value).ok_or_else(|| {
+                let got = value.type_name();
+                RuntimeError::type_error(format!("Floats holds numbers, got {got}"), span)
+            })?;
+            return Ok(());
+        }
         match (object, index) {
             (Value::Array(arr), Value::Int(i)) => {
                 let mut arr = arr.borrow_mut();
@@ -7574,6 +7595,22 @@ impl Default for Vm {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Where an index of a `Floats` leads.
+fn floats_place(index: &Value, length: usize, span: Span) -> Result<usize, RuntimeError> {
+    let Value::Int(i) = index else {
+        let got = index.type_name();
+        return Err(RuntimeError::type_error(
+            format!("cannot index Floats with {got}"),
+            span,
+        ));
+    };
+    floats::place(*i, length).ok_or(RuntimeError::IndexOutOfBounds {
+        index: *i,
+        length,
+        span,
+    })
 }
 
 /// `MatchArrayLen`: an Array of exactly `len` elements, or of at least `len`

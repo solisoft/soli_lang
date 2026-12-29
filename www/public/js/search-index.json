@@ -19707,6 +19707,25 @@
       ]
     },
     {
+      "title": "Floats",
+      "type": "class",
+      "category": "Language Reference",
+      "path": "/docs/language/zeus#floats",
+      "signature": "Floats.new(length) \u00b7 Floats.from_array(numbers)",
+      "description": "Numbers side by side in memory, which a function compiled by Zeus reads and writes in place, without the copy that an array needs at each call.",
+      "keywords": [
+        "zeus",
+        "array",
+        "buffer",
+        "numbers",
+        "performance",
+        "without a copy",
+        "from_array",
+        "to_array",
+        "fill"
+      ]
+    },
+    {
       "title": "Script engine",
       "type": "option",
       "category": "Configuration",

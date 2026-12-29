@@ -47,6 +47,7 @@
 //!   freshly-cached body or re-rendered on first hit depending on
 //!   which worker takes it — fine for read-only responses.
 
+use crate::interpreter::floats;
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -476,6 +477,13 @@ impl Walk {
                 mix(h, b'X' as u64);
                 mix_str(h, xml.as_bytes());
             }
+            // The numbers of a `Floats` can change while the object stays.
+            Value::Instance(inst) if inst.borrow().class.name == floats::CLASS => {
+                let numbers = floats::numbers(&inst.borrow())?;
+                mix(h, b'F' as u64);
+                mix(h, numbers.borrow().len() as u64);
+                numbers.borrow().iter().for_each(|x| mix(h, x.to_bits()));
+            }
             Value::Instance(_) if matches!(self.objects, Objects::Refuse) => return None,
             Value::Instance(object) => {
                 self.enter(object)?;
@@ -546,6 +554,7 @@ impl Walk {
             | Value::Super(_)
             // An `XmlReader`'s stream (a node handle is hashed above).
             | Value::Xml(_)
+            | Value::Numbers(_)
             | Value::Breakpoint
             | Value::Continue => return None,
         }
@@ -681,6 +690,25 @@ mod tests {
             None,
             "a capturing lambda refuses"
         );
+        Ok(())
+    }
+
+    /// The numbers of a `Floats` change while the object stays: the page that
+    /// shows them is another one.
+    #[test]
+    fn floats_are_keyed_by_their_numbers() -> Result<(), String> {
+        let mut env = crate::interpreter::Environment::new();
+        crate::interpreter::builtins::floats::register_floats_class(&mut env);
+        let Some(Value::Class(class)) = env.get(floats::CLASS) else {
+            return Err("no Floats".to_string());
+        };
+        let new = class.native_static_methods.get("new").ok_or("no new")?;
+        let value = (new.func)(&[Value::Int(3)])?;
+        let zeros = data_signature(&value);
+        assert!(zeros.is_some());
+        assert_eq!(zeros, data_signature(&(new.func)(&[Value::Int(3)])?));
+        floats::of(&value).ok_or("not a Floats")?.borrow_mut()[2] = 1.0;
+        assert_ne!(zeros, data_signature(&value));
         Ok(())
     }
 

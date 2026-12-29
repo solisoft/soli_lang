@@ -84,7 +84,8 @@ print(TextTools.count_lines("a\nb\n"))   # 2</code></pre>
                 <tr class="border-b border-white/5"><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">Bool</code></td><td class="py-3 px-4 text-gray-400">a bool</td><td class="py-3 px-4 text-gray-400">a bool</td></tr>
                 <tr class="border-b border-white/5"><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">Byte</code></td><td class="py-3 px-4 text-gray-400">an int from 0 to 255</td><td class="py-3 px-4 text-gray-400">an int</td></tr>
                 <tr class="border-b border-white/5"><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">String</code></td><td class="py-3 px-4 text-gray-400">a string</td><td class="py-3 px-4 text-gray-400">a string</td></tr>
-                <tr class="border-b border-white/5"><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">Int[]</code>, <code class="text-amber-400">Float[]</code>, <code class="text-amber-400">Float32[]</code>, <code class="text-amber-400">Bool[]</code></td><td class="py-3 px-4 text-gray-400">an array</td><td class="py-3 px-4 text-gray-400">an array</td></tr>
+                <tr class="border-b border-white/5"><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">Int[]</code>, <code class="text-amber-400">Bool[]</code></td><td class="py-3 px-4 text-gray-400">an array</td><td class="py-3 px-4 text-gray-400">an array</td></tr>
+                <tr class="border-b border-white/5"><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">Float[]</code>, <code class="text-amber-400">Float32[]</code></td><td class="py-3 px-4 text-gray-400">an array, or a <a href="#floats" class="text-amber-400 hover:underline"><code class="text-amber-400">Floats</code></a></td><td class="py-3 px-4 text-gray-400">an array</td></tr>
                 <tr class="border-b border-white/5"><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">Byte[]</code></td><td class="py-3 px-4 text-gray-400">an array, or a string or <code class="text-amber-400">Bytes</code> that the function only reads</td><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">Bytes</code></td></tr>
             </tbody></table></div>
         <p class="text-gray-400 mb-4 leading-relaxed">An array that a function returns is a new one, even when it returns one of its arguments.</p>
@@ -96,8 +97,34 @@ print(TextTools.count_lines("a\nb\n"))   # 2</code></pre>
         <p class="text-gray-400 mb-4 leading-relaxed">One call over an array is faster than one call for each of its elements. A string is not copied, even for a <code class="text-amber-400">Byte[]</code> that the function only reads. <code class="text-amber-400">Bytes</code> are decoded at each call, which is still faster than an array of integers.</p>
     </section>
     <section>
+        <h2 id="floats" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Floats</h2>
+        <p class="text-gray-400 mb-4 leading-relaxed">A <code class="text-amber-400">Floats</code> holds numbers side by side in memory, as Zeus does. A function that takes a <code class="text-amber-400">Float[]</code> reads and writes it in place, and nothing is copied:</p>
+        <pre class="mb-6"><code class="language-soli text-sm">samples = Floats.new(5_000_000)      # as many zeros
+Signal.filter(samples, 0.5)          # def filter(xs: Float[], by: Float)
+print(samples[0], samples.length)</code></pre>
+        <p class="text-gray-400 mb-4 leading-relaxed">To change five million numbers, a call takes 1.3 ms with a <code class="text-amber-400">Floats</code> and 13 ms with an array. Use one for numbers that stay between calls: the weights of a model, samples, a picture.</p>
+        <div class="overflow-x-auto mb-6"><table class="w-full text-sm text-left">
+            <thead><tr class="border-b border-white/10"><th class="py-3 px-4 text-white">Call</th><th class="py-3 px-4 text-white">Result</th></tr></thead>
+            <tbody>
+                <tr class="border-b border-white/5"><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">Floats.new(n)</code></td><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">n</code> zeros</td></tr>
+                <tr class="border-b border-white/5"><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">Floats.from_array(xs)</code></td><td class="py-3 px-4 text-gray-400">the numbers of an array</td></tr>
+                <tr class="border-b border-white/5"><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">numbers[i]</code>, <code class="text-amber-400">numbers[i] = x</code></td><td class="py-3 px-4 text-gray-400">as in an array, from the end when <code class="text-amber-400">i</code> is negative</td></tr>
+                <tr class="border-b border-white/5"><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">numbers.length</code></td><td class="py-3 px-4 text-gray-400">how many there are</td></tr>
+                <tr class="border-b border-white/5"><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">numbers.fill(x)</code></td><td class="py-3 px-4 text-gray-400">writes <code class="text-amber-400">x</code> everywhere, and gives the <code class="text-amber-400">Floats</code> back</td></tr>
+                <tr class="border-b border-white/5"><td class="py-3 px-4 text-gray-400"><code class="text-amber-400">numbers.to_array</code></td><td class="py-3 px-4 text-gray-400">a new array</td></tr>
+            </tbody>
+        </table></div>
+        <ul class="list-disc pl-6 text-gray-400 mb-4 space-y-2">
+            <li>Its length does not change.</li>
+            <li><code class="text-amber-400">for x in numbers</code> goes through it. For <code class="text-amber-400">map</code> and the other methods of arrays, call <code class="text-amber-400">to_array</code> first.</li>
+            <li>In text and in JSON, it is an array.</li>
+            <li>A <code class="text-amber-400">Float32[]</code> parameter takes one too, but its numbers are copied.</li>
+            <li>A function in Soli that reads its items one by one is not faster than with an array.</li>
+        </ul>
+    </section>
+    <section>
         <h2 id="when-the-function-fails" class="text-2xl font-bold text-white mb-6 scroll-mt-24">When the function fails</h2>
-        <p class="text-gray-400 mb-4 leading-relaxed">An index out of bounds, a division by zero, an overflow or a <code class="text-amber-400">panic</code> in the library raises an error in Soli, with the place in the Zeus source. The arrays keep the values they had before the call.</p>
+        <p class="text-gray-400 mb-4 leading-relaxed">An index out of bounds, a division by zero, an overflow or a <code class="text-amber-400">panic</code> in the library raises an error in Soli, with the place in the Zeus source. The arrays keep the values they had before the call. A <code class="text-amber-400">Floats</code> keeps what the function wrote before it failed.</p>
         <pre class="mb-6"><code class="language-soli text-sm">try
   stats.summary([1.0], [0.0])
 catch e

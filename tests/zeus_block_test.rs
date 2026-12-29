@@ -365,7 +365,12 @@ fn soli_check_knows_the_functions_of_a_block() -> Res {
     };
     let good = "def total(text)\n  let n: Int = Codec.size(text, [1, 2.5])\n  n + Codec.size(\"a\", [])\nend\n";
     assert_eq!(check(true, good)?, "No type errors. Checked 2 file(s).\n");
+    let floats = "def total(n: Int)\n  xs = Floats.new(n)\n  xs[0] = 1\n  xs[-1] += 2.5\n  let first: Float = xs[0]\n  for x in xs\n    first += x\n  end\n  Codec.size(\"a\", xs) + Codec.size(\"a\", xs.fill(2).to_array) + xs.length\nend\n";
+    assert_eq!(check(true, floats)?, "No type errors. Checked 2 file(s).\n");
     for (body, wanted) in [
+        ("def f\n  Codec.size(Floats.new(1), [])\nend\n", "String"),
+        ("def f\n  Floats.new(\"5\")\nend\n", "Int"),
+        ("def f\n  Floats.new(5)[\"a\"]\nend\n", "Int"),
         ("def f\n  Codec.size(1, [])\nend\n", "String"),
         ("def f\n  Codec.size(\"a\", [\"b\"])\nend\n", "Float"),
         ("def f\n  Codec.sise(\"a\", [])\nend\n", "size"),

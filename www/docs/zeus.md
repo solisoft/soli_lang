@@ -103,7 +103,8 @@ After you replace a library, restart the server.
 | `Bool` | a bool | a bool |
 | `Byte` | an int from 0 to 255 | an int |
 | `String` | a string | a string |
-| `Int[]`, `Float[]`, `Float32[]`, `Bool[]` | an array | an array |
+| `Int[]`, `Bool[]` | an array | an array |
+| `Float[]`, `Float32[]` | an array, or a [`Floats`](#floats) | an array |
 | `Byte[]` | an array, or a string or `Bytes` that the function only reads | `Bytes` |
 
 An array that a function returns is a new one, even when it returns one of its arguments.
@@ -116,9 +117,36 @@ A Soli array holds values of any type and a Zeus array is a flat block of memory
 
 One call over an array is faster than one call for each of its elements. A string is not copied, even for a `Byte[]` that the function only reads. `Bytes` are decoded at each call, which is still faster than an array of integers.
 
+## Floats
+
+A `Floats` holds numbers side by side in memory, as Zeus does. A function that takes a `Float[]` reads and writes it in place, and nothing is copied:
+
+```soli
+samples = Floats.new(5_000_000)      # as many zeros
+Signal.filter(samples, 0.5)          # def filter(xs: Float[], by: Float)
+print(samples[0], samples.length)
+```
+
+To change five million numbers, a call takes 1.3 ms with a `Floats` and 13 ms with an array. Use one for numbers that stay between calls: the weights of a model, samples, a picture.
+
+| Call | Result |
+|---|---|
+| `Floats.new(n)` | `n` zeros |
+| `Floats.from_array(xs)` | the numbers of an array |
+| `numbers[i]`, `numbers[i] = x` | as in an array, from the end when `i` is negative |
+| `numbers.length` | how many there are |
+| `numbers.fill(x)` | writes `x` everywhere, and gives the `Floats` back |
+| `numbers.to_array` | a new array |
+
+- Its length does not change.
+- `for x in numbers` goes through it. For `map` and the other methods of arrays, call `to_array` first.
+- In text and in JSON, it is an array.
+- A `Float32[]` parameter takes one too, but its numbers are copied.
+- A function in Soli that reads its items one by one is not faster than with an array.
+
 ## When the function fails
 
-An index out of bounds, a division by zero, an overflow or a `panic` in the library raises an error in Soli, with the place in the Zeus source. The arrays keep the values they had before the call.
+An index out of bounds, a division by zero, an overflow or a `panic` in the library raises an error in Soli, with the place in the Zeus source. The arrays keep the values they had before the call. A `Floats` keeps what the function wrote before it failed.
 
 ```soli
 try

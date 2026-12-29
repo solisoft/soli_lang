@@ -603,6 +603,10 @@ pub enum Value {
     /// hidden `__xml` field of an `XmlNode` / `XmlDocument` instance: user
     /// code holds the instance, never this value.
     Xml(OpaqueRc),
+    /// The numbers of a `Floats`. They only ever sit in a hidden field of the
+    /// instance (see [`super::floats`]), so that a library is lent the memory
+    /// itself.
+    Numbers(super::floats::Numbers),
 }
 
 impl Value {
@@ -1023,6 +1027,7 @@ impl Value {
             Value::Image(_) => "Image".to_string(),
             Value::ImagePlan(_) => "ImagePlan".to_string(),
             Value::Xml(_) => "Xml".to_string(),
+            Value::Numbers(_) => "Numbers".to_string(),
             Value::Deferred(_) => self.force_deferred().type_name(),
         }
     }
@@ -1241,6 +1246,7 @@ impl Value {
             Value::Image(_) => 7,
             Value::ImagePlan(_) => 11,
             Value::Xml(_) => 5,
+            Value::Numbers(_) => 9,
             Value::Deferred(_) => self.force_deferred().display_len(),
         }
     }
@@ -1319,6 +1325,9 @@ impl Value {
                     s.push_str(&xml);
                     return;
                 }
+                if let Some(numbers) = super::floats::numbers(&inst) {
+                    return super::floats::to_array(&numbers).write_to_string(s);
+                }
                 s.push('<');
                 s.push_str(&inst.class.name);
                 s.push_str(" instance>");
@@ -1337,6 +1346,7 @@ impl Value {
             Value::Image(_) => s.push_str("<Image>"),
             Value::ImagePlan(_) => s.push_str("<ImagePlan>"),
             Value::Xml(_) => s.push_str("<Xml>"),
+            Value::Numbers(_) => s.push_str("<Numbers>"),
             Value::Deferred(_) => self.force_deferred().write_to_string(s),
         }
     }
@@ -1445,6 +1455,10 @@ impl Value {
                     (builtin_duration_seconds(a), builtin_duration_seconds(b))
                 {
                     return a == b;
+                }
+                // Two `Floats` are equal when their numbers are, as two arrays.
+                if let (Some(a), Some(b)) = (super::floats::of(self), super::floats::of(other)) {
+                    return *a.borrow() == *b.borrow();
                 }
                 // Two handles on the same XML node are equal (identity, not
                 // structure).
@@ -1728,6 +1742,9 @@ impl Value {
                 if let Some(xml) = crate::hooks::xml_display(&inst_ref) {
                     return f.write_str(&xml);
                 }
+                if let Some(numbers) = super::floats::numbers(&inst_ref) {
+                    return write!(f, "{}", super::floats::to_array(&numbers));
+                }
                 if crate::hooks::domain_value_objects_declared() && inst_ref.class.is_value_object()
                 {
                     // A value is its fields: `Amount(cents: 500, currency: "EUR")`.
@@ -1806,6 +1823,7 @@ impl Value {
             Value::Image(_) => write!(f, "<Image>"),
             Value::ImagePlan(p) => write!(f, "{}", crate::hooks::image_plan_display(p)),
             Value::Xml(_) => write!(f, "<Xml>"),
+            Value::Numbers(_) => write!(f, "<Numbers>"),
             // Auto-resolve a `grouped {}` deferred when displaying.
             Value::Deferred(_) => write!(f, "{}", self.force_deferred()),
         }

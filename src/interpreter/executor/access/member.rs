@@ -13,6 +13,7 @@ use crate::interpreter::builtins::model::uploaders::get_uploader;
 use crate::interpreter::builtins::model::value_to_json;
 use crate::interpreter::environment::Environment;
 use crate::interpreter::executor::{Interpreter, RuntimeResult};
+use crate::interpreter::floats;
 use crate::interpreter::value::{Class, Function, Instance, NativeFunction, Value, ValueMethod};
 use crate::span::Span;
 
@@ -802,6 +803,10 @@ impl Interpreter {
                 // An XML handle inspects as its compact `to_xml`.
                 if let Some(xml) = crate::interpreter::builtins::xml::value::display(&inst_ref) {
                     return Ok(Value::String(xml.into()));
+                }
+                if let Some(numbers) = floats::numbers(&inst_ref) {
+                    let shown = Self::inspect_compact(&floats::to_array(&numbers));
+                    return Ok(Value::String(shown.into()));
                 }
                 if inst_ref.fields.is_empty() {
                     return Ok(Value::String(
@@ -2585,6 +2590,9 @@ impl Interpreter {
         let inst_ref = inst.borrow();
         if let Some(xml) = crate::interpreter::builtins::xml::value::display(&inst_ref) {
             return xml;
+        }
+        if let Some(numbers) = floats::numbers(&inst_ref) {
+            return Self::inspect_compact(&floats::to_array(&numbers));
         }
         if inst_ref.fields.is_empty() {
             return format!("<{} instance>", inst_ref.class.name);

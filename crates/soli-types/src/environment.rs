@@ -3557,6 +3557,39 @@ impl TypeEnvironment {
         }
         self.classes.insert("Bytes".to_string(), bytes_class);
 
+        // `Floats`: an array of numbers that a compiled library reads in place.
+        let floats_type = || Type::Class(ClassType::new("Floats".to_string()));
+        let numbers = || Type::Array(Box::new(Type::Float));
+        let mut floats_class = ClassType::new("Floats".to_string());
+        for (name, is_static, param, return_type) in [
+            ("new", true, Some(("length", Type::Int)), floats_type()),
+            (
+                "from_array",
+                true,
+                Some(("numbers", numbers())),
+                floats_type(),
+            ),
+            ("length", false, None, Type::Int),
+            ("fill", false, Some(("number", Type::Float)), floats_type()),
+            ("to_array", false, None, numbers()),
+        ] {
+            floats_class.methods.insert(
+                name.to_string(),
+                MethodInfo {
+                    name: name.to_string(),
+                    params: param
+                        .into_iter()
+                        .map(|(name, ty): (&str, Type)| (name.to_string(), ty))
+                        .collect(),
+                    return_type,
+                    is_private: false,
+                    is_protected: false,
+                    is_static,
+                },
+            );
+        }
+        self.classes.insert("Floats".to_string(), floats_class);
+
         let mut policy = ClassType::new("Policy".to_string());
         policy.fields.insert(
             "user".to_string(),

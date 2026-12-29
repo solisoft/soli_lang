@@ -119,6 +119,48 @@ print(demo.multiply(xs, 2), demo.multiply([1], 0.1), xs)
     Ok(())
 }
 
+/// A library gets the numbers of a `Floats` themselves: what it writes is there
+/// without a copy, even when it fails, and in 32 bits they are copied.
+#[test]
+fn floats_are_lent_as_they_are() -> Res {
+    let dir = tempfile::tempdir()?;
+    if !library(dir.path(), "demo", &[])? {
+        return Ok(());
+    }
+    let (out, err) = run(
+        dir.path(),
+        r##"
+demo = Zeus.load("demo")
+xs = Floats.new(8)
+demo.nine(xs, 1, 2, 3, 4, 5, 6, 7, 8)
+print(xs, xs.length, xs[0], xs[-1], demo.sum(xs))
+xs[1] = 100
+xs[-1] += 0.25
+print(demo.sum(xs), demo.multiply(xs, 2), xs, xs.to_array.class)
+print(demo.sum(Floats.new(0)), demo.sum(Floats.from_array([1, 2.5])))
+many = Floats.new(700000)
+print(many.fill(0.5).length, demo.sum(many))
+for bad in [|| demo.scale(xs, 2), || demo.total(xs)]
+  try
+    bad()
+  catch e
+    print(e)
+  end
+end
+"##,
+    )?;
+    assert_eq!(err, "");
+    assert_eq!(
+        out,
+        "[1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5] 8 1.5 8.5 40\n\
+         137.75 2 [3, 200, 7, 9, 11, 13, 15, 17.5] array\n\
+         0 3.5\n700000 350000\n\
+         Demo.scale: `xs` must be an array of an Int, got Floats at 12:16\n\
+         Demo.total: `data` must be an array of an Int from 0 to 255, got Floats at 12:38\n"
+    );
+    Ok(())
+}
+
 /// Large enough for whole pages of 2 MB, with a value of the wrong type at the
 /// very end; and more arguments than fit on the stack.
 #[test]

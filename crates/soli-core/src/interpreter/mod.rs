@@ -3,6 +3,7 @@
 pub mod call_shape;
 pub mod deadline;
 pub mod environment;
+pub mod floats;
 pub mod hidden_class;
 pub mod inline_cache;
 pub mod jsonp;

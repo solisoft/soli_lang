@@ -13,7 +13,8 @@
 //!
 //! A Soli array is a list of tagged values and a Zeus array is a flat buffer,
 //! so arrays are copied on the way in — and on the way out for the ones the
-//! manifest says the function may write. An index out of bounds, a division by
+//! manifest says the function may write. A `Floats` is such a buffer already, so
+//! a `Float[]` gets it as it is. An index out of bounds, a division by
 //! zero or an overflow in the library comes back as an error, which Soli
 //! raises; nothing is copied back then.
 //!
@@ -94,6 +95,8 @@ mod host {
     use serde_json::Value as Json;
 
     use super::*;
+    use crate::interpreter::builtins::floats::prefer_huge_pages;
+    use crate::interpreter::floats;
 
     /// The versions of `zeus_call` and of the manifest this file speaks. The
     /// second one adds arrays as results.
@@ -544,12 +547,20 @@ mod host {
         }
     }
 
-    /// A buffer lent to the library, and the array to copy it back to.
+    /// Where the items of a buffer came from.
+    enum Source {
+        Array(Rc<RefCell<Vec<Value>>>),
+        Floats(floats::Numbers),
+        /// Bytes, which the library cannot change.
+        Fixed,
+    }
+
+    /// A buffer lent to the library, and what to copy it back to.
     struct Lent<'a> {
         slot: Slot,
         buffer: Buffer<'a>,
         of: Scalar,
-        source: Option<Rc<RefCell<Vec<Value>>>>,
+        source: Source,
         written: bool,
     }
 
@@ -592,15 +603,27 @@ mod host {
         let mut result = Slot { bits: 0, len: 0 };
         // SAFETY: the manifest inside the library gives the type of each slot,
         // and each was filled to match. Buffers and strings outlive the call,
-        // the lengths are theirs, and Zeus checks every index against them.
+        // the lengths are theirs, and Zeus checks every index against them. The
+        // numbers of a `Floats` are lent as they are: `args` keeps them, and
+        // nothing else reads or resizes them, as a library never calls Soli.
         let failed = unsafe { (library.call)(f.index, slots.as_ptr(), &mut result) };
         if failed != 0 {
             // SAFETY: a string of this thread, valid until its next call.
             return Err(unsafe { text((library.error)()) });
         }
         for l in lent.iter().filter(|l| l.written) {
-            if let Some(source) = &l.source {
-                copy_back(l, &mut source.borrow_mut());
+            match &l.source {
+                Source::Array(array) => copy_back(l, &mut array.borrow_mut()),
+                Source::Floats(numbers) => {
+                    if let Buffer::Float32(v) = &l.buffer {
+                        let mut numbers = numbers.borrow_mut();
+                        numbers
+                            .iter_mut()
+                            .zip(v)
+                            .for_each(|(o, x)| *o = f64::from(*x));
+                    }
+                }
+                Source::Fixed => {}
             }
         }
         Ok(match f.returns {
@@ -681,17 +704,27 @@ mod host {
         written: bool,
         arg: &'a Value,
     ) -> Result<Slot, String> {
+        if of == Scalar::Float {
+            if let Some(numbers) = floats::of(arg) {
+                let mut numbers = numbers.borrow_mut();
+                return Ok(Slot {
+                    bits: numbers.as_mut_ptr() as u64,
+                    len: numbers.len() as i64,
+                });
+            }
+        }
         let wanted = || format!("an array of {}", name_of(of).trim_start_matches("a "));
         let (mut buffer, source) = match arg {
             Value::Array(array) => {
                 let same = |l: &Lent| {
-                    l.of == of && l.source.as_ref().is_some_and(|s| Rc::ptr_eq(s, array))
+                    l.of == of && matches!(&l.source, Source::Array(s) if Rc::ptr_eq(s, array))
                 };
                 if let Some(i) = lent.iter().position(same) {
                     lent[i].written |= written;
                     return Ok(lent[i].slot);
                 }
-                (flatten(&array.borrow(), p, of)?, Some(array.clone()))
+                let flat = flatten(&array.borrow(), p, of)?;
+                (flat, Source::Array(array.clone()))
             }
             // Binary data and text are bytes already, but cannot be changed.
             _ if of == Scalar::Byte => {
@@ -707,9 +740,20 @@ mod host {
                         arg.type_name()
                     ));
                 }
-                (Buffer::Byte(bytes), None)
+                (Buffer::Byte(bytes), Source::Fixed)
             }
-            _ => return Err(wrong(&p.name, &wanted(), arg)),
+            _ => {
+                let numbers = floats::of(arg).filter(|_| of == Scalar::Float32);
+                let numbers = numbers.ok_or_else(|| wrong(&p.name, &wanted(), arg))?;
+                let same =
+                    |l: &Lent| matches!(&l.source, Source::Floats(s) if Rc::ptr_eq(s, &numbers));
+                if let Some(i) = lent.iter().position(same) {
+                    lent[i].written |= written;
+                    return Ok(lent[i].slot);
+                }
+                let flat = numbers.borrow().iter().map(|x| *x as f32).collect();
+                (Buffer::Float32(flat), Source::Floats(numbers))
+            }
         };
         // Moving the buffer into the list moves its descriptor, not its items.
         let slot = buffer.slot();
@@ -763,28 +807,6 @@ mod host {
             })
         }));
         refused.map_or(Ok(flat), Err)
-    }
-
-    /// New memory comes from the system one page at a time, on the first write
-    /// to each. For five million numbers in pages of 4 KB, that takes four times
-    /// as long as copying them.
-    fn prefer_huge_pages<T>(memory: &mut [std::mem::MaybeUninit<T>]) {
-        #[cfg(target_os = "linux")]
-        {
-            const HUGE: usize = 2 << 20;
-            let start = (memory.as_ptr() as usize).next_multiple_of(HUGE);
-            let end = memory.as_ptr_range().end as usize / HUGE * HUGE;
-            if end > start {
-                // SAFETY: whole pages inside a buffer this function was lent,
-                // and the advice leaves their contents alone.
-                // ignored: it is a wish, and the memory is as good without it.
-                let _ = unsafe {
-                    libc::madvise(start as *mut c_void, end - start, libc::MADV_HUGEPAGE)
-                };
-            }
-        }
-        #[cfg(not(target_os = "linux"))]
-        let _ = memory;
     }
 
     fn copy_back(l: &Lent, out: &mut [Value]) {

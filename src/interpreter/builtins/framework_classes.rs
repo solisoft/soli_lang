@@ -107,6 +107,7 @@ pub fn register(env: &mut Environment) {
 
     super::path_class::register_path_class(env);
     super::bytes::register_bytes_class(env);
+    super::floats::register_floats_class(env);
     env.define(
         "Component".to_string(),
         Value::Class(Rc::new(Class {
@@ -333,6 +334,7 @@ mod tests {
         assert!(env.get("Component").is_some());
         assert!(env.get("Path").is_some());
         assert!(env.get("Bytes").is_some());
+        assert!(env.get("Floats").is_some());
     }
 
     #[test]
