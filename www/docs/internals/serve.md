@@ -271,8 +271,27 @@ directly. The pieces:
 - **`Scheduler`**, one per worker: the coroutines started and not finished,
   a pool of stacks (each `SOLI_WORKER_STACK_MB`, reserved not committed) and of
   VMs (a pooled VM keeps the worker's globals; a new one copies them). The
-  worker loop stops taking requests at `SOLI_WORKER_CONCURRENCY` and selects on
+  worker loop asks `Scheduler::room` before it takes a request, and selects on
   the wakers' channel as well as the request queue.
+- **`room`** says yes below the worker's share, and no at
+  `SOLI_WORKER_CONCURRENCY`. The share is 64 requests (`BRISK`) divided by the
+  HTTP workers, 4 (`FEW`) at least. In between, only the requests whose current
+  wait is short count against the share: a request that has waited over 1 ms
+  (`SLOW_WAIT`), or whose route usually does (`learn`, a score per route that
+  takes a run of 8 waits to change side), leaves its place to another.
+  `Room::In` is when the oldest short wait turns slow: the worker looks again
+  then, if nothing woke it. A wait is measured up to the wake, not to the
+  resume, so that a worker busy with a long page does not take it for a slow
+  database. Every request in flight holds a stack and a VM, some 140 to 400 KB:
+  with a limit of 32 alone, 16 workers held 512 of them for 200 connections.
+  The share is not the same for every worker count because a low one costs the
+  p99 when workers are few: with 2, on a page that reads 50 rows, 3.1 ms at 32
+  each, 3.6 at 16, 4.2 at 8 and 4.3 at 4. A worker that reads its own
+  connections (`SOLI_WORKER_IO=1`) has the 64 for itself: 16 of them at 4 each
+  answered 7 % fewer requests.
+- **`trim`** frees the stacks and VMs past 4 when the worker has had nothing to
+  do for 200 ms. One that never rests frees one at a time, every 4,096 requests,
+  down to the most that ran at once since the last.
 - **`drive`**, the yield point, called by `block_on_user_http(_local)`,
   `block_on_db`, `s3_client`, `soap`, and the `soli_platform::coop` hooks
   (`sleep`, `run_blocking` for `llm_generate`/`embed`, `Fcm`, `Apns`) when

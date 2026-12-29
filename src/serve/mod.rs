@@ -28,6 +28,15 @@ pub(crate) mod coroutine {
 
     pub(crate) enum Scheduler {}
 
+    pub(crate) enum Woken {}
+
+    #[derive(Debug, PartialEq)]
+    pub(crate) enum Room {
+        Yes,
+        In(web_time::Duration),
+        No,
+    }
+
     pub(crate) fn enabled(_dev_mode: bool) -> bool {
         false
     }
@@ -50,16 +59,22 @@ pub(crate) mod coroutine {
     }
 
     impl Scheduler {
-        pub(crate) fn new(_global_env: Rc<RefCell<Environment>>) -> Self {
+        pub(crate) fn new(_global_env: Rc<RefCell<Environment>>, _workers: usize) -> Self {
             unreachable!("coroutines are never enabled on wasm32")
         }
-        pub(crate) fn has_room(&self) -> bool {
+        pub(crate) fn room(&self) -> Room {
+            match *self {}
+        }
+        pub(crate) fn has_spares(&self) -> bool {
+            match *self {}
+        }
+        pub(crate) fn trim(&mut self, _requests: usize) {
             match *self {}
         }
         pub(crate) fn running(&self) -> usize {
             match *self {}
         }
-        pub(crate) fn ready(&self) -> &crossbeam_channel::Receiver<u64> {
+        pub(crate) fn ready(&self) -> &crossbeam_channel::Receiver<Woken> {
             match *self {}
         }
         pub(crate) fn start(
@@ -71,10 +86,10 @@ pub(crate) mod coroutine {
         ) {
             match *self {}
         }
-        pub(crate) fn resume(&mut self, _id: u64, _worker_vm: &mut Option<crate::vm::Vm>) {
+        pub(crate) fn resume(&mut self, _woken: Woken) {
             match *self {}
         }
-        pub(crate) fn resume_ready(&mut self, _worker_vm: &mut Option<crate::vm::Vm>) {
+        pub(crate) fn resume_ready(&mut self) {
             match *self {}
         }
     }
@@ -469,6 +484,7 @@ pub struct UploadedFile {
 // Import REPL session store from the dedicated module
 
 // Import worker pool structures
+use coroutine::Room;
 use tenant::TenantCell;
 use worker_pool::{HotReloadVersions, WorkerQueues, WorkerSender};
 
@@ -2053,6 +2069,7 @@ fn run_hyper_server_worker_pool(
                         jobs_dir,
                         http_enabled,
                         realtime_enabled,
+                        num_http_workers,
                     );
                 }));
 
@@ -2145,6 +2162,8 @@ fn worker_loop(
     // deployments) both are true and one worker drains everything.
     http_enabled: bool,
     realtime_enabled: bool,
+    // How many workers drain `work_rx`.
+    http_workers: usize,
 ) {
     // Initialize routes in this worker thread
     set_worker_routes(routes);
@@ -2265,8 +2284,15 @@ fn worker_loop(
 
     // `SOLI_COROUTINES=1`: each request on a coroutine of its own, so one
     // waiting on the network hands the worker over (`coroutine`).
-    let mut scheduler = (http_enabled && coroutine::enabled(dev_mode))
-        .then(|| coroutine::Scheduler::new(interpreter.global_env().clone()));
+    let mut scheduler = (http_enabled && coroutine::enabled(dev_mode)).then(|| {
+        // A worker that reads its own connections shares with no other: it
+        // answers 7 % fewer requests when it stops at 4.
+        let sharing = match worker_io::current() {
+            Some(_) => 1,
+            None => http_workers,
+        };
+        coroutine::Scheduler::new(interpreter.global_env().clone(), sharing)
+    });
 
     // Loading the app freed its scratch on this thread; a worker that waits
     // for its first request allocates nothing, and would keep those pages.
@@ -2554,10 +2580,10 @@ fn worker_loop(
         // (HTTP workers only; realtime workers never touch the request queue).
         if http_enabled && lane.is_none() {
             if let Some(scheduler) = scheduler.as_mut() {
-                scheduler.resume_ready(&mut vm);
+                scheduler.resume_ready();
             }
             for _ in 0..server_constants::BATCH_SIZE {
-                if scheduler.as_ref().is_some_and(|s| !s.has_room()) {
+                if scheduler.as_ref().is_some_and(|s| s.room() != Room::Yes) {
                     break;
                 }
                 match work_rx.try_recv() {
@@ -2588,15 +2614,18 @@ fn worker_loop(
         // suspended requests, instead.
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(lane) = &lane {
-            let has_room = scheduler.as_ref().is_none_or(|s| s.has_room());
+            let room = scheduler.as_ref().map_or(Room::Yes, |s| s.room());
             let ready = scheduler.as_ref().map(|s| s.ready().clone());
-            let trim_on_idle =
-                large_body_seen && scheduler.as_ref().is_none_or(|s| s.running() == 0);
-            let idle = trim_on_idle.then_some(Duration::from_millis(200));
-            match lane.wait(has_room, ready.as_ref(), idle) {
+            let trim_on_idle = trims_on_idle(large_body_seen, scheduler.as_ref());
+            let idle = match room {
+                _ if trim_on_idle => Some(Duration::from_millis(200)),
+                Room::In(time) => Some(time),
+                _ => None,
+            };
+            match lane.wait(room == Room::Yes, ready.as_ref(), idle) {
                 worker_io::Work::Requests => {
                     let mut batch = worker_io::Batch::of(lane);
-                    while scheduler.as_ref().is_none_or(|s| s.has_room()) {
+                    while scheduler.as_ref().is_none_or(|s| s.room() == Room::Yes) {
                         let Some(data) = batch.next() else {
                             break;
                         };
@@ -2611,13 +2640,15 @@ fn worker_loop(
                 }
                 worker_io::Work::Ready => {
                     if let Some(scheduler) = scheduler.as_mut() {
-                        scheduler.resume_ready(&mut vm);
+                        scheduler.resume_ready();
                     }
                 }
-                worker_io::Work::Idle => {
-                    crate::platform::release_freed_memory();
+                worker_io::Work::Idle if trim_on_idle => {
+                    trim_idle_worker(scheduler.as_mut());
                     large_body_seen = false;
                 }
+                // A wait turned slow: there may be room now.
+                worker_io::Work::Idle => {}
             }
             continue;
         }
@@ -2627,10 +2658,10 @@ fn worker_loop(
         // on any channel (or timeout fires for dev-mode hot reload checks).
         {
             let mut sel = channel::Select::new();
-            // At its concurrency cap a worker takes no new request; the
-            // suspended ones still wake it.
-            let has_room = scheduler.as_ref().is_none_or(|s| s.has_room());
-            let work_idx = (http_enabled && has_room).then(|| sel.recv(&work_rx));
+            // A worker without room takes no new request; the suspended ones
+            // still wake it.
+            let room = scheduler.as_ref().map_or(Room::Yes, |s| s.room());
+            let work_idx = (http_enabled && room == Room::Yes).then(|| sel.recv(&work_rx));
             let ready_rx = scheduler
                 .as_ref()
                 .filter(|s| s.running() > 0)
@@ -2643,15 +2674,16 @@ fn worker_loop(
             let lv_idx = lv_event_rx_inner.as_ref().map(|rx| sel.recv(rx));
             let pinned_idx = pinned_lv_rx_inner.as_ref().map(|rx| sel.recv(rx));
 
-            let trim_on_idle = large_body_seen && ready_idx.is_none();
-            let result = if dev_mode || trim_on_idle {
+            let trim_on_idle = trims_on_idle(large_body_seen, scheduler.as_ref());
+            let result = match room {
                 // Dev mode also uses the timeout to check hot reload versions.
-                sel.select_timeout(Duration::from_millis(200))
-            } else {
-                Ok(sel.select())
+                _ if dev_mode || trim_on_idle => sel.select_timeout(Duration::from_millis(200)),
+                // A wait turned slow by then: there may be room.
+                Room::In(time) => sel.select_timeout(time),
+                _ => Ok(sel.select()),
             };
             if trim_on_idle && result.is_err() {
-                crate::platform::release_freed_memory();
+                trim_idle_worker(scheduler.as_mut());
                 large_body_seen = false;
             }
 
@@ -2690,8 +2722,8 @@ fn worker_loop(
                     }
                 } else if Some(idx) == ready_idx {
                     if let (Some(rx), Some(scheduler)) = (ready_rx.as_ref(), scheduler.as_mut()) {
-                        if let Ok(id) = oper.recv(rx) {
-                            scheduler.resume(id, &mut vm);
+                        if let Ok(woken) = oper.recv(rx) {
+                            scheduler.resume(woken);
                         }
                     }
                 } else if Some(idx) == ws_idx {
@@ -2720,6 +2752,21 @@ fn worker_loop(
             }
         }
     }
+}
+
+/// Does a worker with nothing to do have memory to give back?
+fn trims_on_idle(large_body_seen: bool, scheduler: Option<&coroutine::Scheduler>) -> bool {
+    scheduler.map_or(large_body_seen, |s| {
+        s.running() == 0 && (large_body_seen || s.has_spares())
+    })
+}
+
+/// Gives back what a burst of requests left on this worker.
+fn trim_idle_worker(scheduler: Option<&mut coroutine::Scheduler>) {
+    if let Some(scheduler) = scheduler {
+        scheduler.trim(0);
+    }
+    crate::platform::release_freed_memory();
 }
 
 /// One socket's events waiting for a worker.
