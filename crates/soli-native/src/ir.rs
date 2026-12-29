@@ -344,14 +344,23 @@ pub struct KField {
     pub ty: Ty,
 }
 
+/// Where a kernel's `def` is written, and so how a call reaches it. A class is
+/// an index into `Analysis::classes`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Home {
+    TopLevel,
+    /// A method of the instances of a class.
+    Instance(u32),
+    /// A `static def`, called on the class.
+    Static(u32),
+}
+
 /// One kernel, typed and resolved.
 #[derive(Debug, Clone)]
 pub struct KFunc {
-    /// `fib`, or `Sudoku#solve` for a method.
+    /// `fib`, `Sudoku#solve` for a method, `Price.of` for a static.
     pub name: String,
-    /// For a method, its class (an index into `Analysis::classes`): the kernel
-    /// then takes the receiver's fields before its parameters.
-    pub class: Option<u32>,
+    pub home: Home,
     pub params: Vec<Ty>,
     pub ret: Ty,
     /// Type of every slot; the parameters come first.
@@ -364,6 +373,9 @@ pub struct KFunc {
     pub writes: Vec<u32>,
     /// Methods it calls without `@`: a global of the name would win.
     pub implicit: Vec<String>,
+    /// Whether it calls a method of its class as its own (`@other(x)`), which
+    /// a subclass it is called on may have replaced.
+    pub calls_own: bool,
     /// Whether it loops: a method that does not, and calls nothing that does,
     /// is not worth entering from the VM.
     pub has_loop: bool,
@@ -372,4 +384,15 @@ pub struct KFunc {
     pub uses_builtins: bool,
     /// Source line of the `def`, for the log.
     pub line: u32,
+}
+
+impl KFunc {
+    /// The class whose fields the kernel takes before its parameters: an
+    /// instance method's.
+    pub fn class(&self) -> Option<u32> {
+        match self.home {
+            Home::Instance(class) => Some(class),
+            Home::TopLevel | Home::Static(_) => None,
+        }
+    }
 }

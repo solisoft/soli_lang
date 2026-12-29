@@ -118,12 +118,13 @@ rarely has and memoizes explicitly when it does.
 
 A function is compiled when all of the following hold:
 
-- It is a **top-level `def`** (also `export def`), or an **instance method of a plain class** (see
-  [Methods and fields](#methods-and-fields)). Nested functions, static methods, constructors and
-  lambdas are not compiled.
+- It is a **top-level `def`** (also `export def`), a **`static def`** of any class or module (see
+  [Static methods](#static-methods)), or an **instance method of a plain class** (see
+  [Methods and fields](#methods-and-fields)). Nested functions, constructors and lambdas are not
+  compiled.
 - **Every parameter is annotated** `Int`, `Float`, `Bool`, `Int[]`, `Float[]` or `Bool[]`, with no
-  default value and no block parameter, 16 at most. A function takes at least one; a method may
-  take none.
+  default value and no block parameter, 16 at most. A function or a static takes at least one; an
+  instance method may take none.
 - **The return type is annotated** with one of the same types.
 - **The name is bound once**: defined by one `def`, and not also assigned elsewhere at the top
   level (`fib = 3`, `catch fib`, a `for fib in …`).
@@ -223,7 +224,7 @@ leaves the function to the VM.
 
 ### Methods and fields
 
-A method is compiled under the same rules when its class is **plain**: no superclass, no
+An instance method is compiled under the same rules when its class is **plain**: no superclass, no
 `include`, not reopened, and nothing in its body but fields, constants, a constructor and methods.
 It can then also:
 
@@ -274,6 +275,35 @@ The VM enters a method's kernel only when the method, or one it calls, loops or 
 two-line method, handing over the object would cost more than it saves. A short method is still
 called directly by the kernels that use it.
 
+### Static methods
+
+A `static def` is compiled under the same rules, whatever its class: with a superclass, in a module,
+in a model. It may not use a field of the class. It calls other statics as `Price.name(…)`, or as
+`@name(…)` and `name(…)` from the same class.
+
+```soli
+class Price
+  static def with_tax(cents: Int[], rate: Int) -> Int
+    total = 0
+    for amount in cents
+      total += Price.rounded(amount * rate, 100)
+    end
+    total
+  end
+
+  static def rounded(value: Int, by: Int) -> Int
+    (value + by / 2) / by
+  end
+end
+
+print(Price.with_tax([1000, 2550], 120))   # 4260
+```
+
+Prefer `Price.rounded(…)` to `@rounded(…)`: `@rounded` means the method of the class the call was
+made on. When a subclass inherits `with_tax`, a call on that subclass then runs on the VM.
+
+A class declared twice, even with the same body, has none of its methods compiled.
+
 ## Same results, same errors
 
 A kernel either returns the value or **declines**, and when it declines the engine runs the call
@@ -289,8 +319,8 @@ Every error is therefore raised by the engine, with the message and line it alwa
 - a path through the function that returns no value;
 - an argument, a field or a cell of another type than the annotation says — the engine does not
   check those, so `half(3)` on `def half(x: Float) -> Float` runs interpreted, as before;
-- a call to a function that is not defined yet, or was redefined since, or to a method that a
-  subclass overrides;
+- a call to a function or a static that is not defined yet, or was redefined since, or to a method
+  that a subclass overrides;
 - an object with `const` fields, or a frozen one.
 
 A long native loop that overflows at its last iteration is replayed from the start by the engine
@@ -387,11 +417,41 @@ catches.
 
 ## Where it applies
 
-Kernels are compiled for scripts: `soli script.sl`, `soli --vm script.sl`, `soli -e "…"`, and
-executables built with `soli build script.sl` (see [Deployment](deploy.md#script-executables)), which
-compile them when they start, on the machine they run on.
+- **Scripts**: `soli script.sl`, `soli --vm script.sl`, `soli -e "…"`, and executables built with
+  `soli build script.sl` (see [Deployment](deploy.md#script-executables)), which compile them when
+  they start, on the machine they run on.
+- **Applications**: `soli serve`, in production and with `--dev`, and the commands that load the
+  application's files, such as `soli jobs work`. The typed functions of any file under `app/` are
+  compiled when the file is loaded, once for all the workers.
 
-They are not compiled, yet, under `soli serve`, `soli test`, the REPL, or a coverage run.
+They are not compiled under `soli test`, for a coverage run, with a step debugger attached
+(`--inspect`), or in the REPL.
+
+### In an application
+
+Most requests read a database and fill a page: there is nothing in them for a kernel. What gains
+is a computation written in Soli, such as a checksum, a score or a distance. Put it in a typed function
+or a typed `static def`:
+
+```soli
+# app/services/checksum.sl
+class Checksum
+  static def adler(bytes: Int[]) -> Int
+    low = 1
+    high = 0
+    for byte in bytes
+      low = (low + byte) % 65521
+      high = (high + low) % 65521
+    end
+    high * 65536 + low
+  end
+end
+```
+
+A kernel keeps to the request's time budget
+([`SOLI_HANDLER_TIMEOUT_SECS`](configuration.md)): it looks at the clock every few thousand turns of
+its loops, and once the time is up the request answers with the timeout error, as it does without a
+kernel.
 
 ## Turning it off
 

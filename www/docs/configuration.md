@@ -721,9 +721,9 @@ error before its first line runs. The tree-walking interpreter that used to take
 
 ## Native Kernels
 
-Scripts (`soli script.sl`, `--vm`, `soli -e`, executables from `soli build tool.sl`) compile
-their typed numeric functions and methods to machine code when they load. See
-[Native Kernels](native-kernels.md).
+Scripts (`soli script.sl`, `--vm`, `soli -e`, executables from `soli build tool.sl`) and
+applications (`soli serve`, `soli jobs work`) compile their typed numeric functions and methods to
+machine code when they load. See [Native Kernels](native-kernels.md).
 
 | Variable / flag | Purpose | Default |
 |-----------------|---------|---------|

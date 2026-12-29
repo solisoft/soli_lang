@@ -1,8 +1,8 @@
 # Native kernels
 
-A script's top-level functions, and the methods of its plain classes, that are typed
-`Int`/`Float`/`Bool` or an array of one end to end are compiled to machine code with Cranelift when
-the script loads. The user-facing rules are in
+The top-level functions of a script or of an application's file, its `static def`s and the methods of
+its plain classes, when they are typed `Int`/`Float`/`Bool` or an array of one end to end, are
+compiled to machine code with Cranelift when the file loads. The user-facing rules are in
 [Native Kernels](/docs/language/native-kernels); this page is how the tier is built.
 
 The one idea to keep in mind: **a kernel never reproduces an error, it only notices one.** It
@@ -20,7 +20,8 @@ crates/soli-native/src/
   lower.rs        # typed IR → Cranelift IR; the semantics table lives here
   jit.rs          # JITModule, trampolines, KernelCtx, ArrayRec (the journal of writes)
 src/native/
-  mod.rs          # analyze_and_compile() with the VM's limits
+  mod.rs          # analyze_and_compile() with the VM's limits, and its variant for an
+                  #   application's file; enabled_for_apps()
   tests.rs        # eligibility tests + seeded differential fuzz vs the bytecode
 ```
 
@@ -43,6 +44,15 @@ environment whether a name is already bound. Scripts compile their bytecode afre
 keyed by AST addresses, which `compiled_cache` does not keep (`run_vm` skips the cache when the tier
 is on).
 
+**Applications.** `src/serve/app_loader.rs` keeps each parsed file (`AppFile`) for all the workers,
+and its `KernelSet` beside it: the first worker that loads the file compiles, the others take the
+same machine code. The analysis depends on which names are globals when the file loads, so
+`AppKernels` keeps what it asked with the answers, and a set is used again only where the answers
+are the same. `analyze_and_compile_app_file` differs from the script entry in two ways: a bare
+assignment to a global of a file loaded before (`Names::is_assigned`) refuses the function, and
+`Limits::out_of_time` is set. `enabled_for_apps` says no under `soli test`, with coverage and with a
+step debugger. The framework's own preludes have no kernels.
+
 ## Eligibility (`eligibility.rs`)
 
 This is a separate type checker on purpose. `src/types/` is lenient (`Any`, `Unknown` let a program
@@ -63,6 +73,10 @@ exactly is refused, with a reason for the log.
   superclass, module, struct, `include`, class-level call, nor a second declaration of the name.
   The first `MAX_FIELDS` (32) typed fields can be used, neither `static` nor `const`. A method
   called without `@` is noted in `KFunc::implicit`: a global of that name would win over it.
+- **Statics.** `static def`s come from any class declared once: they see no field, so what the class
+  inherits does not matter. `KFunc::home` tells a function, an instance method and a static apart.
+  A static that calls a sibling as its own (`@other(x)`, `other(x)`) sets `KFunc::calls_own`: its
+  kernel only answers for the class that declares it, not for a subclass.
 - **Scoping is stricter than the VM's**: a block opens a scope, a binding made
   inside ends with it, and a bare `x = …` updates the nearest visible `x` or creates one. The VM
   hoists function locals more loosely, so the typer refuses every program where the two readings
@@ -128,6 +142,14 @@ itself took `fib(42)` from 1453 ms to 890 ms.
 
 **Any change to an operator in the VM must be mirrored here.** The guards are below.
 
+**The handler budget.** With `Limits::out_of_time`, a kernel counts its turns: one at the start of
+each turn of a loop, and one at the entry of a recursive kernel. Every `TURNS_PER_CHECK` (8192) it
+calls `out_of_time`, which polls the profiler and reads the clock (`deadline::expired_now`), and
+declines `OutOfTime` if the budget is spent. The engine then runs the call, sees the same clock and
+raises the timeout. The count lives in a Cranelift variable, saved to `KernelCtx::turns` around calls
+to kernels that count too, so a loop that calls a short one still reaches the check. Scripts have no
+budget, and their machine code does not count.
+
 ## JIT (`jit.rs`)
 
 This file turns a finalized code pointer into an `Entry`, and owns what generated code writes to.
@@ -142,7 +164,8 @@ type Entry = unsafe extern "C" fn(*mut KernelCtx, i64, *mut u64, *const u64, *mu
 ```
 
 so Rust calls every kernel through one function type whatever its parameters. `KernelCtx` is
-`#[repr(C)] { status: u32, reason: u32 }`; `lower::CTX_STATUS`/`CTX_REASON` are its offsets. `Jit`
+`#[repr(C)] { status: u32, reason: u32, turns: u32 }`; `lower::CTX_STATUS`/`CTX_REASON`/`CTX_TURNS`
+are its offsets. `Jit`
 frees the module on drop; the `KernelSet` owns it through an `Arc`, and every `KernelRef` holds that
 `Arc`.
 
@@ -168,12 +191,13 @@ other variant has a number's tag.
 
 ## Calling a kernel
 
-`KernelRef::try_call(args, depth, bound)` runs a function's kernel, `try_method` a method's, with a
-`Receiver` that reads and writes the object's fields. `None` means declined. In order, they:
+`KernelRef::try_call(args, depth, bindings)` runs the kernel of a function or a static, `try_method` an
+instance method's, with a `Receiver` that reads and writes the object's fields. `None` means declined. In order, they:
 
 1. run the **arm check**: every kernel this one can reach must still be bound, by name, to that same
-   kernel. `bound` asks the VM what a global holds right now, `Receiver::method` what a name
-   resolves to on this object. A callee not defined yet, rebound, or overridden by a subclass
+   kernel. `Bindings` asks the VM what a global holds right now and what a static resolves to on its
+   class (`KernelBindings` in `vm_calls.rs` follows `call_method_slow_path`: a model's own names and
+   a stub win), `Receiver::method` what a name resolves to on this object. A callee not defined yet, rebound, or overridden by a subclass
    declines with `Rebound` — the machine code calls it directly and would otherwise ignore it;
 2. check the argument count and each argument's type against the annotation (the VM does not check
    parameter types), then the fields the kernel can reach: `Arguments`, `Fields`. A scalar field is
@@ -187,7 +211,8 @@ A function that takes and returns scalars only goes through a shorter path that 
 ## VM hooks
 
 - `compile_function_decl` (`compiler_stmts.rs`) and `compile_method` (`compiler_classes.rs`) set
-  `proto.kernel`. Only `Compiler::compile_with_kernels` installs a `KernelSet`.
+  `proto.kernel`. `Compiler::compile_with_kernels` (scripts) and `compile_app_file` install the
+  `KernelSet`.
 - `Vm::try_kernel` and `Vm::try_method_kernel` (`vm_calls.rs`) run it on the values at the top of
   the stack and replace callee (or receiver) and arguments with the value, without opening a frame.
 - `method_kernel_value` leaves to the bytecode what the VM treats specially: a class whose field
@@ -210,19 +235,23 @@ and `enabled()` is `false`. The hooks compile unchanged in both builds. At run t
   callee, and the arrays put back), and two seeded generators that write random typed code and
   compare a VM with kernels to one without: one for expressions, and
   `loops_and_arrays_agree_with_the_bytecode` for loops, blocks, array and field writes, as a
-  function and as a method, with the arrays compared after the call. Run them after touching
-  `lower.rs` or an operator.
+  function and as a method, with the arrays compared after the call. Half of its cases count their
+  turns, as an application's kernels do. `a_kernel_stops_when_the_budget_is_spent` has the ways to
+  loop for ever. Run them after touching `lower.rs` or an operator.
 - **`tests/native_kernels_test.rs`** — each script in `tests/fixtures/_native/` runs
   with kernels and with `SOLI_NATIVE=0`, and the two must match exactly (stdout, stderr, exit
   code). A comparison passes
   trivially when nothing compiled, so every fixture starts with a `# kernels: a, b, c` line and the
   test checks that `SOLI_NATIVE_LOG=1` reports exactly those. A new fixture must have one.
 
+- **`tests/native_kernels_served_test.rs`**: an application served in production and with `--dev`:
+  its kernels are compiled once for its workers, answer, and stop with the budget.
+
 ## Not done yet
 
-- `soli serve`, `soli test`, the REPL and coverage runs do not compile kernels.
-- Nested functions, static methods, constructors and lambdas are never kernels, nor the methods of a
-  class with a superclass.
+- `soli test`, the REPL and coverage runs do not compile kernels.
+- Nested functions, constructors and lambdas are never kernels, nor the instance methods of a class
+  with a superclass.
 - A kernel makes no array and changes no length.
 - Every field a method uses is looked up by name at each entry.
 - Script executables carry the serialized AST and compile kernels at start-up on the target
