@@ -68,7 +68,7 @@ A wrong argument raises an error that names it: ``Stats.summary: `xs[1]` must be
 
 A Soli array holds values of any type and a Zeus array is a flat block of memory, so each call copies its arrays in. The ones that the function may change are copied back when it returns; the library says which.
 
-One call over an array is faster than one call for each of its elements. For binary data, pass a string or `Bytes`, which are not converted element by element.
+One call over an array is faster than one call for each of its elements. A string is not copied, even for a `Byte[]` that the function only reads. `Bytes` are decoded at each call, which is still faster than an array of integers.
 
 ## When the function fails
 
