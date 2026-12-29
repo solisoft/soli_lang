@@ -7,7 +7,7 @@
     </div>
         <p class="text-gray-400 mb-4 leading-relaxed"><code class="text-amber-400">Zeus.load</code> opens a library compiled by <a href="https://github.com/solisoft/zeus" class="text-amber-400 hover:underline">Zeus</a> and gives a class with one method for each function it exports. Zeus is a typed, compiled language with Soli's syntax, for the work that is too slow in Soli: loops over large arrays, parsers, codecs, numeric code.</p>
         <p class="text-gray-400 mb-4 leading-relaxed">Try <a href="/docs/language/native-kernels" class="text-amber-400 hover:underline">native kernels</a> first. A typed Soli function over numbers and arrays of numbers is compiled when it loads, with nothing to build. Zeus is for the rest: bytes and text, structs, scratch memory, or a function that a C program calls too.</p>
-        <pre class="mb-6"><code class="language-soli text-sm"># native/stats.zs, built with: zeus build native/stats.zs --lib
+        <pre class="mb-6"><code class="language-soli text-sm"># native/stats.zs holds:
 #
 # export def summary(xs: Float[], out: Float[]) -&gt; Bool
 
@@ -18,10 +18,28 @@ print(out)</code></pre>
     <section>
         <h2 id="loading" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Loading</h2>
         <p class="text-gray-400 mb-4 leading-relaxed"><code class="text-amber-400">Zeus.load("stats")</code> opens <code class="text-amber-400">native/libstats.so</code> of the application (<code class="text-amber-400">libstats.dylib</code> on macOS). A name with a slash or a dot is a path, which has to stay inside the application under <code class="text-amber-400">soli serve</code>.</p>
-        <p class="text-gray-400 mb-4 leading-relaxed">A library is loaded once for the whole process, however many workers call it, and is never unloaded. After building it again, restart the server.</p>
+        <p class="text-gray-400 mb-4 leading-relaxed">A library is loaded once for the whole process, however many workers call it, and is never unloaded.</p>
         <p class="text-gray-400 mb-4 leading-relaxed">Loading a library runs native code with the rights of the process, like <code class="text-amber-400">System.run</code>. Never build the name from a request.</p>
         <p class="text-gray-400 mb-4 leading-relaxed">The library describes its own functions, so there is nothing to declare in Soli. A file that is not a Zeus library, or one built for another version of the calling convention, is refused with a message that says so.</p>
         <p class="text-gray-400 mb-4 leading-relaxed"><code class="text-amber-400">Zeus.load</code> works on Linux and macOS. It raises on Windows and on the edge build.</p>
+    </section>
+    <section>
+        <h2 id="in-development" class="text-2xl font-bold text-white mb-6 scroll-mt-24">In development</h2>
+        <p class="text-gray-400 mb-4 leading-relaxed">Under <code class="text-amber-400">soli serve --dev</code>, <code class="text-amber-400">Zeus.load("stats")</code> compiles <code class="text-amber-400">native/stats.zs</code> when it first needs it, and again when the file has changed. Edit the source, reload the page, and the new version answers. A mistake in the source raises an error with the message of the compiler and its place in the file.</p>
+        <p class="text-gray-400 mb-4 leading-relaxed">This needs <code class="text-amber-400">zeus</code> on the <code class="text-amber-400">PATH</code>, and <code class="text-amber-400">clang</code>, which Zeus calls. Without <code class="text-amber-400">zeus</code>, Soli uses the library that is in <code class="text-amber-400">native/</code> and says so in the log.</p>
+        <p class="text-gray-400 mb-4 leading-relaxed">The result goes to <code class="text-amber-400">tmp/zeus</code>. The library in <code class="text-amber-400">native/</code> is neither used nor changed. A name given as a path is never compiled.</p>
+    </section>
+    <section>
+        <h2 id="in-production" class="text-2xl font-bold text-white mb-6 scroll-mt-24">In production</h2>
+        <p class="text-gray-400 mb-4 leading-relaxed">Without <code class="text-amber-400">--dev</code>, Soli never runs a compiler. Build the library before you deploy, in your CI for example:</p>
+        <pre class="mb-6"><code class="language-bash text-sm">zeus build native/stats.zs --lib    # writes native/libstats.so</code></pre>
+        <ul class="list-disc pl-6 text-gray-400 mb-4 space-y-2">
+            <li>Build it on the system and the processor family of the server. <code class="text-amber-400">--native</code> ties it to the exact processor of the machine that builds it.</li>
+            <li>Build it before <code class="text-amber-400">soli test</code>, which does not compile it either.</li>
+            <li>The <code class="text-amber-400">.gitignore</code> of a new application leaves out <code class="text-amber-400">*.so</code> files, so a deployment that only pulls the repository does not have the library.</li>
+            <li><code class="text-amber-400">soli build</code> does not put it in the bundle.</li>
+        </ul>
+        <p class="text-gray-400 mb-4 leading-relaxed">After you replace a library, restart the server.</p>
     </section>
     <section>
         <h2 id="what-crosses" class="text-2xl font-bold text-white mb-6 scroll-mt-24">What crosses</h2>

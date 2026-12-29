@@ -6,7 +6,7 @@ An application can call functions compiled by Zeus, a sibling of Soli for loops 
 
 ### Features
 
-- **`Zeus.load` calls functions compiled by Zeus.** `stats = Zeus.load("stats")` opens `native/libstats.so` and gives a class with one method for each exported function: `stats.summary(samples, out)`. Numbers, booleans, strings and arrays of numbers cross; the arrays a function may change are copied back. A bad index, a division by zero or an overflow in the library raises in Soli, with its place in the Zeus source. Linux and macOS. [Zeus libraries](https://soli.solisoft.net/docs/language/zeus#loading)
+- **`Zeus.load` calls functions compiled by Zeus.** `stats = Zeus.load("stats")` opens `native/libstats.so` and gives a class with one method for each exported function: `stats.summary(samples, out)`. Numbers, booleans, strings and arrays of numbers cross; the arrays a function may change are copied back. A bad index, a division by zero or an overflow in the library raises in Soli, with its place in the Zeus source. Under `soli serve --dev`, `native/stats.zs` is compiled when it is loaded, and again after an edit; in production the library is built before the deployment. Linux and macOS. [Zeus libraries](https://soli.solisoft.net/docs/language/zeus#loading)
 
 ## [3.11.4] - 2026-12-28
 

@@ -48,6 +48,8 @@ pub(super) struct WatchPaths {
     /// pages, and the Markdown views symlinked into `app/views`, whose targets
     /// inotify never sees through the link.
     pub docs: PathBuf,
+    /// `native/`: the Zeus sources that `Zeus.load` compiles in development.
+    pub native: PathBuf,
     pub folder: PathBuf,
 }
 
@@ -84,6 +86,7 @@ impl WatchPaths {
             assets_css: folder.join("app/assets/css"),
             locales: folder.join("config/locales"),
             docs: folder.join("docs"),
+            native: folder.join("native"),
             folder: folder.to_path_buf(),
         }
     }
@@ -99,6 +102,7 @@ enum LateDir {
     Models,
     Jobs,
     Locales,
+    Native,
 }
 
 /// Spawn the watcher. Dev only — the caller decides that.
@@ -129,6 +133,7 @@ pub(super) fn spawn(
         assets_css: watch_assets_css_dir,
         locales: watch_locales_dir,
         docs: watch_docs_dir,
+        native: watch_native_dir,
         folder: watch_folder,
     } = paths;
 
@@ -275,6 +280,13 @@ pub(super) fn spawn(
         {
             watch_count += 1;
         }
+        if watch_native_dir.exists()
+            && watcher
+                .watch(&watch_native_dir, RecursiveMode::NonRecursive)
+                .is_ok()
+        {
+            watch_count += 1;
+        }
         // File mode's extra `--assets` roots. The served folder is already
         // covered — in file mode it *is* the views dir — but an assets root
         // lives outside it, so a picture edited there would otherwise not
@@ -356,14 +368,19 @@ pub(super) fn spawn(
                 LateDir::Locales,
             ),
             (&watch_docs_dir, RecursiveMode::Recursive, LateDir::Views),
+            (
+                &watch_native_dir,
+                RecursiveMode::NonRecursive,
+                LateDir::Native,
+            ),
         ]
         .into_iter()
         .filter(|(dir, _, _)| !dir.exists())
         .map(|(dir, mode, kind)| (dir.clone(), mode, kind))
         .collect();
-        // docs/ lives at the root, so a docs/ created later shows up as an
-        // event on the root — watched non-recursively, and only while it is
-        // missing.
+        // docs/ and native/ live at the root, so one created later shows up as
+        // an event on the root — watched non-recursively, and only when one of
+        // them is missing at boot.
         if late_dirs
             .iter()
             .any(|(dir, _, _)| dir.parent() == Some(watch_folder.as_path()))
@@ -489,6 +506,7 @@ pub(super) fn spawn(
                             || server_constants::is_tracked_static_extension(ext)
                             || (matches!(ext, "yml" | "yaml")
                                 && path.starts_with(&watch_locales_dir))
+                            || (ext == "zs" && path.starts_with(&watch_native_dir))
                     } else {
                         false
                     }
@@ -522,12 +540,17 @@ pub(super) fn spawn(
             let mut routes_changed = false;
             let mut asset_css_changed = false;
             let mut locales_changed = created.contains(&LateDir::Locales);
+            let mut native_changed = created.contains(&LateDir::Native);
 
             for path in &changed {
                 println!("   {}", path.display());
 
                 if path.starts_with(&watch_locales_dir) {
                     locales_changed = true;
+                    continue;
+                }
+                if path.starts_with(&watch_native_dir) {
+                    native_changed = true;
                     continue;
                 }
 
@@ -596,6 +619,16 @@ pub(super) fn spawn(
                         views_changed = true;
                     }
                 }
+            }
+
+            // A class or a constant of any of these may hold what `Zeus.load`
+            // gave it: running them again compiles and loads the new source.
+            if native_changed {
+                controllers_changed = true;
+                middleware_changed = true;
+                helpers_changed = true;
+                models_changed = true;
+                jobs_changed = true;
             }
 
             // Increment version counters - workers will pick this up
@@ -768,7 +801,7 @@ fn is_source_edit(event: &notify::Result<notify::Event>, public_css_dir: &Path) 
             }
             match path.extension().and_then(|e| e.to_str()) {
                 Some(ext) => {
-                    matches!(ext, "sl" | "erb" | "slv" | "md" | "yml" | "yaml")
+                    matches!(ext, "sl" | "erb" | "slv" | "md" | "yml" | "yaml" | "zs")
                         || server_constants::is_tracked_static_extension(ext)
                 }
                 None => false,

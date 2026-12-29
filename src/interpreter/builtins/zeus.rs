@@ -19,6 +19,10 @@
 //!
 //! Loading runs native code with the rights of the process, like `System.run`:
 //! the path belongs to the application, never to a request.
+//!
+//! Under `soli serve --dev`, `Zeus.load("stats")` compiles `native/stats.zs`
+//! itself, and again after an edit. Only there: a server in production has no
+//! compiler, and its first request would wait for one.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -62,6 +66,7 @@ mod host {
 #[cfg(unix)]
 mod host {
     use std::ffi::{c_char, c_void, CStr, CString};
+    use std::hash::{Hash, Hasher};
     use std::os::unix::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
     use std::sync::{Mutex, PoisonError};
@@ -149,6 +154,11 @@ mod host {
     /// macOS); anything with a slash or a dot is a path.
     fn locate(name: &str) -> Result<PathBuf, String> {
         let short = !name.is_empty() && !name.contains(['/', '.']);
+        if short && crate::interpreter::builtins::template::is_dev_mode() {
+            if let Some(built) = build(name)? {
+                return Ok(built);
+            }
+        }
         let path = if short {
             format!("native/lib{name}{}", std::env::consts::DLL_SUFFIX)
         } else {
@@ -165,6 +175,113 @@ mod host {
             };
             format!("Zeus.load() cannot find {path}: {e}{hint}")
         })
+    }
+
+    /// The library of `native/{name}.zs`, compiled unless it already was.
+    /// `None` where [`locate`] has to find one: there is no source, or there
+    /// is a library and no compiler here.
+    ///
+    /// It goes to `tmp/zeus`, away from the `native/lib{name}.so` that is
+    /// deployed, under a name made from what it is built from: `dlopen` gives
+    /// back the library it has for a name it knows, whatever the file holds.
+    fn build(name: &str) -> Result<Option<PathBuf>, String> {
+        /// One compilation at a time: the workers often ask together.
+        static BUILDING: Mutex<()> = Mutex::new(());
+
+        let shown = format!("native/{name}.zs");
+        let source = super::super::file::resolve_readable_path(&shown, "Zeus.load")?;
+        let text = match std::fs::read(&source) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("Zeus.load() cannot read {shown}: {e}")),
+        };
+        let suffix = std::env::consts::DLL_SUFFIX;
+        let Some(zeus) = compiler() else {
+            let library = source.with_file_name(format!("lib{name}{suffix}"));
+            if !library.exists() {
+                return Err(format!(
+                    "Zeus.load() cannot compile {shown}: there is no `zeus` on the PATH — see \
+                     https://github.com/solisoft/zeus"
+                ));
+            }
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            ONCE.call_once(|| {
+                eprintln!(
+                    "warning: there is no `zeus` on the PATH, so {shown} is not compiled: \
+                     using lib{name}{suffix} as it is"
+                );
+            });
+            return Ok(None);
+        };
+        let mut hasher = std::hash::DefaultHasher::new();
+        (&text, &zeus, stamp(&zeus)).hash(&mut hasher);
+
+        let failed = |what: &str, e: std::io::Error| format!("Zeus.load({name}): {what}: {e}");
+        // `native/stats.zs` of this folder, which is `.` for a relative path.
+        let root = source
+            .ancestors()
+            .nth(2)
+            .filter(|p| !p.as_os_str().is_empty());
+        let root = std::fs::canonicalize(root.unwrap_or(Path::new(".")))
+            .map_err(|e| failed("the application's folder", e))?;
+        let folder = root.join("tmp/zeus");
+        let built = folder.join(format!("lib{name}-{:016x}{suffix}", hasher.finish()));
+
+        let _one = BUILDING.lock().unwrap_or_else(PoisonError::into_inner);
+        if built.exists() {
+            return Ok(Some(built));
+        }
+        let scratch = std::fs::create_dir_all(&folder)
+            .and_then(|()| std::fs::write(folder.join(".gitignore"), "*\n"))
+            .and_then(|()| tempfile::tempdir_in(&folder))
+            .map_err(|e| failed("cannot write to tmp/zeus", e))?;
+        let out = scratch.path().join("built");
+        let done = std::process::Command::new(&zeus)
+            .args(["build", &shown, "--lib", "-o"])
+            .arg(&out)
+            .current_dir(&root)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map_err(|e| failed("cannot run zeus", e))?;
+        if !done.status.success() {
+            let why = String::from_utf8_lossy(&done.stderr);
+            return Err(format!(
+                "Zeus.load(): {shown} does not compile\n\n{}",
+                why.trim_end()
+            ));
+        }
+        // Whole or absent, for another server of the same application.
+        std::fs::rename(&out, &built).map_err(|e| failed("cannot keep the library", e))?;
+        forget_former_builds(&folder, name, &built);
+        Ok(Some(built))
+    }
+
+    /// `zeus`, as the shell would find it.
+    fn compiler() -> Option<PathBuf> {
+        std::env::split_paths(&std::env::var_os("PATH")?)
+            .map(|dir| dir.join("zeus"))
+            .find(|file| file.is_file())
+            .and_then(|file| std::path::absolute(file).ok())
+    }
+
+    /// Removes the libraries of the versions before this one. One that is
+    /// loaded stays usable: the system keeps the file until it is closed.
+    fn forget_former_builds(folder: &Path, name: &str, built: &Path) {
+        let former = |file: &str| {
+            let hash = file
+                .strip_prefix("lib")
+                .and_then(|f| f.strip_prefix(name))
+                .and_then(|f| f.strip_prefix('-'))
+                .and_then(|f| f.strip_suffix(std::env::consts::DLL_SUFFIX));
+            hash.is_some_and(|h| h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        };
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            if former(&entry.file_name().to_string_lossy()) && entry.path() != built {
+                if let Err(e) = std::fs::remove_file(entry.path()) {
+                    eprintln!("warning: cannot remove {}: {e}", entry.path().display());
+                }
+            }
+        }
     }
 
     fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
