@@ -309,7 +309,9 @@ impl<'a> Scanner<'a> {
 
             // SDBQL query block: @sdbql{ ... } (preferred) or @sdql{ ... } (legacy alias)
             '@' => {
-                if self.peek() == Some('s') && self.peek_at(1) == Some('d') {
+                if self.source[self.current_pos..].starts_with("zeus{") {
+                    self.scan_zeus_block()
+                } else if self.peek() == Some('s') && self.peek_at(1) == Some('d') {
                     if self.peek_at(2) == Some('b')
                         && self.peek_at(3) == Some('q')
                         && self.peek_at(4) == Some('l')
@@ -961,6 +963,24 @@ impl<'a> Scanner<'a> {
             },
             span,
         ))
+    }
+
+    /// `@zeus{ … }`, whose `@` is behind.
+    fn scan_zeus_block(&mut self) -> Result<Token, LexerError> {
+        let (start, line, column) = (self.start_pos, self.start_line, self.start_column);
+        let from = self.current_pos + "zeus{".len();
+        let Some(length) = super::zeus_block::zeus_block_end(&self.source[from..]) else {
+            return Err(LexerError::unterminated_string(self.current_span()));
+        };
+        let source = self.source[from..from + length].to_string();
+        while self.current_pos <= from + length {
+            if let Some((_, '\n')) = self.advance() {
+                self.line += 1;
+                self.column = 1;
+            }
+        }
+        let span = Span::new(start, self.current_pos, line, column);
+        Ok(Token::new(TokenKind::ZeusBlock(source), span))
     }
 
     /// Parse #{...} interpolations from SDBQL query
@@ -1787,6 +1807,21 @@ mod tests {
                 other => panic!("expected SdqlBlock for {src:?}, got {other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn a_zeus_block_keeps_its_source_and_the_lines_after_it() {
+        let tokens = scan("Stats = @zeus{\n  # a }\n  def f\n  end\n}\nx");
+        assert_eq!(
+            tokens[2],
+            TokenKind::ZeusBlock("\n  # a }\n  def f\n  end\n".to_string())
+        );
+        let tokens = Scanner::new("\n  @zeus{\n}\nx").scan_tokens();
+        let places = tokens.map(|t| t.iter().map(|t| (t.span.line, t.span.column)).collect());
+        assert_eq!(places.ok(), Some(vec![(2, 3), (4, 1), (4, 2)]));
+        assert!(Scanner::new("@zeus{ x = \"}\"").scan_tokens().is_err());
+        // An instance variable, as before.
+        assert_eq!(scan("@zeus")[0], TokenKind::Identifier("@zeus".to_string()));
     }
 
     #[test]

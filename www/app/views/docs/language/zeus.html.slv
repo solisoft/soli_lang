@@ -1,11 +1,11 @@
 <div class="space-y-12">
     <div class="border-b border-white/10 pb-8">
         <h1 class="text-4xl font-extrabold tracking-tight lg:text-5xl mb-4">
-            <span class="text-transparent bg-clip-text bg-gradient-to-r from-amber-400 via-orange-400 to-rose-400">Zeus Libraries</span>
+            <span class="text-transparent bg-clip-text bg-gradient-to-r from-amber-400 via-orange-400 to-rose-400">Zeus</span>
         </h1>
-        <p class="text-xl text-gray-400 max-w-2xl leading-relaxed">Call functions compiled by Zeus, for the work that is too slow in Soli.</p>
+        <p class="text-xl text-gray-400 max-w-2xl leading-relaxed">Compiled functions, for the work that is too slow in Soli.</p>
     </div>
-        <p class="text-gray-400 mb-4 leading-relaxed"><code class="text-amber-400">Zeus.load</code> opens a library compiled by <a href="https://github.com/solisoft/zeus" class="text-amber-400 hover:underline">Zeus</a> and gives a class with one method for each function it exports. Zeus is a typed, compiled language with Soli's syntax, for the work that is too slow in Soli: loops over large arrays, parsers, codecs, numeric code.</p>
+        <p class="text-gray-400 mb-4 leading-relaxed"><a href="https://github.com/solisoft/zeus" class="text-amber-400 hover:underline">Zeus</a> is a typed, compiled language with Soli's syntax, for the work that is too slow in Soli: loops over large arrays, parsers, codecs, numeric code. Write its functions <a href="#inside-a-soli-file" class="text-amber-400 hover:underline">inside a Soli file</a>, or open a library that you compiled with <code class="text-amber-400">Zeus.load</code>, which gives a class with one method for each function it exports.</p>
         <p class="text-gray-400 mb-4 leading-relaxed">Try <a href="/docs/language/native-kernels" class="text-amber-400 hover:underline">native kernels</a> first. A typed Soli function over numbers and arrays of numbers is compiled when it loads, with nothing to build. Zeus is for the rest: bytes and text, structs, scratch memory, or a function that a C program calls too.</p>
         <pre class="mb-6"><code class="language-soli text-sm"># native/stats.zs holds:
 #
@@ -15,6 +15,38 @@ stats = Zeus.load("stats")
 out = [0.0, 0.0]
 stats.summary([2, 4, 4, 4, 5, 5, 7, 9], out)
 print(out)</code></pre>
+    <section>
+        <h2 id="inside-a-soli-file" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Inside a Soli file</h2>
+        <p class="text-gray-400 mb-4 leading-relaxed">Write the functions in the file that uses them, in a <code class="text-amber-400">@zeus{ … }</code> block. Soli compiles it, and the block is a class with one method for each of its functions:</p>
+        <pre class="mb-6"><code class="language-soli text-sm">TextTools = @zeus{
+  def count_lines(text: String) -&gt; Int
+    lines = 0
+    for b in text.bytes
+      lines += 1 if _is_newline(b)
+    end
+    lines
+  end
+
+  def _is_newline(b: Byte) -&gt; Bool
+    b == 10
+  end
+}
+
+print(TextTools.count_lines("a\nb\n"))   # 2</code></pre>
+        <ul class="list-disc pl-6 text-gray-400 mb-4 space-y-2">
+            <li>Every function at the top level of the block can be called from Soli. One whose name starts with <code class="text-amber-400">_</code> cannot: it is for the others in the block. Neither can a generic one, such as <code class="text-amber-400">biggest&lt;T&gt;</code>.</li>
+            <li>A block at the top level of a file of <code class="text-amber-400">app/services</code> is known to the whole application, as a class is. It can also be the value of a variable in a function, or of a <code class="text-amber-400">static</code> field: <code class="text-amber-400">static NATIVE = @zeus{ … }</code>.</li>
+            <li>A block does not go in a view. Write it in a service, and call the service from the view.</li>
+            <li><code class="text-amber-400">#{…}</code> puts nothing into a block, except in the strings of its own code: machine code is never made from the data of a program.</li>
+        </ul>
+        <p class="text-gray-400 mb-4 leading-relaxed">A script, <code class="text-amber-400">soli test</code> and <code class="text-amber-400">soli serve --dev</code> compile a block when they run it, in about 80 ms, and keep the result in <code class="text-amber-400">~/.cache/soli/zeus</code> for the next time. This needs <code class="text-amber-400">zeus</code> and <code class="text-amber-400">clang</code>, as <a href="#in-development" class="text-amber-400 hover:underline">below</a>. Under <code class="text-amber-400">--dev</code>, an edit of the block is compiled as soon as the file is saved.</p>
+        <p class="text-gray-400 mb-4 leading-relaxed">A mistake is shown at its line in the Soli file, and so is an index out of bounds when the function runs. <code class="text-amber-400">soli check</code> verifies the calls to a block against the types of its functions and, with <code class="text-amber-400">zeus</code> on the <code class="text-amber-400">PATH</code>, the code of the block too.</p>
+        <h3 id="before-a-deployment" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Before a deployment</h3>
+        <p class="text-gray-400 mb-4 leading-relaxed">A server in production does not compile. Compile the blocks of the application first, on the system and the processor family of the server:</p>
+        <pre class="mb-6"><code class="language-bash text-sm">soli zeus build    # writes native/zeus/linux-x86_64/*.so</code></pre>
+        <p class="text-gray-400 mb-4 leading-relaxed">Deploy <code class="text-amber-400">native/zeus</code> with the application. A block that is not there, or that changed since, stops the server as it starts, with the place of the block and the command to run.</p>
+        <p class="text-gray-400 mb-4 leading-relaxed"><code class="text-amber-400">soli build</code> compiles the blocks itself and puts them in the bundle. For another system (<code class="text-amber-400">--target</code>), run <code class="text-amber-400">soli zeus build</code> there first, and bring its folder of <code class="text-amber-400">native/zeus</code> back. With <code class="text-amber-400">--protect</code>, the bundle does not hold the source of the blocks. An executable made from a single script (<code class="text-amber-400">soli build tool.sl</code>) compiles its blocks on the machine that runs it.</p>
+    </section>
     <section>
         <h2 id="loading" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Loading</h2>
         <p class="text-gray-400 mb-4 leading-relaxed"><code class="text-amber-400">Zeus.load("stats")</code> opens <code class="text-amber-400">native/libstats.so</code> of the application (<code class="text-amber-400">libstats.dylib</code> on macOS). A name with a slash or a dot is a path, which has to stay inside the application under <code class="text-amber-400">soli serve</code>.</p>
@@ -37,7 +69,7 @@ print(out)</code></pre>
             <li>Build it on the system and the processor family of the server. <code class="text-amber-400">--native</code> ties it to the exact processor of the machine that builds it.</li>
             <li>Build it before <code class="text-amber-400">soli test</code>, which does not compile it either.</li>
             <li>The <code class="text-amber-400">.gitignore</code> of a new application leaves out <code class="text-amber-400">*.so</code> files, so a deployment that only pulls the repository does not have the library.</li>
-            <li><code class="text-amber-400">soli build</code> does not put it in the bundle.</li>
+            <li><code class="text-amber-400">soli build</code> puts the libraries of <code class="text-amber-400">native/</code> in the bundle.</li>
         </ul>
         <p class="text-gray-400 mb-4 leading-relaxed">After you replace a library, restart the server.</p>
     </section>

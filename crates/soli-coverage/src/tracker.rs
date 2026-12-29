@@ -642,7 +642,7 @@ impl CoverageTracker {
                     }
                 }
             }
-            SdqlBlock { .. } => {}
+            SdqlBlock { .. } | ZeusBlock { .. } => {}
             CompoundAssign { target, value, .. } => {
                 self.collect_lines_from_expr(path, lines, target);
                 self.collect_lines_from_expr(path, lines, value);

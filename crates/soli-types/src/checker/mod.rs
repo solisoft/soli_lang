@@ -3,6 +3,9 @@
 mod declarations;
 mod expressions;
 mod statements;
+mod zeus;
+
+pub use zeus::zeus_class_of;
 
 use crate::ast::*;
 use crate::environment::TypeEnvironment;
@@ -272,6 +275,7 @@ impl TypeChecker {
             }
         }
         self.env.resolve_interfaces();
+        self.declare_zeus_classes(statements);
         // Parents before children, since a class keeps a copy of its parent;
         // twice, so a signature naming a class declared later resolves.
         let ordered = parents_first(&classes);
@@ -384,6 +388,8 @@ impl TypeChecker {
                 self.declare_function(decl);
             }
         }
+
+        self.declare_zeus_classes(&program.statements);
 
         // `interface B extends A`: B takes A's signatures, A learns B extends
         // it — once every interface of the file is declared.

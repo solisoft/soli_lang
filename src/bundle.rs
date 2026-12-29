@@ -264,6 +264,8 @@ impl BundleBuilder {
             let content = entries.get(&path).expect("key from entries").clone();
             let source =
                 String::from_utf8(content).map_err(|_| format!("'{}' is not valid UTF-8", path))?;
+            // The libraries of its `@zeus` blocks go with it, not their source.
+            let source = crate::interpreter::builtins::zeus_block::sealed(&source);
 
             let program = parse_source(&source).map_err(|e| format!("{}: {}", path, e))?;
 
@@ -403,7 +405,12 @@ impl BundleBuilder {
                 // Check if the extension is one we want
                 let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
                 let is_special = BUNDLE_SPECIAL_FILES.iter().any(|s| *s == name_str.as_ref());
-                let is_bundled_ext = BUNDLE_EXTENSIONS.contains(&ext);
+                // `native/`: what `Zeus.load` and the `@zeus` blocks open.
+                let is_library = matches!(ext, "so" | "dylib")
+                    && path
+                        .strip_prefix(source_dir)
+                        .is_ok_and(|path| path.starts_with("native"));
+                let is_bundled_ext = is_library || BUNDLE_EXTENSIONS.contains(&ext);
 
                 if is_special || is_bundled_ext {
                     let relative = path
@@ -498,7 +505,7 @@ impl BundleBuilder {
 pub const AST_BLOB_MAGIC: &[u8; 5] = b"SLAST";
 /// Bump on ANY change to the AST types: rmp of derived enums is not stable
 /// across variant/field reordering, so a mismatch must be a hard error.
-pub const AST_FORMAT_VERSION: u8 = 6; // TypeKind::Constrained, the constraint of a struct field
+pub const AST_FORMAT_VERSION: u8 = 7; // ExprKind::ZeusBlock
 
 /// True when the bytes are a serialized-AST blob rather than source text.
 pub fn is_ast_blob(data: &[u8]) -> bool {

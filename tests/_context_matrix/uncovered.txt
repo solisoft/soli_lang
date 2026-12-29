@@ -5,6 +5,7 @@
 
 ExprKind::Throw — no syntax builds it: the parser makes `throw` a statement (StmtKind::Throw, covered); only the class-constant rewrite names the expression form
 ExprKind::CommandSubstitution — runs a shell command: its output depends on the machine
+ExprKind::ZeusBlock — needs the Zeus compiler and clang
 ExprKind::SdqlBlock — sends a query to SoliDB: the matrix runs without a database
 StmtKind::Import — needs a second file to import from; every context of the matrix is one file
 StmtKind::Export — needs a second file to import it; every context of the matrix is one file

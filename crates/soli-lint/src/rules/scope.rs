@@ -800,7 +800,8 @@ fn check_expr(
         | ExprKind::This
         | ExprKind::Super
         | ExprKind::CommandSubstitution(_)
-        | ExprKind::SdqlBlock { .. } => {}
+        | ExprKind::SdqlBlock { .. }
+        | ExprKind::ZeusBlock { .. } => {}
     }
 }
 
@@ -1083,7 +1084,8 @@ fn collect_assigned_in_expr(expr: &Expr, out: &mut HashSet<String>) {
         | ExprKind::Super
         | ExprKind::Variable(_)
         | ExprKind::CommandSubstitution(_)
-        | ExprKind::SdqlBlock { .. } => {}
+        | ExprKind::SdqlBlock { .. }
+        | ExprKind::ZeusBlock { .. } => {}
     }
 }
 

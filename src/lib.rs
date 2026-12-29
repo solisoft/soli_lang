@@ -658,6 +658,9 @@ fn collect_needed_builtins(program: &ast::Program) -> Option<std::collections::H
         ExprKind::SdqlBlock { .. } => {
             idents.borrow_mut().insert("__sdql_exec".to_string());
         }
+        ExprKind::ZeusBlock { .. } => {
+            idents.borrow_mut().insert("__zeus_block".to_string());
+        }
         ExprKind::Match { arms, .. } => {
             let mut set = idents.borrow_mut();
             for arm in arms {

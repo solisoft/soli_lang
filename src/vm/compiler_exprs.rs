@@ -342,6 +342,27 @@ impl Compiler {
             } => {
                 self.compile_sdql_block(query, interpolations, line)?;
             }
+            ExprKind::ZeusBlock { name, source } => {
+                // A view is compiled by the request that needs it, and says
+                // nothing of its file to the block: no library can be ready.
+                if self.template_mode {
+                    return Err(CompileError::new(
+                        "a @zeus block does not go in a view: write it in app/services, as \
+                         `Name = @zeus{ … }`, and call `Name` from the view",
+                        expr.span,
+                    ));
+                }
+                // `__zeus_block(name, source, file, line)`.
+                let block = self.add_string_constant("__zeus_block");
+                self.emit(Op::GetGlobal(block), line);
+                let file = self.proto.source_path.as_deref();
+                let file = file.map(|p| p.display().to_string()).unwrap_or_default();
+                for text in [name.clone().unwrap_or_default(), source.clone(), file] {
+                    self.emit_constant(Constant::String(text.into()), line);
+                }
+                self.emit_constant(Constant::Int(expr.span.line as i64), line);
+                self.emit(Op::Call(4), line);
+            }
             ExprKind::Spread(_) => {
                 // Only an array literal holds a spread (`compile_array`); the
                 // parser produces it nowhere else.

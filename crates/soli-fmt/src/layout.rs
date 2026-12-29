@@ -435,6 +435,7 @@ impl Printer<'_> {
                 | ExprKind::Match { .. }
                 | ExprKind::Block(_)
                 | ExprKind::SdqlBlock { .. }
+                | ExprKind::ZeusBlock { .. }
         ) && !matches!(&value.kind, ExprKind::StringLiteral(s) if s.contains('\n'))
             && !self.is_copied(value);
         let layouts: &[Layout] = if self.choosing() && opens_line && !self.fit.in_condition {

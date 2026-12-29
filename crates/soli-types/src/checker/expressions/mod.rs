@@ -301,6 +301,9 @@ impl TypeChecker {
             // SDBQL query block - returns array of documents
             ExprKind::SdqlBlock { .. } => Ok(Type::Any),
 
+            // A class with the functions of the block.
+            ExprKind::ZeusBlock { .. } => Ok(self.declare_zeus_class(None, expr)),
+
             // Compound assignment returns the computed value type
             ExprKind::CompoundAssign {
                 target,

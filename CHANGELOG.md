@@ -2,10 +2,12 @@
 
 ## [Unreleased]
 
-An application can call functions compiled by Zeus, a sibling of Soli for loops over large arrays, parsers and codecs. Hashes written in the program are faster to create, which speeds up JSON answers.
+A Soli file can hold functions written in Zeus, a compiled sibling of Soli for loops over large arrays, parsers and codecs, and an application can call the libraries that Zeus compiles. Hashes written in the program are faster to create, which speeds up JSON answers.
 
 ### Features
 
+- **`@zeus{ … }` holds compiled functions in a Soli file.** `Codec = @zeus{ def size(text: String) -> Int … end }` is a class: `Codec.size(body)`. Counting the words of 1.1 MB of text takes 0.6 ms, against 74 ms for the same loop in Soli. Scripts, `soli test` and `soli serve --dev` compile a block when they run it, and again after an edit. `soli zeus build` compiles those of an application before a deployment; without it, a server in production does not start. Mistakes are shown at their line of the Soli file, and `soli check` knows the types of the functions. Linux and macOS. [Inside a Soli file](https://soli.solisoft.net/docs/language/zeus#inside-a-soli-file)
+- **`soli build` takes the libraries of `native/` along.** The files that `Zeus.load` opens go in the bundle, and the `@zeus` blocks of the application are compiled for it. [Before a deployment](https://soli.solisoft.net/docs/language/zeus#before-a-deployment)
 - **`Zeus.load` calls functions compiled by Zeus.** `stats = Zeus.load("stats")` opens `native/libstats.so` and gives a class with one method for each exported function: `stats.summary(samples, out)`. Numbers, booleans, strings and arrays of numbers cross both ways; the arrays a function may change are copied back. A bad index, a division by zero or an overflow in the library raises in Soli, with its place in the Zeus source. Under `soli serve --dev`, `native/stats.zs` is compiled when it is loaded, and again after an edit of it or of a file it imports; in production the library is built before the deployment. Linux and macOS. [Zeus libraries](https://soli.solisoft.net/docs/language/zeus#loading)
 
 ### Performance

@@ -1600,7 +1600,9 @@ pub(super) fn expr_likely_breaks(e: &Expr) -> bool {
 /// is keeping the block form, which is always valid.
 fn expr_prints_verbatim_newline(e: &Expr) -> bool {
     match &e.kind {
-        ExprKind::SdqlBlock { query, .. } => query.contains('\n'),
+        ExprKind::SdqlBlock { query: text, .. } | ExprKind::ZeusBlock { source: text, .. } => {
+            text.contains('\n')
+        }
         ExprKind::StringLiteral(s) => s.contains('\n'),
         ExprKind::Hash(pairs) => pairs
             .iter()

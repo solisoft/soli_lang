@@ -35,6 +35,9 @@ pub enum TokenKind {
         interpolations: Vec<SdqlInterpolation>,
     },
 
+    /// `@zeus{ … }`: the source as written. It starts on the token's line.
+    ZeusBlock(String),
+
     // Identifiers and keywords
     Identifier(String),
 
@@ -298,6 +301,7 @@ impl std::fmt::Display for TokenKind {
                     .unwrap_or(query.len());
                 write!(f, "@sdbql{{{}}}...", &query[..end])
             }
+            TokenKind::ZeusBlock(_) => write!(f, "@zeus{{…}}"),
             TokenKind::BoolLiteral(b) => write!(f, "{}", b),
             TokenKind::SymbolLiteral(s) => write!(f, ":{}", s),
             TokenKind::StringArrayLiteral(arr) => write!(f, "%w[{}]", arr.join(" ")),

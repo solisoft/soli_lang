@@ -194,6 +194,7 @@ pub fn run() {
             folder,
             from,
         } => commands::i18n::run_i18n_missing(locale, folder, from.as_deref()),
+        Command::ZeusBuild { folder } => commands::run_zeus_build(folder),
         Command::Routes { folder, grep, json } => {
             commands::run_routes(folder, grep.as_deref(), *json)
         }
