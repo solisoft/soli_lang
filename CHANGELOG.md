@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.11.6] - 2026-12-29
+
 Typed functions run as machine code under `soli serve`, as they do in scripts: a checksum of 256 KB written in Soli goes from 1.8 s to 83 ms in a request. A server with many workers answers its slowest database pages sooner, and `soli serve` gives back the memory that a burst of requests took. Several processes can serve one application, behind a balancer or during a deploy, without undoing each other's sign-outs or giving a client their rate limits twice. A migration loads what the server loads, and an unknown key in `soli.toml` no longer turns the pinned version off.
 
 ### Performance
