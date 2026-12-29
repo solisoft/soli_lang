@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+An application can call functions compiled by Zeus, a sibling of Soli for loops over large arrays, parsers and codecs. Hashes written in the program are faster to create, which speeds up JSON answers.
+
+### Features
+
+- **`Zeus.load` calls functions compiled by Zeus.** `stats = Zeus.load("stats")` opens `native/libstats.so` and gives a class with one method for each exported function: `stats.summary(samples, out)`. Numbers, booleans, strings and arrays of numbers cross both ways; the arrays a function may change are copied back. A bad index, a division by zero or an overflow in the library raises in Soli, with its place in the Zeus source. Under `soli serve --dev`, `native/stats.zs` is compiled when it is loaded, and again after an edit of it or of a file it imports; in production the library is built before the deployment. Linux and macOS. [Zeus libraries](https://soli.solisoft.net/docs/language/zeus#loading)
+
+### Performance
+
+- **Hashes made by the same literal share their keys.** `{"id": post.id, "title": post.title}` copied its keys into each new hash. The hashes of one literal now hold one list of keys, until a program changes the keys of one of them. A route that answers 50 objects goes from 111,300 to 154,500 requests a second with one worker, and one whose hashes have many keys from 78,200 to 204,300. Reading a hash, or adding a key to it, is not slower. The rows of a database query are built another way and take the same time. [Hashes](https://soli.solisoft.net/docs/language/hashes#hash-literals)
+
 ## [3.11.6] - 2026-12-29
 
 Typed functions run as machine code under `soli serve`, as they do in scripts: a checksum of 256 KB written in Soli goes from 1.8 s to 83 ms in a request. A server with many workers answers its slowest database pages sooner, and `soli serve` gives back the memory that a burst of requests took. Several processes can serve one application, behind a balancer or during a deploy, without undoing each other's sign-outs or giving a client their rate limits twice. A migration loads what the server loads, and an unknown key in `soli.toml` no longer turns the pinned version off.
