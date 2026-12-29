@@ -364,6 +364,7 @@ fn rewrite_expr(expr: &mut Expr, reads: &Reads<'_>) {
         | ExprKind::StringLiteral(_)
         | ExprKind::CommandSubstitution(_)
         | ExprKind::SdqlBlock { .. }
+        | ExprKind::ZeusBlock { .. }
         | ExprKind::BoolLiteral(_)
         | ExprKind::Symbol(_)
         | ExprKind::Null

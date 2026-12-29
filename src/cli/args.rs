@@ -353,6 +353,11 @@ pub enum Command {
         /// Emit a machine-readable JSON array instead of the table.
         json: bool,
     },
+    /// `soli zeus build [folder]` — compile the app's `@zeus{ … }` blocks into
+    /// `native/zeus`, which is where a server in production looks for them.
+    ZeusBuild {
+        folder: String,
+    },
     /// `soli graph build [folder]` — extract a code graph (files, classes,
     /// methods, routes, views and their relationships) and store it in SolidB
     /// so agents can retrieve code by semantic search and graph traversal.
@@ -920,6 +925,7 @@ pub fn print_usage() {
     eprintln!("       soli lint --duplicates [--min-body-statements N | --min-statements N]");
     eprintln!("       soli openapi --soli SPEC.json | --typescript SPEC.json | --check BASE.json CURRENT.json");
     eprintln!("       soli quality [--ci|--baseline] | bench --baseline|--check");
+    eprintln!("       soli zeus build [folder]");
     eprintln!(
         "       soli lint --architecture|--cycles|--duplicates|--complexity | graph --domains"
     );
@@ -947,6 +953,7 @@ pub fn print_usage() {
     eprintln!("  soli db:drop [folder] [--connection NAME] [--tenant KEY]");
     eprintln!("  soli db:indexes [folder]");
     eprintln!("  soli routes [folder] [-g PATTERN] [--json]");
+    eprintln!("  soli zeus build [folder]");
     eprintln!("  soli i18n:export <locale> [folder] [--force]");
     eprintln!("  soli i18n:missing <locale> [folder] [--from <locale>]");
     eprintln!("  soli graph build [folder] [--no-embed] [--database NAME] [--dry-run] [--fresh]");
@@ -2088,6 +2095,20 @@ pub fn parse_args() -> Options {
                         from,
                     }
                 };
+                return options;
+            }
+            "zeus" => {
+                let folder = match &args[i + 1..] {
+                    [build] if build == "build" => ".".to_string(),
+                    [build, folder] if build == "build" && !folder.starts_with('-') => {
+                        folder.clone()
+                    }
+                    _ => {
+                        eprintln!("Usage: soli zeus build [folder]");
+                        process::exit(64);
+                    }
+                };
+                options.command = Command::ZeusBuild { folder };
                 return options;
             }
             "routes" => {

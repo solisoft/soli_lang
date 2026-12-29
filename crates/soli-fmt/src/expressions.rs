@@ -479,7 +479,7 @@ impl Printer<'_> {
             // Not yet specially formatted — copy the original source bytes
             // verbatim so semantics are preserved. The lint/runtime layers
             // round-trip these correctly.
-            ExprKind::SdqlBlock { .. } => {
+            ExprKind::SdqlBlock { .. } | ExprKind::ZeusBlock { .. } => {
                 self.write_source_span(expr.span.start_usize(), expr.span.end_usize());
             }
             ExprKind::BoolLiteral(b) => self.write(if *b { "true" } else { "false" }),

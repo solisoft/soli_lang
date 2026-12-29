@@ -83,6 +83,13 @@ pub enum ExprKind {
         interpolations: Vec<SdqlInterpolation>,
     },
 
+    /// `Stats = @zeus{ … }`: functions in Zeus, compiled into a class. `name`
+    /// is the variable the block is assigned to.
+    ZeusBlock {
+        name: Option<String>,
+        source: String,
+    },
+
     /// Boolean literal: true, false
     BoolLiteral(bool),
     /// Symbol literal: :name

@@ -55,12 +55,30 @@ pub fn register_zeus_class(env: &mut Environment) {
 mod host {
     use super::{Class, Rc};
 
+    pub fn class_at(_path: &std::path::Path, name: &str) -> Result<Rc<Class>, String> {
+        load(name)
+    }
+
+    pub fn compiler() -> Option<std::path::PathBuf> {
+        None
+    }
+
     pub fn load(_name: &str) -> Result<Rc<Class>, String> {
         #[cfg(target_arch = "wasm32")]
         return Err(crate::platform::unsupported_on_edge("Zeus.load"));
         #[cfg(not(target_arch = "wasm32"))]
         Err("Zeus.load() works on Linux and macOS only".to_string())
     }
+}
+
+/// The library at `path`, as a class called `name`.
+pub(super) fn class_at(path: &std::path::Path, name: &str) -> Result<Rc<Class>, String> {
+    host::class_at(path, name)
+}
+
+/// The Zeus compiler of this machine.
+pub(super) fn compiler() -> Option<std::path::PathBuf> {
+    host::compiler()
 }
 
 #[cfg(unix)]
@@ -143,13 +161,17 @@ mod host {
     }
 
     pub fn load(name: &str) -> Result<Rc<Class>, String> {
-        let path = locate(name)?;
-        if let Some(class) = CLASSES.with(|c| c.borrow().get(&path).cloned()) {
+        class_at(&locate(name)?, "")
+    }
+
+    /// The class of the library at `path`, called `name` or, without one, as
+    /// the library is.
+    pub fn class_at(path: &Path, name: &str) -> Result<Rc<Class>, String> {
+        if let Some(class) = CLASSES.with(|c| c.borrow().get(path).cloned()) {
             return Ok(class);
         }
-        let library = library(&path)?;
-        let class = Rc::new(class_of(library));
-        CLASSES.with(|c| c.borrow_mut().insert(path, class.clone()));
+        let class = Rc::new(class_of(library(path)?, name));
+        CLASSES.with(|c| c.borrow_mut().insert(path.to_path_buf(), class.clone()));
         Ok(class)
     }
 
@@ -234,6 +256,7 @@ mod host {
         let native = root.join("native");
         let mut sources = match std::fs::read_to_string(&listed) {
             Ok(list) => list.lines().map(str::to_string).collect(),
+            // ignored: no list yet, this is the first compilation.
             Err(_) => vec![format!("{name}.zs")],
         };
         let target = |sources: &[String]| {
@@ -298,7 +321,7 @@ mod host {
     }
 
     /// `zeus`, as the shell would find it.
-    fn compiler() -> Option<PathBuf> {
+    pub fn compiler() -> Option<PathBuf> {
         std::env::split_paths(&std::env::var_os("PATH")?)
             .map(|dir| dir.join("zeus"))
             .find(|file| file.is_file())
@@ -466,8 +489,13 @@ mod host {
         found.ok_or_else(|| format!("this Soli does not know its type `{name}`"))
     }
 
-    fn class_of(library: &'static Library) -> Class {
-        let mut chars = library.module.chars();
+    fn class_of(library: &'static Library, called: &str) -> Class {
+        let named = if called.is_empty() {
+            library.module.as_str()
+        } else {
+            called
+        };
+        let mut chars = named.chars();
         let name: String = chars
             .next()
             .map(|c| c.to_uppercase().chain(chars).collect())
@@ -608,6 +636,7 @@ mod host {
                     } => received(library, result, soli_stdlib::bytes::from_slice)?,
                     Type::String | Type::Scalar(_) => {
                         let bytes = received(library, result, |v: &[u8]| v.to_vec());
+                        // ignored: where the bytes go wrong helps nobody.
                         let s = String::from_utf8(bytes).map_err(|_| {
                             "it returned a String that is not valid UTF-8".to_string()
                         })?;

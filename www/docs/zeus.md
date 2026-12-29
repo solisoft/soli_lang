@@ -1,6 +1,6 @@
-# Zeus Libraries
+# Zeus
 
-`Zeus.load` opens a library compiled by [Zeus](https://github.com/solisoft/zeus) and gives a class with one method for each function it exports. Zeus is a typed, compiled language with Soli's syntax, for the work that is too slow in Soli: loops over large arrays, parsers, codecs, numeric code.
+[Zeus](https://github.com/solisoft/zeus) is a typed, compiled language with Soli's syntax, for the work that is too slow in Soli: loops over large arrays, parsers, codecs, numeric code. Write its functions [inside a Soli file](#inside-a-soli-file), or open a library that you compiled with `Zeus.load`, which gives a class with one method for each function it exports.
 
 Try [native kernels](native-kernels.md) first. A typed Soli function over numbers and arrays of numbers is compiled when it loads, with nothing to build. Zeus is for the rest: bytes and text, structs, scratch memory, or a function that a C program calls too.
 
@@ -14,6 +14,49 @@ out = [0.0, 0.0]
 stats.summary([2, 4, 4, 4, 5, 5, 7, 9], out)
 print(out)
 ```
+
+## Inside a Soli file
+
+Write the functions in the file that uses them, in a `@zeus{ … }` block. Soli compiles it, and the block is a class with one method for each of its functions:
+
+```soli
+TextTools = @zeus{
+  def count_lines(text: String) -> Int
+    lines = 0
+    for b in text.bytes
+      lines += 1 if _is_newline(b)
+    end
+    lines
+  end
+
+  def _is_newline(b: Byte) -> Bool
+    b == 10
+  end
+}
+
+print(TextTools.count_lines("a\nb\n"))   # 2
+```
+
+- Every function at the top level of the block can be called from Soli. One whose name starts with `_` cannot: it is for the others in the block. Neither can a generic one, such as `biggest<T>`.
+- A block at the top level of a file of `app/services` is known to the whole application, as a class is. It can also be the value of a variable in a function, or of a `static` field: `static NATIVE = @zeus{ … }`.
+- A block does not go in a view. Write it in a service, and call the service from the view.
+- `#{…}` puts nothing into a block, except in the strings of its own code: machine code is never made from the data of a program.
+
+A script, `soli test` and `soli serve --dev` compile a block when they run it, in about 80 ms, and keep the result in `~/.cache/soli/zeus` for the next time. This needs `zeus` and `clang`, as [below](#in-development). Under `--dev`, an edit of the block is compiled as soon as the file is saved.
+
+A mistake is shown at its line in the Soli file, and so is an index out of bounds when the function runs. `soli check` verifies the calls to a block against the types of its functions and, with `zeus` on the `PATH`, the code of the block too.
+
+### Before a deployment
+
+A server in production does not compile. Compile the blocks of the application first, on the system and the processor family of the server:
+
+```bash
+soli zeus build    # writes native/zeus/linux-x86_64/*.so
+```
+
+Deploy `native/zeus` with the application. A block that is not there, or that changed since, stops the server as it starts, with the place of the block and the command to run.
+
+`soli build` compiles the blocks itself and puts them in the bundle. For another system (`--target`), run `soli zeus build` there first, and bring its folder of `native/zeus` back. With `--protect`, the bundle does not hold the source of the blocks. An executable made from a single script (`soli build tool.sl`) compiles its blocks on the machine that runs it.
 
 ## Loading
 
@@ -46,7 +89,7 @@ zeus build native/stats.zs --lib    # writes native/libstats.so
 - Build it on the system and the processor family of the server. `--native` ties it to the exact processor of the machine that builds it.
 - Build it before `soli test`, which does not compile it either.
 - The `.gitignore` of a new application leaves out `*.so` files, so a deployment that only pulls the repository does not have the library.
-- `soli build` does not put it in the bundle.
+- `soli build` puts the libraries of `native/` in the bundle.
 
 After you replace a library, restart the server.
 

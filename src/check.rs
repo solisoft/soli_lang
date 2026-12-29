@@ -274,7 +274,7 @@ pub fn project(targets: &[PathBuf]) -> Project {
                             | StmtKind::Enum(_)
                             | StmtKind::Interface(_)
                             | StmtKind::Function(_)
-                    )
+                    ) || crate::types::checker::zeus_class_of(stmt).is_some()
                 }));
             }
         }
@@ -341,7 +341,7 @@ fn declared_name(stmt: &crate::ast::Stmt) -> Option<&str> {
         StmtKind::Enum(decl) => Some(&decl.name),
         StmtKind::Interface(decl) => Some(&decl.name),
         StmtKind::Function(decl) => Some(&decl.name),
-        _ => None,
+        _ => crate::types::checker::zeus_class_of(stmt).map(|(name, _)| name),
     }
 }
 
@@ -430,7 +430,13 @@ pub fn check_source(
         view: false,
         base,
     };
-    crate::type_check_report_in_project(source, file, &scope)
+    let mut report = crate::type_check_report_in_project(source, file, &scope);
+    // Zeus says what is wrong in its own blocks, when it is installed.
+    if directive(source).or(scope.level) != Some(Level::Off) {
+        let mistakes = crate::interpreter::builtins::zeus_block::mistakes(source);
+        report.errors.extend(mistakes.into_iter().map(Into::into));
+    }
+    report
 }
 
 /// The `.slv` views under `target` (or `target` itself), sorted.

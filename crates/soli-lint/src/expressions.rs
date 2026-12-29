@@ -31,7 +31,8 @@ impl Linter {
             | ExprKind::Super
             | ExprKind::Variable(_)
             | ExprKind::CommandSubstitution(_)
-            | ExprKind::SdqlBlock { .. } => {}
+            | ExprKind::SdqlBlock { .. }
+            | ExprKind::ZeusBlock { .. } => {}
 
             ExprKind::InterpolatedString(parts) => {
                 for part in parts {

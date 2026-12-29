@@ -19670,6 +19670,25 @@
       ]
     },
     {
+      "title": "@zeus{ … }",
+      "type": "keyword",
+      "category": "Language Reference",
+      "path": "/docs/language/zeus#inside-a-soli-file",
+      "signature": "Name = @zeus{ def f(x: Int) -> Int … end }",
+      "description": "Functions written in Zeus inside a Soli file, compiled to machine code and called as methods of a class. soli zeus build compiles them before a deployment.",
+      "keywords": [
+        "zeus",
+        "inline",
+        "block",
+        "native",
+        "machine code",
+        "performance",
+        "compiled",
+        "soli zeus build",
+        "native/zeus"
+      ]
+    },
+    {
       "title": "Zeus.load",
       "type": "method",
       "category": "Language Reference",

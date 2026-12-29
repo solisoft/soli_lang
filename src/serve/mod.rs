@@ -874,6 +874,9 @@ pub fn serve_folder_with_options_and_hooks(
     // Before the application's code loads: a class may ask for a Zeus library,
     // which only a development server compiles.
     crate::interpreter::builtins::template::set_dev_mode(dev_mode);
+    crate::interpreter::builtins::zeus_block::only_compiled(
+        !dev_mode && !crate::interpreter::builtins::test_server::is_test_runner_process(),
+    );
     if dev_mode || crate::interpreter::builtins::test_server::is_test_runner_process() {
         crate::performance::configure(folder);
     }

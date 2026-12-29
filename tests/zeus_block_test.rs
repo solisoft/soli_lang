@@ -1,0 +1,400 @@
+//! `Name = @zeus{ … }`: compiled when a script or `soli serve --dev` runs it,
+//! by `soli zeus build` and `soli build` for production. The `zeus` here is a
+//! script: it builds `tests/fixtures/zeus/demo.c`, whose `answer` is the number
+//! after `# answer` in the block.
+#![cfg(unix)]
+
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+use solilang::platform::test_skip;
+
+type Res<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+const ZEUS: &str = concat!(
+    r#"#!/bin/sh
+# zeus build FILE --lib -o OUT, zeus check FILE --json
+echo "$1 $2" >> "$ZEUS_LOG"
+if [ "$1" = check ]; then
+  if grep -q wrong "$2"; then
+    at=$(grep -b -o wrong "$2" | head -1 | cut -d: -f1)
+    echo "{\"ok\": false, \"diagnostics\": [{\"code\": \"E0201\", \"message\": \"there is no variable\", \"help\": \"did you mean right?\", \"span\": {\"start\": $at, \"end\": $((at + 5))}}]}"
+    exit 1
+  fi
+  echo '{"ok": true, "diagnostics": []}'
+  exit 0
+fi
+number=$(sed -n 's/^ *# answer //p' "$2")
+if [ -z "$number" ]; then
+  echo "error[E0001]: there is no answer" >&2
+  echo "  --> $2:4:3" >&2
+  exit 1
+fi
+exec cc -shared -fPIC "-DANSWER=$number" -o "$5" ""#,
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/zeus/demo.c\"\n"
+);
+
+fn write(root: &Path, path: &str, body: &str) -> Res {
+    let file = root.join(path);
+    std::fs::create_dir_all(file.parent().ok_or("no parent")?)?;
+    std::fs::write(file, body)?;
+    Ok(())
+}
+
+fn block(answer: &str) -> String {
+    format!("# The answer.\nDemo = @zeus{{\n  # {answer}\n  def answer -> Int\n    0\n  end\n}}\n")
+}
+
+/// An application with a block in `app/services`, and `zeus` in `bin/`.
+fn app(root: &Path) -> Res {
+    use std::os::unix::fs::PermissionsExt;
+    write(root, "bin/zeus", ZEUS)?;
+    let zeus = root.join("bin/zeus");
+    std::fs::set_permissions(zeus, std::fs::Permissions::from_mode(0o755))?;
+    write(
+        root,
+        "app/config/routes.sl",
+        "get(\"/up\", \"numbers#up\")\nget(\"/now\", \"numbers#now\")\nget(\"/view\", \"numbers#view\")\n",
+    )?;
+    write(root, "app/app/services/demo.sl", &block("answer 7"))?;
+    write(
+        root,
+        "app/app/controllers/numbers_controller.sl",
+        r##"class NumbersController < Controller
+  # GET /up
+  def up
+    render_text("ok")
+  end
+
+  # GET /now
+  def now
+    render_text("now #{Demo.answer}")
+  end
+
+  # GET /view
+  def view
+    render("numbers/view", {"layout": false})
+  end
+end
+"##,
+    )
+}
+
+/// `soli …` in the application, with or without the compiler. The cache is of
+/// this test.
+fn soli(root: &Path, zeus: bool, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_soli"));
+    let path = std::env::var("PATH").unwrap_or_default();
+    // Without: only what `soli` itself may need, as on a server.
+    let path = if zeus {
+        format!("{}:{path}", root.join("bin").display())
+    } else {
+        "/usr/bin:/bin".to_string()
+    };
+    command
+        .args(args)
+        .current_dir(root.join("app"))
+        .env("PATH", path)
+        .env("ZEUS_LOG", root.join("zeus.log"))
+        .env("XDG_CACHE_HOME", root.join("cache"))
+        .env("SOLI_BUNDLE_KEY", "a key for this test")
+        .env("SOLI_DB_ADAPTER", "sqlite")
+        .env(
+            "DATABASE_URL",
+            format!("sqlite://{}/app.sqlite3", root.display()),
+        );
+    command
+}
+
+fn said(output: &Output) -> String {
+    let out = String::from_utf8_lossy(&output.stdout);
+    format!("{out}{}", String::from_utf8_lossy(&output.stderr))
+}
+
+fn runs(root: &Path) -> usize {
+    let log = std::fs::read_to_string(root.join("zeus.log")).unwrap_or_default();
+    log.lines().filter(|line| line.starts_with("build")).count()
+}
+
+struct Server(std::process::Child, u16);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn serve(root: &Path, zeus: bool, what: &str, dev: bool) -> Res<Server> {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")?
+        .local_addr()?
+        .port();
+    let mut command = soli(root, zeus, &["serve", what, "--workers", "2"]);
+    command.args(["--port", &port.to_string()]);
+    if dev {
+        command.arg("--dev");
+    }
+    let child = command
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let server = Server(child, port);
+    until("the server is up", || Ok(get(&server, "/up")?.0 == 200))?;
+    Ok(server)
+}
+
+fn until(what: &str, mut done: impl FnMut() -> Res<bool>) -> Res {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < deadline {
+        if done().unwrap_or(false) {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Err(format!("not in 30 s: {what}").into())
+}
+
+fn get(server: &Server, path: &str) -> Res<(u16, String)> {
+    let url = format!("http://127.0.0.1:{}{path}", server.1);
+    let answer = match ureq::get(&url).timeout(Duration::from_secs(10)).call() {
+        Ok(answer) | Err(ureq::Error::Status(_, answer)) => answer,
+        Err(e) => return Err(e.into()),
+    };
+    Ok((answer.status(), answer.into_string()?))
+}
+
+fn no_compiler() -> bool {
+    match Command::new("cc").arg("--version").output() {
+        Ok(_) => false,
+        Err(e) => {
+            test_skip::skip("cc", &e.to_string());
+            true
+        }
+    }
+}
+
+#[test]
+fn a_script_compiles_its_blocks_once() -> Res {
+    if no_compiler() {
+        return Ok(());
+    }
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    app(root)?;
+    let script = block("answer 5")
+        + "print(Demo.answer + 1)\nclass Held\n  static NATIVE = Demo\nend\nprint(Held.NATIVE.answer)\n";
+    write(root, "app/five.sl", &script)?;
+    for _ in 0..2 {
+        let output = soli(root, true, &["five.sl"]).output()?;
+        assert_eq!(said(&output), "6\n5\n");
+    }
+    assert_eq!(runs(root), 1);
+
+    // Another source is another library; the first one is still there.
+    write(root, "app/five.sl", &script.replace("answer 5", "answer 8"))?;
+    assert_eq!(said(&soli(root, true, &["five.sl"]).output()?), "9\n8\n");
+    assert_eq!(runs(root), 2);
+
+    write(root, "app/none.sl", &block("nothing"))?;
+    let output = soli(root, true, &["none.sl"]).output()?;
+    assert!(!output.status.success());
+    let text = said(&output);
+    assert!(
+        text.contains("the @zeus block of none.sl:2 does not compile"),
+        "{text}"
+    );
+    assert!(text.contains("none.sl:4:3"), "{text}");
+
+    let output = soli(root, false, &["none.sl"]).output()?;
+    assert!(
+        said(&output).contains("there is no `zeus` on the PATH"),
+        "{}",
+        said(&output)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_server_in_development_follows_the_edits_of_a_block() -> Res {
+    if no_compiler() {
+        return Ok(());
+    }
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    app(root)?;
+    write(
+        root,
+        "app/app/views/numbers/view.html.slv",
+        "<% n = @zeus{\n  # answer 1\n  def answer -> Int\n  end\n} %>\n<%= n.answer %>\n",
+    )?;
+    let server = serve(root, true, ".", true)?;
+    assert_eq!(get(&server, "/now")?, (200, "now 7".to_string()));
+    write(root, "app/app/services/demo.sl", &block("answer 8"))?;
+    until("the new block answers", || {
+        Ok(get(&server, "/now")? == (200, "now 8".to_string()))
+    })?;
+
+    // In a view, as in production: no.
+    let (status, page) = get(&server, "/view")?;
+    assert_eq!(status, 500);
+    assert!(
+        page.contains("a @zeus block does not go in a view"),
+        "{page}"
+    );
+    // Nothing is written in the application.
+    assert!(!root.join("app/native").exists());
+    Ok(())
+}
+
+#[test]
+fn production_takes_the_blocks_that_were_built() -> Res {
+    if no_compiler() {
+        return Ok(());
+    }
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    app(root)?;
+    // It does not start, compiler or not.
+    let output = soli(root, true, &["serve", ".", "--port", "0"]).output()?;
+    assert!(!output.status.success());
+    assert!(
+        said(&output).contains("run `soli zeus build`"),
+        "{}",
+        said(&output)
+    );
+    assert_eq!(runs(root), 0);
+
+    let output = soli(root, true, &["zeus", "build"]).output()?;
+    assert_eq!(
+        said(&output),
+        "app/services/demo.sl:2  Demo\n1 compiled into native/zeus\n"
+    );
+    let server = serve(root, false, ".", false)?;
+    assert_eq!(get(&server, "/now")?, (200, "now 7".to_string()));
+    drop(server);
+
+    // The library of a block that changed takes the place of the former one.
+    write(root, "app/app/services/demo.sl", &block("answer 9"))?;
+    assert!(soli(root, true, &["zeus", "build"])
+        .output()?
+        .status
+        .success());
+    let system = std::fs::read_dir(root.join("app/native/zeus"))?;
+    let system = system.flatten().next().ok_or("nothing was built")?.path();
+    assert_eq!(std::fs::read_dir(system)?.count(), 1);
+
+    write(
+        root,
+        "app/app/views/numbers/view.html.slv",
+        "<p>Write @zeus{ in a service.</p>\n",
+    )?;
+    assert!(soli(root, true, &["zeus", "build"])
+        .output()?
+        .status
+        .success());
+    write(
+        root,
+        "app/app/views/numbers/view.html.slv",
+        "<% n = @zeus{\n  def f\n  end\n} %>\n",
+    )?;
+    let output = soli(root, true, &["zeus", "build"]).output()?;
+    assert!(!output.status.success());
+    assert!(
+        said(&output).contains("app/views/numbers/view.html.slv: "),
+        "{}",
+        said(&output)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_bundle_takes_the_libraries_along() -> Res {
+    if no_compiler() {
+        return Ok(());
+    }
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    app(root)?;
+    let bundle = root.join("app.soli").display().to_string();
+    let build = ["build", ".", "-o", &bundle];
+    let output = soli(root, false, &build).output()?;
+    assert!(!output.status.success());
+    assert!(
+        said(&output).contains("is not compiled for"),
+        "{}",
+        said(&output)
+    );
+
+    let compiled = soli(root, true, &build).output()?;
+    assert!(compiled.status.success(), "{}", said(&compiled));
+    let server = serve(root, false, &bundle, false)?;
+    assert_eq!(get(&server, "/now")?, (200, "now 7".to_string()));
+    drop(server);
+
+    // Protected: the same library, and no source.
+    let mark = b"The answer of the block";
+    let service = block("answer 7").replace("    0\n", "    # The answer of the block\n    0\n");
+    write(root, "app/app/services/demo.sl", &service)?;
+    let holds = |path: &str| -> Res<bool> {
+        Ok(std::fs::read(path)?.windows(mark.len()).any(|w| w == mark))
+    };
+    assert!(soli(root, true, &build).output()?.status.success());
+    assert!(holds(&bundle)?);
+    let output = soli(root, true, &["build", ".", "--protect", "-o", &bundle]).output()?;
+    assert!(output.status.success(), "{}", said(&output));
+    assert!(!holds(&bundle)?);
+    let server = serve(root, false, &bundle, false)?;
+    assert_eq!(get(&server, "/now")?, (200, "now 7".to_string()));
+    Ok(())
+}
+
+#[test]
+fn soli_check_knows_the_functions_of_a_block() -> Res {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    app(root)?;
+    let service = "Codec = @zeus{\n  def size(text: String, xs: Float[]) -> Int\n    0\n  end\n\n  def _own -> Int\n    0\n  end\n}\n";
+    write(root, "app/app/services/demo.sl", service)?;
+    let check = |zeus: bool, body: &str| -> Res<String> {
+        write(root, "app/app/services/use.sl", body)?;
+        Ok(said(
+            &soli(root, zeus, &["check", "app/services"]).output()?,
+        ))
+    };
+    let good = "def total(text)\n  let n: Int = Codec.size(text, [1, 2.5])\n  n + Codec.size(\"a\", [])\nend\n";
+    assert_eq!(check(true, good)?, "No type errors. Checked 2 file(s).\n");
+    for (body, wanted) in [
+        ("def f\n  Codec.size(1, [])\nend\n", "String"),
+        ("def f\n  Codec.size(\"a\", [\"b\"])\nend\n", "Float"),
+        ("def f\n  Codec.sise(\"a\", [])\nend\n", "size"),
+        ("def f\n  Codec._own\nend\n", "_own"),
+        (
+            "def f\n  let s: String = Codec.size(\"a\", [])\n  s\nend\n",
+            "Int",
+        ),
+    ] {
+        let text = check(true, body)?;
+        assert!(
+            text.contains("1 error(s)") && text.contains(wanted),
+            "{body}\n{text}"
+        );
+        assert!(text.contains("use.sl:2:"), "{body}\n{text}");
+    }
+
+    // What Zeus says, at its place in the Soli file.
+    write(
+        root,
+        "app/app/services/demo.sl",
+        &service.replacen("    0\n", "    1 + wrong\n", 1),
+    )?;
+    let text = check(true, good)?;
+    let wanted = "Zeus E0201: there is no variable (did you mean right?)";
+    assert!(
+        text.contains(wanted) && text.contains("demo.sl:3:9"),
+        "{text}"
+    );
+    assert_eq!(check(false, good)?, "No type errors. Checked 2 file(s).\n");
+    Ok(())
+}

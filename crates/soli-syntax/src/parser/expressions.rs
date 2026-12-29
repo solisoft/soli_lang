@@ -139,6 +139,19 @@ impl Parser {
                 },
                 start_span,
             )),
+            TokenKind::ZeusBlock(source) => {
+                let source = source.clone();
+                // `Stats = @zeus{`: the two tokens before this one.
+                let before = &self.tokens[..self.current.saturating_sub(1)];
+                let name = match before {
+                    [.., name, equal] if equal.kind == TokenKind::Equal => match &name.kind {
+                        TokenKind::Identifier(name) => Some(name.clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                Ok(Expr::new(ExprKind::ZeusBlock { name, source }, start_span))
+            }
             TokenKind::BoolLiteral(b) => Ok(Expr::new(ExprKind::BoolLiteral(*b), start_span)),
             TokenKind::SymbolLiteral(s) => Ok(Expr::new(ExprKind::Symbol(s.clone()), start_span)),
             TokenKind::StringArrayLiteral(elements) => {

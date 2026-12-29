@@ -7,6 +7,7 @@
   "patterns": [
     { "include": "#comments" },
     { "include": "#sdbql" },
+    { "include": "#zeus" },
     { "include": "#strings" },
     { "include": "#percent-arrays" },
     { "include": "#symbols" },
@@ -45,6 +46,26 @@
       "begin": "/\\*",
       "end": "\\*/",
       "patterns": [{ "include": "#block-comment" }]
+    },
+    "zeus": {
+      "name": "meta.embedded.zeus.soli",
+      "begin": "(@)(zeus)(\\{)",
+      "beginCaptures": {
+        "1": { "name": "punctuation.definition.zeus.soli" },
+        "2": { "name": "keyword.other.zeus.soli" },
+        "3": { "name": "punctuation.section.zeus.begin.soli" }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": { "name": "punctuation.section.zeus.end.soli" }
+      },
+      "patterns": [
+        {
+          "name": "keyword.control.zeus.soli",
+          "match": "\\b(?:arena|export|extern|parallel)\\b"
+        },
+        { "include": "$self" }
+      ]
     },
     "sdbql": {
       "name": "meta.embedded.sdbql.soli",

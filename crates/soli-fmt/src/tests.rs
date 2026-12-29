@@ -1960,3 +1960,14 @@ fn a_guard_over_an_sdbql_block_with_a_value_is_stable() {
         "@sdbql{ UPDATE #{key} WITH #{changes} IN products } if changes.any?\n",
     );
 }
+
+#[test]
+fn a_zeus_block_is_kept_as_it_is_written() {
+    assert_unchanged_and_idempotent(
+        "Codec = @zeus{\n  def size( text:String ) -> Int   # as written }\n      text.length\n  end\n}\n\n# After.\nprint(Codec.size(\"a\"))\n",
+    );
+    // Its lines cannot follow a postfix `if`.
+    let src = "def f(c)\n  n = nil\n  if c {\n    n = @zeus{\n      def one -> Int\n        1\n      end\n    }\n  }\n  n\nend\n";
+    assert_round_trip(src);
+    assert_idempotent(src);
+}

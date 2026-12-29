@@ -108,6 +108,25 @@ pub fn extract_comments(source: &str) -> Vec<Comment> {
             continue;
         }
 
+        // `@zeus{…}`: its comments are Zeus's, and are copied with it.
+        if starts_with(bytes, i, b"@zeus{") {
+            let from = i + b"@zeus{".len();
+            let length = std::str::from_utf8(&bytes[from..])
+                .ok()
+                .and_then(soli_syntax::lexer::zeus_block_end);
+            let end = length.map_or(bytes.len(), |length| from + length + 1);
+            for &c in &bytes[i..end] {
+                if c == b'\n' {
+                    line += 1;
+                    col = 1;
+                } else {
+                    col += 1;
+                }
+            }
+            i = end;
+            continue;
+        }
+
         // `@sdbql{…}` / `@sdql{…}` query block. (`@"…"` is not a form of its
         // own: the lexer reads `@` then an ordinary string, and so does this.)
         if b == b'@'

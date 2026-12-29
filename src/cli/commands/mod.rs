@@ -232,6 +232,14 @@ pub fn run_build(
 
     println!("Building bundle from {}...", source_dir.display());
 
+    if let Err(wrong) = solilang::interpreter::builtins::zeus_block::for_bundle(&source_dir, target)
+    {
+        for error in wrong {
+            eprintln!("Error: {error}");
+        }
+        process::exit(1);
+    }
+
     let bundle_data = if protect {
         solilang::bundle::BundleBuilder::build_protected(&source_dir)
     } else {
@@ -3941,6 +3949,34 @@ pub fn run_routes(folder: &str, grep: Option<&str>, json: bool) {
     } else {
         print!("{}", route_listing::format_table(&listing, grep));
     }
+}
+
+/// `soli zeus build [folder]` — compile the app's `@zeus{ … }` blocks.
+#[cfg(unix)]
+pub fn run_zeus_build(folder: &str) {
+    match solilang::interpreter::builtins::zeus_block::build(Path::new(folder)) {
+        Ok(built) if built.is_empty() => {
+            println!("no @zeus block in this application")
+        }
+        Ok(built) => {
+            for block in &built {
+                println!("{block}");
+            }
+            println!("{} compiled into native/zeus", built.len());
+        }
+        Err(wrong) => {
+            for message in &wrong {
+                eprintln!("\x1b[31mError:\x1b[0m {message}\n");
+            }
+            process::exit(1);
+        }
+    }
+}
+
+#[cfg(not(unix))]
+pub fn run_zeus_build(_folder: &str) {
+    eprintln!("soli zeus build works on Linux and macOS only");
+    process::exit(1);
 }
 
 /// `soli graph build [folder]` — extract the project's code graph and store it

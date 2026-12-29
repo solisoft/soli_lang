@@ -361,6 +361,33 @@ pub mod x509;
 pub mod x509_issue;
 pub mod xml;
 pub mod zeus;
+#[cfg(unix)]
+pub mod zeus_block;
+#[cfg(not(unix))]
+pub mod zeus_block {
+    use crate::interpreter::value::{NativeFunction, Value};
+
+    pub fn only_compiled(_yes: bool) {}
+
+    pub fn mistakes(_text: &str) -> Vec<crate::error::TypeError> {
+        Vec::new()
+    }
+
+    pub fn sealed(text: &str) -> String {
+        text.to_string()
+    }
+
+    pub fn for_bundle(_: &std::path::Path, _: Option<&str>) -> Result<(), Vec<String>> {
+        Ok(())
+    }
+
+    pub fn register(env: &mut crate::interpreter::environment::Environment) {
+        let block = NativeFunction::new("__zeus_block", Some(4), |_| {
+            Err("@zeus blocks work on Linux and macOS only".to_string())
+        });
+        env.define("__zeus_block".to_string(), Value::NativeFunction(block));
+    }
+}
 #[cfg(feature = "office")]
 pub mod zip_archive;
 
@@ -1489,9 +1516,10 @@ pub(crate) fn register_gated(env: &mut Environment, which: Gated<'_>) {
         register_disabled_feature_class(env, "Paseto", "paseto");
     }
 
-    // Zeus.load: functions compiled by Zeus.
-    if which.wants(70, &["Zeus"]) {
+    // Zeus.load and the `@zeus` blocks: functions compiled by Zeus.
+    if which.wants(70, &["Zeus", "__zeus_block"]) {
         zeus::register_zeus_class(env);
+        zeus_block::register(env);
     }
 }
 
