@@ -1,5 +1,9 @@
 /* A library with the ABI `zeus build --lib` produces, written by hand: these
    tests are about the side that calls, and CI has a C compiler but no Zeus. */
+#ifndef ANSWER
+#define ANSWER 42
+#endif
+
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -82,7 +86,7 @@ int32_t zeus_call(int32_t index, const ZSlot *a, ZSlot *r) {
     r->v.i = ((const int64_t *)a[1].v.p)[0];
     return 0;
   case 8:
-    r->v.i = 42;
+    r->v.i = ANSWER;
     return 0;
   case 9:
     return text(r, "\xff\xfe", 2);

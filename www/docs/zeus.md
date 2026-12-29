@@ -5,7 +5,7 @@
 Try [native kernels](native-kernels.md) first. A typed Soli function over numbers and arrays of numbers is compiled when it loads, with nothing to build. Zeus is for the rest: bytes and text, structs, scratch memory, or a function that a C program calls too.
 
 ```soli
-# native/stats.zs, built with: zeus build native/stats.zs --lib
+# native/stats.zs holds:
 #
 # export def summary(xs: Float[], out: Float[]) -> Bool
 
@@ -19,13 +19,36 @@ print(out)
 
 `Zeus.load("stats")` opens `native/libstats.so` of the application (`libstats.dylib` on macOS). A name with a slash or a dot is a path, which has to stay inside the application under `soli serve`.
 
-A library is loaded once for the whole process, however many workers call it, and is never unloaded. After building it again, restart the server.
+A library is loaded once for the whole process, however many workers call it, and is never unloaded.
 
 Loading a library runs native code with the rights of the process, like `System.run`. Never build the name from a request.
 
 The library describes its own functions, so there is nothing to declare in Soli. A file that is not a Zeus library, or one built for another version of the calling convention, is refused with a message that says so.
 
 `Zeus.load` works on Linux and macOS. It raises on Windows and on the edge build.
+
+## In development
+
+Under `soli serve --dev`, `Zeus.load("stats")` compiles `native/stats.zs` when it first needs it, and again when the file has changed. Edit the source, reload the page, and the new version answers. A mistake in the source raises an error with the message of the compiler and its place in the file.
+
+This needs `zeus` on the `PATH`, and `clang`, which Zeus calls. Without `zeus`, Soli uses the library that is in `native/` and says so in the log.
+
+The result goes to `tmp/zeus`. The library in `native/` is neither used nor changed. A name given as a path is never compiled.
+
+## In production
+
+Without `--dev`, Soli never runs a compiler. Build the library before you deploy, in your CI for example:
+
+```bash
+zeus build native/stats.zs --lib    # writes native/libstats.so
+```
+
+- Build it on the system and the processor family of the server. `--native` ties it to the exact processor of the machine that builds it.
+- Build it before `soli test`, which does not compile it either.
+- The `.gitignore` of a new application leaves out `*.so` files, so a deployment that only pulls the repository does not have the library.
+- `soli build` does not put it in the bundle.
+
+After you replace a library, restart the server.
 
 ## What crosses
 
