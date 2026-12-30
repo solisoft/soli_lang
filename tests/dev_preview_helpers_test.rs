@@ -44,11 +44,14 @@ fn get(port: u16, path: &str) -> String {
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();
-    write!(
+    let asked = write!(
         stream,
         "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
-    )
-    .unwrap();
+    );
+    // A server that is starting may also cut the connection it has taken.
+    if asked.is_err() {
+        return String::new();
+    }
     let mut out = String::new();
     let _ = stream.read_to_string(&mut out);
     out
