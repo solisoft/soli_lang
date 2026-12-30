@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-A Soli file can hold functions written in Zeus, a compiled sibling of Soli for loops over large arrays, parsers and codecs, and an application can call the libraries that Zeus compiles. Hashes written in the program are faster to create, which speeds up JSON answers.
+A Soli file can hold functions written in Zeus, a compiled sibling of Soli for loops over large arrays, parsers and codecs, and an application can call the libraries that Zeus compiles. Hashes written in the program are faster to create, which speeds up JSON answers. A build with the desktop window takes the fixes of two advisories in its D-Bus libraries.
 
 ### Features
 
@@ -13,6 +13,10 @@ A Soli file can hold functions written in Zeus, a compiled sibling of Soli for l
 ### Performance
 
 - **Hashes made by the same literal share their keys.** `{"id": post.id, "title": post.title}` copied its keys into each new hash. The hashes of one literal now hold one list of keys, until a program changes the keys of one of them. A route that answers 50 objects goes from 111,300 to 154,500 requests a second with one worker, and one whose hashes have many keys from 78,200 to 204,300. Reading a hash, or adding a key to it, is not slower. The rows of a database query are built another way and take the same time. [Hashes](https://soli.solisoft.net/docs/language/hashes#hash-literals)
+
+### Security
+
+- **`zbus` 5.19.2 and `zvariant` 5.15.2** ([RUSTSEC-2026-0740](https://rustsec.org/advisories/RUSTSEC-2026-0740.html), [RUSTSEC-2026-0741](https://rustsec.org/advisories/RUSTSEC-2026-0741.html)). One D-Bus message could cut the program off, use up its memory or stop it with a panic. Only a build with the `eui-desktop` feature uses them, for screen readers on Linux: the published binaries do not contain them. [EUI window](https://soli.solisoft.net/docs/development-tools/desktop#eui-window)
 
 ## [3.11.6] - 2026-12-29
 

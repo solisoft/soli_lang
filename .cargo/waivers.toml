@@ -60,8 +60,8 @@ locks."Cargo.lock" = ["0.1.13"]
 [RUSTSEC-2026-0370]
 package = "zvariant"
 owner = "Soli maintainers"
-reviewed = 2026-12-12
-locks."Cargo.lock" = ["5.15.0"]
+reviewed = 2026-12-30
+locks."Cargo.lock" = ["5.15.2"]
 
 [RUSTSEC-2026-0371]
 package = "zbus_names"
