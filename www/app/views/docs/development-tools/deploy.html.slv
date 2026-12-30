@@ -364,6 +364,7 @@ SOLI_BUNDLE_API_KEY=srv-7f3c...           # this host's identity; revoke it to l
         <h3 class="text-lg font-semibold text-white mb-2">Operational notes</h3>
         <ul class="list-disc list-inside text-gray-400 text-sm space-y-1">
             <li>Decrypted bundles extract to <code>/dev/shm</code>. On a system without it (e.g. macOS) the boot is <strong>refused</strong> rather than silently writing plaintext to disk; set <code>SOLI_BUNDLE_ALLOW_DISK=1</code> to override (temp dir, still <code>0700</code>).</li>
+            <li>Where <code>/dev/shm</code> lets nothing run, as in a Docker container, the compiled libraries of <code>native/</code> are opened from a copy in memory. There is nothing to set.</li>
             <li>A <code>--protect</code> bundle is locked to the <strong>exact Soli version</strong> that built it — the binary AST has no cross-version format guarantee. Serving it with a different <code>soli</code> fails with a "rebuild the bundle" error.</li>
             <li><code>--protect</code> does not yet support apps with an <code>engines/</code> directory.</li>
         </ul>

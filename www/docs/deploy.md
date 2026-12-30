@@ -341,6 +341,8 @@ Operational notes:
 - Decrypted bundles extract to `/dev/shm`. On a system without it (macOS) the boot is **refused**
   rather than silently writing plaintext to disk; `SOLI_BUNDLE_ALLOW_DISK=1` overrides it (temp
   dir, still `0700`).
+- Where `/dev/shm` lets nothing run, as in a Docker container, the compiled libraries of `native/`
+  are opened from a copy in memory. There is nothing to set.
 - A `--protect` bundle is locked to the exact Soli version that built it — the binary AST has no
   cross-version format guarantee. A different `soli` fails with a "rebuild the bundle" error.
 - `--protect` does not yet support apps with an `engines/` directory.

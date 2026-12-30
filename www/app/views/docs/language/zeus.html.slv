@@ -53,7 +53,7 @@ print(TextTools.count_lines("a\nb\n"))   # 2</code></pre>
         <p class="text-gray-400 mb-4 leading-relaxed">A library is loaded once for the whole process, however many workers call it, and is never unloaded.</p>
         <p class="text-gray-400 mb-4 leading-relaxed">Loading a library runs native code with the rights of the process, like <code class="text-amber-400">System.run</code>. Never build the name from a request.</p>
         <p class="text-gray-400 mb-4 leading-relaxed">The library describes its own functions, so there is nothing to declare in Soli. A file that is not a Zeus library, or one built for another version of the calling convention, is refused with a message that says so.</p>
-        <p class="text-gray-400 mb-4 leading-relaxed"><code class="text-amber-400">Zeus.load</code> works on Linux and macOS. It raises on Windows and on the edge build.</p>
+        <p class="text-gray-400 mb-4 leading-relaxed"><code class="text-amber-400">Zeus.load</code>, <code class="text-amber-400">@zeus</code> blocks and <code class="text-amber-400">Floats</code> are made for Linux and macOS. So far they have been tried on Linux with an x86-64 processor only: run your tests before a deployment to macOS or ARM64. <code class="text-amber-400">Zeus.load</code> raises on Windows and on the edge build.</p>
     </section>
     <section>
         <h2 id="in-development" class="text-2xl font-bold text-white mb-6 scroll-mt-24">In development</h2>
@@ -124,7 +124,7 @@ print(samples[0], samples.length)</code></pre>
     </section>
     <section>
         <h2 id="when-the-function-fails" class="text-2xl font-bold text-white mb-6 scroll-mt-24">When the function fails</h2>
-        <p class="text-gray-400 mb-4 leading-relaxed">An index out of bounds, a division by zero, an overflow or a <code class="text-amber-400">panic</code> in the library raises an error in Soli, with the place in the Zeus source. The arrays keep the values they had before the call. A <code class="text-amber-400">Floats</code> keeps what the function wrote before it failed.</p>
+        <p class="text-gray-400 mb-4 leading-relaxed">An index out of bounds, a division by zero, an overflow or an error that the library throws raises an error in Soli, with the place in the Zeus source. The arrays keep the values they had before the call. A <code class="text-amber-400">Floats</code> keeps what the function wrote before it failed.</p>
         <pre class="mb-6"><code class="language-soli text-sm">try
   stats.summary([1.0], [0.0])
 catch e

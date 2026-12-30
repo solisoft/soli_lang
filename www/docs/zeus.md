@@ -68,7 +68,7 @@ Loading a library runs native code with the rights of the process, like `System.
 
 The library describes its own functions, so there is nothing to declare in Soli. A file that is not a Zeus library, or one built for another version of the calling convention, is refused with a message that says so.
 
-`Zeus.load` works on Linux and macOS. It raises on Windows and on the edge build.
+`Zeus.load`, `@zeus` blocks and `Floats` are made for Linux and macOS. So far they have been tried on Linux with an x86-64 processor only: run your tests before a deployment to macOS or ARM64. `Zeus.load` raises on Windows and on the edge build.
 
 ## In development
 
@@ -146,7 +146,7 @@ To change five million numbers, a call takes 1.3 ms with a `Floats` and 13 ms wi
 
 ## When the function fails
 
-An index out of bounds, a division by zero, an overflow or a `panic` in the library raises an error in Soli, with the place in the Zeus source. The arrays keep the values they had before the call. A `Floats` keeps what the function wrote before it failed.
+An index out of bounds, a division by zero, an overflow or an error that the library throws raises an error in Soli, with the place in the Zeus source. The arrays keep the values they had before the call. A `Floats` keeps what the function wrote before it failed.
 
 ```soli
 try

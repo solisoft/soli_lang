@@ -372,19 +372,64 @@ mod host {
         Ok(library)
     }
 
+    fn dlopen(path: &CStr) -> Result<*mut c_void, String> {
+        // SAFETY: a valid C string. Loading runs the library's constructors,
+        // which is what asking for native code means (see the module doc).
+        let handle = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+        if handle.is_null() {
+            // SAFETY: `dlerror` returns null or a string that is valid until
+            // the next `dl*` call of this thread, and it is copied before.
+            return Err(unsafe { text(libc::dlerror()) });
+        }
+        Ok(handle)
+    }
+
+    /// Whether the file is on a volume mounted with `noexec`.
+    #[cfg(target_os = "linux")]
+    fn lets_nothing_run(path: &CStr) -> bool {
+        // SAFETY: a structure of integers, which the call fills.
+        let mut volume: libc::statvfs = unsafe { std::mem::zeroed() };
+        // SAFETY: a valid C string and a structure of the type it wants.
+        let read = unsafe { libc::statvfs(path.as_ptr(), &mut volume) };
+        read == 0 && volume.f_flag & libc::ST_NOEXEC != 0
+    }
+
+    /// Copies a library to a file that is in memory only, and gives the path to
+    /// open it by. An encrypted bundle is unpacked in `/dev/shm`, from where
+    /// Docker lets nothing run, and what it holds may not go to a disk.
+    #[cfg(target_os = "linux")]
+    fn in_memory(path: &Path) -> Result<CString, String> {
+        use std::os::fd::{FromRawFd, IntoRawFd};
+
+        let copied = || -> std::io::Result<i32> {
+            let mut library = std::fs::File::open(path)?;
+            // SAFETY: a valid C string. The result is checked before its use.
+            let fd = unsafe { libc::memfd_create(c"zeus".as_ptr(), libc::MFD_CLOEXEC) };
+            if fd < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            // SAFETY: a descriptor that was just made and that nothing else has.
+            let mut copy = unsafe { std::fs::File::from_raw_fd(fd) };
+            std::io::copy(&mut library, &mut copy)?;
+            // Never closed: another file would get its number, and `dlopen`
+            // gives back the library it has for a name it knows.
+            Ok(copy.into_raw_fd())
+        };
+        let fd = copied().map_err(|e| format!("nothing may run from its folder, and {e}"))?;
+        CString::new(format!("/proc/self/fd/{fd}")).map_err(|e| e.to_string())
+    }
+
     fn open(path: &Path) -> Result<Library, String> {
         let shown = path.display();
         let c_path = CString::new(path.as_os_str().as_bytes())
             .map_err(|_| format!("Zeus.load(): {shown} is not a path"))?;
-        // SAFETY: a valid C string. Loading runs the library's constructors,
-        // which is what asking for native code means (see the module doc).
-        let handle = unsafe { libc::dlopen(c_path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
-        if handle.is_null() {
-            // SAFETY: `dlerror` returns null or a string that is valid until
-            // the next `dl*` call of this thread, and it is copied before.
-            let why = unsafe { text(libc::dlerror()) };
-            return Err(format!("Zeus.load() cannot load {shown}: {why}"));
-        }
+        let opened = dlopen(&c_path);
+        #[cfg(target_os = "linux")]
+        let opened = match opened {
+            Err(_) if lets_nothing_run(&c_path) => in_memory(path).and_then(|copy| dlopen(&copy)),
+            as_it_is => as_it_is,
+        };
+        let handle = opened.map_err(|why| format!("Zeus.load() cannot load {shown}: {why}"))?;
         let symbol = |name: &CStr| {
             // SAFETY: a handle that was just opened and is never closed.
             let found = unsafe { libc::dlsym(handle, name.as_ptr()) };
@@ -866,5 +911,53 @@ mod host {
             other => other.type_name().to_string(),
         };
         format!("`{name}` must be {wanted}, got {shown}")
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    mod tests {
+        use super::*;
+
+        type Res = Result<(), Box<dyn std::error::Error>>;
+
+        /// A copy in memory is a library like the file, and each has its own.
+        #[test]
+        fn a_library_opens_from_memory() -> Res {
+            let dir = tempfile::tempdir()?;
+            let built = dir.path().join("libdemo.so");
+            let made = std::process::Command::new("cc")
+                .args(["-shared", "-fPIC", "-o"])
+                .arg(&built)
+                .arg(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/fixtures/zeus/demo.c"
+                ))
+                .status();
+            match made {
+                Ok(status) => assert!(status.success(), "cc refused the fixture"),
+                Err(e) => {
+                    crate::platform::test_skip::skip("cc", &e.to_string());
+                    return Ok(());
+                }
+            }
+            let copy = in_memory(&built)?;
+            assert_ne!(copy, in_memory(&built)?);
+            std::fs::remove_file(&built)?;
+            let handle = dlopen(&copy)?;
+            // SAFETY: a handle that was just opened and is never closed.
+            let found = unsafe { libc::dlsym(handle, c"zeus_manifest".as_ptr()) };
+            assert!(!found.is_null());
+            Ok(())
+        }
+
+        /// `/proc` is always mounted `noexec`; this test runs from its folder.
+        #[test]
+        fn a_volume_that_lets_nothing_run_is_known() -> Res {
+            assert!(lets_nothing_run(c"/proc"));
+            let here = std::env::current_exe()?;
+            let here = CString::new(here.as_os_str().as_bytes())?;
+            assert!(!lets_nothing_run(&here));
+            assert!(!lets_nothing_run(c"/no/such/file"));
+            Ok(())
+        }
     }
 }
