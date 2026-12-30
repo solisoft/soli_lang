@@ -2,7 +2,9 @@
 
 ## [Unreleased]
 
-A Soli file can hold functions written in Zeus, a compiled sibling of Soli for loops over large arrays, parsers and codecs, and an application can call the libraries that Zeus compiles. Hashes written in the program are faster to create, which speeds up JSON answers. A build with the desktop window takes the fixes of two advisories in its D-Bus libraries.
+## [3.12.0] - 2026-12-30
+
+A Soli file can hold functions written in Zeus, a compiled sibling of Soli for loops over large arrays, parsers and codecs, and an application can call the libraries that Zeus compiles. `Floats` gives them large arrays of numbers without a copy. Hashes written in the program are faster to create, which speeds up JSON answers. A build with the desktop window takes the fixes of two advisories in its D-Bus libraries.
 
 ### Features
 
