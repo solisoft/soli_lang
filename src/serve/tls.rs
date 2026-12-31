@@ -1,8 +1,8 @@
 //! HTTPS in `soli serve` itself, for a server with no proxy in front of it.
 //!
 //! `SOLI_TLS_CERT` and `SOLI_TLS_KEY` name the PEM files. The server's port
-//! then speaks HTTPS, or, with `SOLI_TLS_PORT`, stays on plain HTTP beside an
-//! HTTPS port. A renewed certificate is taken without a restart: a server that
+//! then speaks HTTPS, or, with `SOLI_TLS_PORT`, stays on plain HTTP beside one
+//! HTTPS port or several. A renewed certificate is taken without a restart: a server that
 //! kept the one it started with would serve an expired one months later.
 
 use std::path::{Path, PathBuf};
@@ -25,9 +25,10 @@ pub(super) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// The HTTPS side of a server, ready to accept.
 pub(super) struct Tls {
     pub acceptor: TlsAcceptor,
-    /// The port HTTPS has beside the server's plain one; `None` when the
-    /// server's own port is the HTTPS one.
-    pub port_beside: Option<u16>,
+    /// The server's own port speaks HTTPS.
+    pub on_own_port: bool,
+    /// The HTTPS ports beside the server's own.
+    pub ports_beside: Vec<u16>,
     certificate: Arc<Certificate>,
 }
 
@@ -47,20 +48,10 @@ impl Tls {
                 .map(|value| value.trim().to_string())
                 .filter(|value| !value.is_empty())
         };
-        let port = match setting("SOLI_TLS_PORT") {
-            Some(text) => match text.parse::<u16>() {
-                Ok(port) if port != 0 => Some(port),
-                _ => {
-                    return Err(format!(
-                        "Invalid SOLI_TLS_PORT '{text}': expected a port number"
-                    ))
-                }
-            },
-            None => None,
-        };
+        let ports = ports("SOLI_TLS_PORT", setting("SOLI_TLS_PORT").as_deref())?;
         let (cert, key) = match (setting("SOLI_TLS_CERT"), setting("SOLI_TLS_KEY")) {
             (Some(cert), Some(key)) => (cert, key),
-            (None, None) if port.is_none() => return Ok(None),
+            (None, None) if ports.is_empty() => return Ok(None),
             _ => {
                 return Err(
                     "HTTPS needs both SOLI_TLS_CERT and SOLI_TLS_KEY, the PEM files of the \
@@ -78,7 +69,8 @@ impl Tls {
         config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
         Ok(Some(Self {
             acceptor: TlsAcceptor::from(Arc::new(config)),
-            port_beside: port.filter(|port| *port != server_port),
+            on_own_port: ports.is_empty() || ports.contains(&server_port),
+            ports_beside: beside(server_port, ports),
             certificate,
         }))
     }
@@ -103,6 +95,41 @@ impl Tls {
             }
         });
     }
+}
+
+/// The plain HTTP ports `SOLI_HTTP_PORTS` asks for beside the server's own.
+pub(super) fn plain_ports_from_env(server_port: u16) -> Result<Vec<u16>, String> {
+    let name = "SOLI_HTTP_PORTS";
+    let text = crate::platform::env::var(name).ok();
+    Ok(beside(server_port, ports(name, text.as_deref())?))
+}
+
+/// The ports of a setting, separated by commas, each of them once.
+fn ports(name: &str, text: Option<&str>) -> Result<Vec<u16>, String> {
+    let mut ports = Vec::new();
+    let text = text.map(str::trim).filter(|text| !text.is_empty());
+    for one in text.into_iter().flat_map(|text| text.split(',')) {
+        match one.trim().parse::<u16>() {
+            Ok(port) if port != 0 => {
+                if !ports.contains(&port) {
+                    ports.push(port);
+                }
+            }
+            _ => {
+                return Err(format!(
+                    "Invalid {name} '{}': expected a port number, or several \
+                     separated by commas",
+                    text.unwrap_or_default()
+                ))
+            }
+        }
+    }
+    Ok(ports)
+}
+
+fn beside(server_port: u16, mut ports: Vec<u16>) -> Vec<u16> {
+    ports.retain(|port| *port != server_port);
+    ports
 }
 
 /// The certificate being served, and the files it came from.
@@ -194,6 +221,21 @@ mod tests {
         })
         .err()
         .unwrap_or_default()
+    }
+
+    #[test]
+    fn a_setting_names_one_port_or_several() {
+        let given = |text| ports("SOLI_HTTP_PORTS", Some(text));
+        assert_eq!(ports("SOLI_HTTP_PORTS", None), Ok(vec![]));
+        assert_eq!(given(" "), Ok(vec![]));
+        assert_eq!(given("8443"), Ok(vec![8443]));
+        assert_eq!(given(" 8081, 8443,8081 "), Ok(vec![8081, 8443]));
+        for text in ["0", "https", "70000", "8081,", "8081 8443"] {
+            let refused = given(text).err().unwrap_or_default();
+            assert!(refused.contains("SOLI_HTTP_PORTS"), "{text}: {refused}");
+        }
+        // The server's own port is not beside itself.
+        assert_eq!(beside(5011, vec![5011, 8443]), [8443]);
     }
 
     #[test]

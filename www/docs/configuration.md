@@ -51,7 +51,8 @@ The value is the file's content without its one trailing newline. A credential w
 |----------|---------|---------|
 | `SOLI_HOST` | IP address the server binds to. Set `127.0.0.1` to keep a dev server off the LAN (only local processes can connect); the default listens on all interfaces. An invalid value is a startup error. [File mode](static-server.md) defaults to `127.0.0.1` instead. | `0.0.0.0` |
 | `SOLI_TLS_CERT` / `SOLI_TLS_KEY` | The certificate and its private key, as PEM files: `soli serve` answers HTTPS itself. See [HTTPS without a proxy](#https-without-a-proxy). | unset |
-| `SOLI_TLS_PORT` | Port for HTTPS, beside the plain HTTP of the server's own port. Unset, the server's own port is the HTTPS one. | unset |
+| `SOLI_TLS_PORT` | Port for HTTPS, or several separated by commas, beside the plain HTTP of the server's own port. Unset, the server's own port is the HTTPS one. | unset |
+| `SOLI_HTTP_PORTS` | More ports for plain HTTP, separated by commas, with the same application behind them. See [Several ports](#several-ports). | unset |
 | `SOLI_WORKERS` | Number of request-handling worker threads. Each worker is an interpreter of its own (its own classes, environments and builtins; the parsed code is shared), so this is the primary lever on baseline RSS. Defaults to the number of CPU cores; when `APP_ENV=production` (or `prod`) and this is unset, defaults to **2** so a many-core box does not open one interpreter per core. Set explicitly (or pass `--workers N`) to opt into more throughput. A plain folder served by `soli serve` (no app) defaults to **1**. | CPU cores; **2** in production; **1** for a plain folder |
 | `SOLI_COROUTINES` | On by default in production (`0` / `false` / `off` / `no` disables). Runs waiting requests on stackful coroutines so a request waiting on outbound HTTP (`HTTP.*`, `SOAP.call`), `S3`, `llm_generate` / `embed`, `Fcm` / `Apns`, `sleep()`, or a SoliDB query hands its worker over to other requests instead of holding it. Soli code does not change (no `async`/`await`). The call still blocks — the request does not suspend — inside a transaction, a `grouped` block, a render, or a `stream` block; the SQL adapters (Postgres, MySQL, SQLite) still block their worker. The worker's SoliDB traffic moves to the server's shared runtime (as with `SOLI_DB_SHARED_REACTOR=1`). A route runs on a coroutine only once it has waited: until then its requests run directly on the worker and cost nothing more (routes are grouped by method and path, ids masked). Ignored under `--dev`. Requests on one worker interleave at those waits, so two of them can see each other's writes to class static fields in between (request state — session, cookies, `params`, the transaction — stays each request's own). | on (prod) |
 | `SOLI_WORKER_CONCURRENCY` | The most requests one production worker runs at once on coroutines, waiting ones included. While the waits are short, under 1 ms, the workers that answer HTTP requests share 64 of them in progress, with at least 4 each: a fast database gains nothing from a longer queue. That is 32 each for 2 such workers, and 4 each for 16. With `SOLI_WORKER_IO=1` each worker has all 64. A request that waits longer does not count: an action that calls a slow API gives its worker to others, up to this limit. At the limit, a worker takes no new request until one finishes. After 200 ms without a request, a worker frees the memory of all but 4. | `32` |
@@ -148,6 +149,22 @@ SOLI_TLS_PORT=8443   # soli serve . --port 8080
 - **Errors:** a missing file, a key that belongs to another certificate, or an HTTPS port already in use stops the server at startup.
 
 Plain HTTP is not redirected to HTTPS. `soli test` and desktop apps ignore these variables.
+
+### Several ports
+
+One server can answer on more ports than its own, with the same application, workers and sessions behind all of them. `SOLI_HTTP_PORTS` adds plain HTTP ports and `SOLI_TLS_PORT` HTTPS ones:
+
+```bash
+# soli serve . --port 443, with SOLI_TLS_CERT and SOLI_TLS_KEY: HTTPS
+SOLI_HTTP_PORTS=80          # and plain HTTP
+
+# soli serve . --port 8080
+SOLI_TLS_PORT=8443,9443     # HTTPS on two ports
+```
+
+- Each port speaks HTTP/1.1 and HTTP/2. On a plain one, HTTP/2 is for the clients that start with it, as a proxy or another service does; browsers use it over HTTPS only.
+- `SOLI_HOST` applies to every port.
+- A port that is already in use stops the server at startup. Only the server's own port may move to the next free one.
 
 ### Health checks and graceful shutdown
 

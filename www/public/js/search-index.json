@@ -19550,6 +19550,22 @@
       ]
     },
     {
+      "title": "SOLI_HTTP_PORTS",
+      "type": "option",
+      "category": "Configuration",
+      "path": "/docs/getting-started/configuration#several-ports",
+      "signature": "SOLI_HTTP_PORTS=80,8082",
+      "description": "More ports for plain HTTP, beside the server's own, with the same application behind them. SOLI_TLS_PORT takes several HTTPS ports.",
+      "keywords": [
+        "port",
+        "ports",
+        "listen",
+        "http",
+        "h2c",
+        "SOLI_TLS_PORT"
+      ]
+    },
+    {
       "title": "SOLI_OPENAPI",
       "type": "option",
       "category": "Configuration",

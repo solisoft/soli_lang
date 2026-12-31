@@ -62,8 +62,10 @@ pub(super) struct Server {
     /// build the router with one entry per mounted application; nothing in
     /// the request path would differ.
     pub runtime: TenantRuntime,
-    /// HTTPS, on `port` or on a port of its own beside it.
+    /// HTTPS, on `port` or on ports of its own beside it.
     pub tls: Option<Tls>,
+    /// More ports for plain HTTP (`SOLI_HTTP_PORTS`).
+    pub plain_ports: Vec<u16>,
     /// Answered as soon as the runtime exists, because the interpreter
     /// workers cannot start without a handle to `block_on`.
     pub runtime_handle_tx: std::sync::mpsc::Sender<tokio::runtime::Handle>,
@@ -85,6 +87,7 @@ pub(super) fn spawn(server: Server) {
         worker_lanes,
         runtime: tenant_runtime,
         tls,
+        plain_ports,
         runtime_handle_tx,
         bound_port_tx,
     } = server;
@@ -137,12 +140,18 @@ pub(super) fn spawn(server: Server) {
                 .first()
                 .and_then(|listener| listener.socket.local_addr().ok())
                 .map_or(port, |addr| addr.port());
-            // Before the port is announced: a server that cannot open its
-            // HTTPS port does not start.
-            let beside = match tls.as_ref().and_then(|tls| tls.port_beside) {
-                Some(https_port) => Some(bind_exactly(bind_host, https_port, &lanes).await),
-                None => None,
-            };
+            // Before the port is announced: a server that cannot open every
+            // port it was asked for does not start.
+            let mut beside = Vec::new();
+            for port in plain_ports {
+                let listeners = bind_exactly(bind_host, port, "SOLI_HTTP_PORTS", &lanes).await;
+                beside.push((listeners, false));
+            }
+            for port in tls.iter().flat_map(|tls| &tls.ports_beside) {
+                let listeners = bind_exactly(bind_host, *port, "SOLI_TLS_PORT", &lanes).await;
+                beside.push((listeners, true));
+            }
+            let own_port_is_https = tls.as_ref().is_some_and(|tls| tls.on_own_port);
             let _ = bound_port_tx.send(bound_port);
 
             // Own SIGTERM/SIGINT for the lifetime of the server so shutdown
@@ -168,12 +177,9 @@ pub(super) fn spawn(server: Server) {
                 tls.watch_for_renewal();
             }
             let acceptor = tls.map(|tls| tls.acceptor);
-            match beside {
-                Some(https) => {
-                    accept(listeners, None);
-                    accept(https, acceptor);
-                }
-                None => accept(listeners, acceptor),
+            beside.push((listeners, own_port_is_https));
+            for (listeners, https) in beside {
+                accept(listeners, acceptor.clone().filter(|_| https));
             }
             // Returning would drop the runtime, and its connections with it.
             std::future::pending::<()>().await;
@@ -225,17 +231,19 @@ async fn bind(
     }
 }
 
-/// Bind the HTTPS port or exit: unlike [`bind`], it never takes the next one.
-/// Whoever names a second port has clients that will call that one.
+/// Bind a port beside the server's own, which `setting` asks for, or exit:
+/// unlike [`bind`], it never takes the next one. Whoever names a second port
+/// has clients that will call that one.
 async fn bind_exactly(
     bind_host: std::net::IpAddr,
     port: u16,
+    setting: &str,
     lanes: &[tokio::runtime::Handle],
 ) -> Vec<lanes::Listener> {
     match lanes::listen(SocketAddr::from((bind_host, port)), lanes).await {
         Ok(listeners) => listeners,
         Err(e) => {
-            eprintln!("Failed to bind the HTTPS port {port} (SOLI_TLS_PORT): {e}");
+            eprintln!("Failed to bind port {port} ({setting}): {e}");
             std::process::exit(1);
         }
     }

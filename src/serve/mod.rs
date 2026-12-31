@@ -1524,19 +1524,24 @@ fn run_hyper_server_worker_pool(
     // over plain HTTP: the application's own settings are not for them.
     let embedded = on_bound_port.is_some()
         || crate::interpreter::builtins::test_server::is_test_runner_process();
-    let tls = if embedded {
-        None
+    let (tls, plain_ports) = if embedded {
+        (None, Vec::new())
     } else {
-        tls::Tls::from_env(port).unwrap_or_else(|e| {
+        let asked =
+            tls::Tls::from_env(port).and_then(|tls| Ok((tls, tls::plain_ports_from_env(port)?)));
+        asked.unwrap_or_else(|e| {
             eprintln!("{e}");
             std::process::exit(1);
         })
     };
-    let https_port = tls.as_ref().and_then(|tls| tls.port_beside);
     let scheme = match &tls {
-        Some(tls) if tls.port_beside.is_none() => "https",
+        Some(tls) if tls.on_own_port => "https",
         _ => "http",
     };
+    let https_ports = tls.iter().flat_map(|tls| &tls.ports_beside);
+    let ports_beside: Vec<_> = (plain_ports.iter().map(|port| ("http", *port)))
+        .chain(https_ports.map(|port| ("https", *port)))
+        .collect();
 
     accept::spawn(accept::Server {
         bind_host,
@@ -1557,6 +1562,7 @@ fn run_hyper_server_worker_pool(
             dev_mode,
         },
         tls,
+        plain_ports,
         runtime_handle_tx,
         bound_port_tx,
     });
@@ -1692,8 +1698,8 @@ fn run_hyper_server_worker_pool(
             "\nServer listening on {}://{}:{}",
             scheme, bind_host, actual_port
         );
-        if let Some(https_port) = https_port {
-            println!("  HTTPS:            https://{}:{}", bind_host, https_port);
+        for (scheme, port) in ports_beside {
+            println!("  And on:           {scheme}://{bind_host}:{port}");
         }
         // The LAN URL only exists when listening on all interfaces; when
         // SOLI_HOST pins the server to loopback (or one address), advertising a

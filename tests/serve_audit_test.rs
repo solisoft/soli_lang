@@ -1032,6 +1032,69 @@ fn https_has_a_port_of_its_own_beside_plain_http() -> Outcome {
     Ok(())
 }
 
+/// `curl` over plain HTTP.
+fn plain(port: u16, path: &str, more: &[&str]) -> Fallible<String> {
+    let answered = std::process::Command::new("curl")
+        .args(["-sS", "--max-time", "10"])
+        .args(more)
+        .arg(format!("http://127.0.0.1:{port}{path}"))
+        .output()?;
+    if !answered.status.success() {
+        return Err(String::from_utf8_lossy(&answered.stderr).into());
+    }
+    Ok(String::from_utf8_lossy(&answered.stdout).into_owned())
+}
+
+#[test]
+fn a_server_answers_on_every_port_it_is_given() -> Outcome {
+    let dir = app()?;
+    let (cert, key) = certificate(dir.path(), "first")?;
+    let https = [port_not_given_before()?, port_not_given_before()?];
+    let http = [port_not_given_before()?, port_not_given_before()?];
+    let both = |ports: [u16; 2]| format!("{},{}", ports[0], ports[1]);
+    let server = serve(
+        dir.path(),
+        &[
+            ("SOLI_TLS_CERT", &cert),
+            ("SOLI_TLS_KEY", &key),
+            ("SOLI_TLS_PORT", &both(https)),
+            ("SOLI_HTTP_PORTS", &both(http)),
+        ],
+    )?;
+    assert_eq!(body(&server, "/up")?, "ready");
+    for port in https {
+        assert_eq!(curl(port, &cert, "/up", &["--http2"])?, "ready");
+    }
+    for port in http {
+        assert_eq!(plain(port, "/up", &[])?, "ready");
+        // HTTP/2 without TLS, for a client that knows the server speaks it.
+        let h2 = ["--http2-prior-knowledge", "-w", " %{http_version}"];
+        assert_eq!(plain(port, "/up", &h2)?, "ready 2");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_port_beside_the_others_is_plain_when_the_servers_own_is_https() -> Outcome {
+    let dir = app()?;
+    let (cert, key) = certificate(dir.path(), "first")?;
+    let (port, http) = (port_not_given_before()?, port_not_given_before()?);
+    let _server = spawn(
+        dir.path(),
+        &["serve", ".", "--port", &port.to_string(), "--workers", "2"],
+        &[
+            ("SOLI_JOB_WORKERS", "0"),
+            ("SOLI_TLS_CERT", &cert),
+            ("SOLI_TLS_KEY", &key),
+            ("SOLI_HTTP_PORTS", &http.to_string()),
+        ],
+        port,
+    )?;
+    until(|| Ok(curl(port, &cert, "/up", &[]).is_ok_and(|up| up == "ready")))?;
+    assert_eq!(plain(http, "/up", &[])?, "ready");
+    Ok(())
+}
+
 /// A TLS connection that trusts `cert` alone and offers `protocols`.
 fn tls_stream(
     port: u16,
@@ -1136,5 +1199,11 @@ fn a_server_that_cannot_do_the_https_it_was_asked_for_does_not_start() -> Outcom
     );
     let mismatched = refused(&[("SOLI_TLS_CERT", &cert), ("SOLI_TLS_KEY", &other_key)])?;
     assert!(mismatched.contains("not a usable pair"), "{mismatched}");
+    let not_a_port = refused(&[("SOLI_HTTP_PORTS", "8080;8082")])?;
+    assert!(not_a_port.contains("SOLI_HTTP_PORTS"), "{not_a_port}");
+    let taken = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let taken = taken.local_addr()?.port().to_string();
+    let refused = refused(&[("SOLI_HTTP_PORTS", &taken)])?;
+    assert!(refused.contains(&taken), "{refused}");
     Ok(())
 }
