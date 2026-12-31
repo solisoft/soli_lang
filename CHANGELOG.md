@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.12.1] - 2026-12-31
+
 With `SOLI_WORKER_IO=1`, WebSockets are no longer several times slower than without it, and requests run in the order they came. Requests that sleep, and WebSockets that answer several messages at once, cost less. One server can answer on several ports. A compiled Zeus function takes the answer of a request directly.
 
 ### Features
