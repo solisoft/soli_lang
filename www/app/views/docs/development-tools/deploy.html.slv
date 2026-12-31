@@ -8,6 +8,45 @@
         </p>
     </div>
 
+    <h2 id="soli-one" class="text-2xl font-bold text-white mb-6">First deployment with Soli One</h2>
+    <p class="text-gray-400 mb-4">
+        Run these commands in a Git checkout with a committed <code>soli.toml</code>.
+        Without <code>deploy.toml</code>, the first run opens a terminal wizard.
+        Use the arrow keys and Enter, a number to select, or Esc to cancel.
+    </p>
+    <pre data-filename="Terminal"><code class="language-bash text-sm">soli deploy --dry-run   # Preview without credentials or infrastructure changes
+soli deploy             # Review and apply</code></pre>
+    <h3 class="text-lg font-semibold text-white mt-8 mb-4">Choose where to run</h3>
+    <ul class="list-disc list-inside text-gray-400 space-y-2 mb-6">
+        <li><strong class="text-white">OVHcloud</strong> uses OpenStack credentials, a region, Rocky 10 image, flavor, SSH key pair, security group and private network.</li>
+        <li><strong class="text-white">Amazon Web Services</strong> uses AWS credentials, a region and an EC2 launch template ID and version.</li>
+        <li><strong class="text-white">Google Cloud</strong> uses Application Default Credentials, a project, zone and instance template self-link.</li>
+        <li><strong class="text-white">Existing servers</strong> takes one or three fresh Rocky 10 hosts by private IPv4 address.</li>
+        <li><strong class="text-white">Existing Soli One</strong> takes the SSH alias of a node with Proxy and the runtime already available.</li>
+    </ul>
+    <p class="text-gray-400 mb-4">
+        Install the One CLI locally to apply. For a new cluster, set <code>ONE_REPO_BASE</code> to the HTTPS package channel.
+        Use Rocky 10 x86_64 with root SSH by IP and hostname, private networking and outbound package access.
+        Keep management and datastore ports private. Cloud deployments also need Terraform.
+        <strong class="text-amber-400">Review the plan before approving charges. Machines keep running if a later step fails.</strong>
+    </p>
+    <h3 class="text-lg font-semibold text-white mt-8 mb-4">Services and domain</h3>
+    <p class="text-gray-400 mb-4">
+        One installs Soli and Proxy on every new node. Select SoliDB, SoliES and SoliKV individually.
+        Provision application accounts separately. One seals the generated KV password as <code>SOLIKV_TOKEN</code>.
+        Supply names such as <code>SOLIDB_USERNAME</code>, <code>SOLIDB_PASSWORD</code> and <code>ES_AUTH</code> as needed.
+        On new clusters you can supply local secret files. On existing clusters, use names already sealed in One.
+    </p>
+    <p class="text-gray-400 mb-4">
+        Enter the app domain and confirm the public address discovered by Terraform, or supply your ingress IP or load balancer hostname.
+        One checks <code>GET /health</code> before switching traffic. Add or verify the displayed A, AAAA or CNAME record with your DNS provider.
+    </p>
+    <p class="text-gray-400 mb-8">
+        Run <code>soli deploy</code> again to release Git HEAD. Uncommitted files, <code>.env</code>, <code>.env.*</code> and Terraform state are excluded.
+        Protect the state directory printed by the wizard. Completed setup steps are skipped on retry.
+        A fresh clone needs the existing cluster option to reuse those servers.
+    </p>
+
     <div class="my-8 p-6 rounded-xl bg-green-500/10 border border-green-500/20 mb-12">
         <div class="flex items-start gap-4">
             <div class="text-green-400 mt-1">
@@ -24,7 +63,7 @@
         </div>
     </div>
 
-    <h2 class="text-2xl font-bold text-white mb-6">Quick Start</h2>
+    <h2 class="text-2xl font-bold text-white mb-6">Deploy with deploy.toml</h2>
     <p class="text-gray-400 mb-6">
         Create a <code class="text-amber-400">deploy.toml</code> file in your project root:
     </p>
@@ -39,7 +78,6 @@ name = "prod-1"
 username = "deploy"
 ip = "192.168.1.100"
 folder = "/var/www/myapp"
-api_key = "your-api-key"
 proxy_url = "https://proxy.example.com"
 
 [[servers]]
@@ -47,12 +85,11 @@ name = "prod-2"
 username = "deploy"
 ip = "192.168.1.101"
 folder = "/var/www/myapp"
-api_key = "your-api-key"
 proxy_url = "https://proxy.example.com"</code></pre>
     </div>
 
     <p class="text-gray-400 mb-6">
-        Then run:
+        Set <code>SOLI_DEPLOY_API_KEY</code> in your environment for Proxy. The CLI ignores <code>api_key</code> in the file. Preview the hosts and paths with <code>soli deploy --dry-run</code>, then run the deployment.
     </p>
 
     <div class="rounded-xl bg-[#0C0A09] ring-1 ring-white/10 overflow-hidden shadow-xl mb-12">
@@ -77,7 +114,6 @@ proxy_url = "https://proxy.example.com"</code></pre>
             <li><code class="text-amber-400">username</code> &mdash; SSH username</li>
             <li><code class="text-amber-400">ip</code> &mdash; Server IP address</li>
             <li><code class="text-amber-400">folder</code> &mdash; Deployment path on server</li>
-            <li><code class="text-amber-400">api_key</code> &mdash; soli-proxy API key</li>
             <li><code class="text-amber-400">proxy_url</code> &mdash; soli-proxy base URL</li>
         </ul>
     </div>

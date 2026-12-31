@@ -112,3 +112,23 @@ describe("Console tour on the home page") do
     assert(body.index_of("id=\"tools\"") < body.index_of("id=\"benchmarks\""))
   end
 end
+
+describe("Documentation shortcuts") do
+  test("the home page mounts the shared keyboard search once") do
+    response = get("/")
+    assert_eq(res_status(response), 200)
+    body = res_body(response)
+    assert_eq(body.split("id=\"searchModal\"").length, 2)
+    assert(body.includes?("aria-keyshortcuts=\"Meta+K Control+K\""))
+    assert(body.includes?("id=\"searchInput\""))
+  end
+
+  test("the deployment page covers the One wizard and deploy.toml") do
+    response = get("/docs/development-tools/deploy")
+    assert_eq(res_status(response), 200)
+    body = res_body(response)
+    assert(body.includes?("soli deploy --dry-run"))
+    assert(body.includes?("ONE_REPO_BASE"))
+    assert(body.includes?("SOLI_DEPLOY_API_KEY"))
+  end
+end

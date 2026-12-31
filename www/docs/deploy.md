@@ -1,22 +1,90 @@
 # Deployment
 
-Soli ships three ways to put an app on a server, in increasing order of independence from the
-machine you deploy to:
+Choose how to put your application on a server.
 
 | Command | What lands on the host | Rollback |
 |---------|------------------------|----------|
-| `soli deploy` | a git working tree, updated in place | redeploy the previous commit |
+| `soli deploy` without `deploy.toml` | Git snapshot managed by Soli One | `one rollback` |
+| `soli deploy` with `deploy.toml` | a working tree or bundle | redeploy the previous release |
 | `soli build` | a single `.soli` bundle + the `soli` binary | replace the file |
 | `soli build --standalone` | one native executable, runtime included | replace the file |
 
 `soli build tool.sl` is a different use of the same command: it turns a script, not an app, into
 one executable — see [Script executables](#script-executables).
 
-`soli env` is the fourth command in the family, but it deploys *branches* rather than releases —
+`soli env` deploys *branches* —
 see [Preview environments](#preview-environments).
 
 With no server at all, `soli edge build` packages an app as a Cloudflare Worker, the
 interpreter compiled to WebAssembly — see [Cloudflare Workers](edge.md).
+
+## First deployment with Soli One
+
+Start in a Git checkout with a committed `soli.toml`.
+
+```bash
+soli deploy --dry-run   # preview setup without contacting a provider
+soli deploy             # review and apply
+```
+
+The preview uses Git and the local terminal. You can try it before installing
+One or Terraform or setting any credentials. It writes no deployment state.
+With an existing `deploy.toml`, the preview lists the configured hosts and
+destination paths. Without `deploy.toml`, the first run opens a terminal wizard. Use ↑ and ↓ and Enter,
+or a number. Esc cancels a menu. Install the One CLI locally and make sure
+your app answers `GET /health`.
+
+| Choice | What you supply |
+|---|---|
+| OVHcloud Public Cloud | OpenStack credentials in the environment, region, Rocky 10 image ID, flavor, SSH key pair, security group and private network UUID |
+| Amazon Web Services | AWS credentials and region in the environment, EC2 launch template ID and version |
+| Google Cloud | Application Default Credentials, project, zone and an instance template self-link |
+| Existing servers | One or three fresh Rocky 10 machines by private IPv4 address |
+| Existing Soli One | SSH alias for a cluster node with Proxy and the runtime already available |
+
+For new clusters, set `ONE_REPO_BASE` to your HTTPS One package channel.
+Cloud choices use Terraform on your workstation. Choose one machine for
+development or three control nodes. **Creating machines incurs provider charges.**
+Review the plan before approving it. A failure later leaves the machines running.
+
+Use Rocky 10 x86_64 with root SSH access, outbound package access and a private
+network reachable from the workstation. Supply networking and firewall rules in
+the cloud account or template. Keep administrative and datastore ports private.
+The wizard checks SSH by IP and by each machine's hostname. If a VM is still
+booting or an alias is missing, verify host keys and configure root access in
+`~/.ssh/config`, then rerun the command.
+
+One installs Soli and Proxy on every node. Choose SoliDB, SoliES and SoliKV
+individually. Each selected service gets one member per machine. Soli uses
+the first node's private address for client connections. Three KV masters
+shard the data without replicas. One seals the generated KV client password
+as `SOLIKV_TOKEN`. Provision application accounts separately. Include
+`SOLIDB_USERNAME`, `SOLIDB_PASSWORD` or `ES_AUTH` as needed. For a new cluster
+the wizard reads each named secret from a local file or accepts `-` for
+a secret already sealed in One. Existing clusters use already sealed names.
+
+Enter the app domain. For a cloud deployment the wizard checks Terraform's
+outputs after creating the machines. Confirm the suggested public IPv4
+address or enter the hostname or IP of your load balancer. A VM address
+can change when the instance is replaced. For private networks and existing
+servers, supply the address that routes web traffic to Proxy.
+After the deploy, add the displayed A, AAAA or CNAME record with your DNS
+provider. The wizard leaves ingress and DNS management to you.
+
+### Repeat or resume
+
+Run `soli deploy` again from the same checkout. A ready target skips setup
+and can run without a terminal. The release contains the app directory at
+Git HEAD excluding `.env`, `.env.*` and Terraform state files. Commit needed
+assets and keep other credentials out of Git. One runs applicable migrations
+and checks the app before switching traffic.
+
+The printed state directory under Git's private directory contains the target,
+setup progress and local Terraform state. Keep it private and backed up.
+A fresh clone has no target. Choose **Existing Soli One** to reuse a cluster.
+After a failure, inspect partial changes before retrying. Completed phases and
+datastore steps are skipped. An interrupted cluster formation may need repair
+with One before you can continue.
 
 ## `soli deploy` — sync a working tree
 
@@ -32,7 +100,6 @@ name      = "prod-1"
 username  = "deploy"
 ip        = "192.168.1.100"
 folder    = "/var/www/myapp"
-api_key   = "your-api-key"
 proxy_url = "https://proxy.example.com"
 
 [[servers]]
@@ -40,11 +107,10 @@ name      = "prod-2"
 username  = "deploy"
 ip        = "192.168.1.101"
 folder    = "/var/www/myapp"
-api_key   = "your-api-key"
 proxy_url = "https://proxy.example.com"
 ```
 
-Then:
+Set `SOLI_DEPLOY_API_KEY` in your environment for Proxy. The CLI ignores `api_key` in the file.
 
 ```bash
 soli deploy                          # from the current directory
@@ -69,7 +135,6 @@ Per-server keys, under `[[servers]]`:
 | `username` | SSH username |
 | `ip` | server address |
 | `folder` | deployment path on the server |
-| `api_key` | soli-proxy API key |
 | `proxy_url` | soli-proxy base URL |
 
 ### The flow

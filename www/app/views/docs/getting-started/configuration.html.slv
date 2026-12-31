@@ -738,7 +738,8 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318 OTEL_SERVICE_NAME=myapp s
                     <tr><th class="py-3 px-4">Variable</th><th class="py-3 px-4">Purpose</th><th class="py-3 px-4">Default</th></tr>
                 </thead>
                 <tbody class="divide-y divide-white/5 text-gray-400">
-                    <tr><td class="py-3 px-4"><code>SOLI_DEPLOY_API_KEY</code></td><td class="py-3 px-4">API key required by <code>soli deploy</code> for proxy deployment.</td><td class="py-3 px-4">required for deploy</td></tr>
+                    <tr><td class="py-3 px-4"><code>SOLI_DEPLOY_API_KEY</code></td><td class="py-3 px-4">Proxy API key for deployments with <code>deploy.toml</code>.</td><td class="py-3 px-4">required for the proxy step</td></tr>
+                    <tr><td class="py-3 px-4"><code>ONE_REPO_BASE</code></td><td class="py-3 px-4">HTTPS package channel used by the <a href="/docs/development-tools/deploy#soli-one" class="text-amber-400 hover:underline">Soli One wizard</a>.</td><td class="py-3 px-4">required for new clusters</td></tr>
                     <tr><td class="py-3 px-4"><code>SOLI_COVERAGE_ENABLED</code></td><td class="py-3 px-4">Enables the server-side coverage dump endpoint for test aggregation. Normally set by Soli tooling. The endpoint also requires <code>SOLI_COVERAGE_TOKEN</code> &mdash; without a matching <code>X-Coverage-Token</code> request header it returns 403.</td><td class="py-3 px-4">unset</td></tr>
                     <tr><td class="py-3 px-4"><code>SOLI_COVERAGE_TOKEN</code></td><td class="py-3 px-4">Per-process secret gating <code>/__coverage__</code>. The test runner mints a fresh random token per run and sends it as <code>X-Coverage-Token</code> when scraping; without this token the endpoint refuses every caller, even when <code>SOLI_COVERAGE_ENABLED</code> is set.</td><td class="py-3 px-4">required when <code>SOLI_COVERAGE_ENABLED</code> is set</td></tr>
                 </tbody>

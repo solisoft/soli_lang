@@ -312,6 +312,10 @@ jobs:
           done
           ls -l www/public/eui/
 
+      - name: Index the current documentation for Zeus search
+        if: steps.cfg.outputs.configured == 'true'
+        run: python3 www/search/sections.py
+
       - name: Build the Wasm Playground bundle
         if: steps.cfg.outputs.configured == 'true'
         run: |

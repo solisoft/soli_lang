@@ -737,7 +737,8 @@ machine code when they load. See [Native Kernels](native-kernels.md).
 
 | Variable | Purpose | Default |
 |----------|---------|---------|
-| `SOLI_DEPLOY_API_KEY` | API key required by `soli deploy` for proxy deployment. | required for deploy |
+| `SOLI_DEPLOY_API_KEY` | Proxy API key for deployments with `deploy.toml`. | required for the proxy step |
+| `ONE_REPO_BASE` | HTTPS package channel used by the [Soli One wizard](/docs/development-tools/deploy#soli-one). | required for new clusters |
 
 ## Test And Coverage Internals
 

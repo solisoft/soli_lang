@@ -1203,10 +1203,49 @@ p code, li code {
 .footer-links a:hover { color: var(--text); }
 .footer-version { font-family: var(--font-mono); font-size: 0.8rem; color: #fdba74; margin-left: 8px; }
 
+/* The home layout does not load the documentation utility stylesheet. */
+.home-search {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 36px;
+  background: transparent;
+  border: 0;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.home-search:hover { color: var(--text); }
+body.overflow-hidden { overflow: hidden; }
+#searchModal {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  align-items: flex-start;
+  justify-content: center;
+  padding: min(10vh, 96px) 16px 16px;
+  background: rgb(0 0 0 / 75%);
+  backdrop-filter: blur(12px);
+}
+#searchModal .search-dialog { width: min(100%, 42rem); overflow: hidden; }
+#searchModal .search-header { display: flex; align-items: center; gap: 12px; padding: 16px; }
+#searchModal svg { width: 20px; height: 20px; color: var(--accent); }
+#searchInput { flex: 1; min-width: 0; padding: 10px 12px; font-size: 16px; }
+#searchResults { overflow-y: auto; padding: 8px; }
+#searchResults .text-center { text-align: center; padding: 24px 0; }
+#searchResults p, #searchResults .text-center { color: var(--text-muted); font-size: 0.875rem; }
+#searchModal .search-kbd { padding: 2px 5px; border-radius: 5px; font-size: 11px; }
+#searchModal .search-footer { flex-wrap: wrap; }
+@media (max-width: 1050px) {
+  .nav-actions .btn-ghost { display: none; }
+}
+@media (max-width: 400px) {
+  .nav-actions { gap: 4px; }
+  .nav-actions .btn-primary { padding-inline: 8px; }
+}
+
 /* Responsive */
 @media (max-width: 960px) {
   .site-nav { display: none; }
-  .nav-actions .btn-ghost { display: none; }
   .mobile-menu-btn { display: inline-flex; }
   .span-7, .span-5, .span-4, .span-6 { grid-column: span 12; }
   .db-grid, .bench-wrap, .split-2, .faq-grid, .ai-subgrid, .live-grid, .changelog-grid { grid-template-columns: 1fr; }

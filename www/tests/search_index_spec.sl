@@ -2,8 +2,8 @@
 # Docs search index (public/js/search-index.json)
 # ============================================================================
 #
-# The search modal (app/views/layouts/_search_modal.html.slv) runs Fuse over
-# this hand-maintained file plus the blog posts from GET /docs/blog/search-index.
+# The search modal (app/views/layouts/_search_modal.html.slv) uses Zeus to rank
+# this curated file, static sections and public posts from GET /docs/blog/search-index.
 # A docs page with no entry cannot be found at all, which is how "D1", "R2" and
 # "Cloudflare" came back empty: the Cloudflare Workers page was never indexed.
 
