@@ -8,6 +8,10 @@ into a Soli script and run it as native code. Both versions use
 [Zeus](/docs/language/zeus), a typed, compiled language that shares
 Soli's syntax. Let's take the search box apart at that one spelling mistake.
 
+<figure style="margin:1.5rem auto;max-width:760px;">
+  <img src="/images/blog/zeus-in-the-search-box.svg" width="1200" height="630" style="width:100%;height:auto;border-radius:12px;" alt="Zeus matches deplyo to deploy by swapping the final y and o.">
+</figure>
+
 ## Where the words disagree
 
 Read `deplyo` and `deploy` from the left. The first four letters match.
