@@ -2,11 +2,18 @@
 
 ## [Unreleased]
 
-With `SOLI_WORKER_IO=1`, WebSockets are no longer several times slower than without it. A compiled Zeus function takes the answer of a request directly.
+With `SOLI_WORKER_IO=1`, WebSockets are no longer several times slower than without it, and no request waits much longer than the others. Requests that sleep, and WebSockets that answer several messages at once, cost less. One server can answer on several ports. A compiled Zeus function takes the answer of a request directly.
+
+### Features
+
+- **One server answers on several ports.** `SOLI_HTTP_PORTS=80,8082` adds plain HTTP ports to the server's own, and `SOLI_TLS_PORT` takes several HTTPS ports: `8443,9443`. A server whose own port is HTTPS can so keep a plain one. The application, its workers and its sessions are the same behind all of them. [Several ports](https://soli.solisoft.net/docs/getting-started/configuration#several-ports)
 
 ### Performance
 
 - **With `SOLI_WORKER_IO=1`, a WebSocket stays with the worker that accepted it.** Its messages were read by one group of threads and handled by another, so this mode was several times slower than the default one on WebSockets. On an echo with 4,096 connections, 16 workers and `SOLI_WS_WORKERS=0`, where any worker runs the messages, it goes from 347,000 to 2.1 million messages a second, 25 % more than without the setting. With 4 more workers reserved for realtime events, from 453,000 to 1.4 million, 4 % less than without it. LiveViews are not concerned. [Workers that read their connections](https://soli.solisoft.net/docs/getting-started/configuration#workers-that-read-their-connections)
+- **With `SOLI_WORKER_IO=1`, a busy server answers in turn.** A worker kept 64 requests for itself, gave the others to a shared queue and served both by halves. With hundreds of connections for each worker, the requests of the shared queue waited several times longer than its own. It now keeps 1,024. On a compressed JSON page with 4,096 connections and 16 workers, the slowest 1 % takes 27 ms instead of 134, for as many requests a second; without the setting it takes 55. [Workers that read their connections](https://soli.solisoft.net/docs/getting-started/configuration#workers-that-read-their-connections)
+- **Requests that `sleep()` no longer wait for one thread.** A single thread of the server woke every request that slept, for all the workers. Each worker now keeps the time of its own. On an action that sleeps for 10 ms, a server answers 19 % more requests with 16 workers and 8,192 connections, and 34 % more with 64 workers and 32,000 connections. [Coroutines](https://soli.solisoft.net/docs/getting-started/configuration#worker-concurrency)
+- **Messages that wait for a WebSocket leave together.** Each one had a system call of its own. They now share one, up to 64 at a time, and a message alone still leaves at once. When clients send 16 messages at a time, an echo goes from 3.2 to 5.2 million messages a second with 16 workers. LiveViews gain it too. [Performance](https://soli.solisoft.net/docs/core-concepts/websockets#performance)
 
 ### Fixes
 
