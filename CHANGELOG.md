@@ -2,7 +2,11 @@
 
 ## [Unreleased]
 
-A compiled Zeus function takes the answer of a request directly.
+With `SOLI_WORKER_IO=1`, WebSockets are no longer several times slower than without it. A compiled Zeus function takes the answer of a request directly.
+
+### Performance
+
+- **With `SOLI_WORKER_IO=1`, a WebSocket stays with the worker that accepted it.** Its messages were read by one group of threads and handled by another, so this mode was several times slower than the default one on WebSockets. On an echo with 4,096 connections, 16 workers and `SOLI_WS_WORKERS=0`, where any worker runs the messages, it goes from 347,000 to 2.1 million messages a second, 25 % more than without the setting. With 4 more workers reserved for realtime events, from 453,000 to 1.4 million, 4 % less than without it. LiveViews are not concerned. [Workers that read their connections](https://soli.solisoft.net/docs/getting-started/configuration#workers-that-read-their-connections)
 
 ### Fixes
 

@@ -6,10 +6,13 @@
 
 use crossbeam_channel as channel;
 use std::sync::atomic::AtomicU64;
+use std::sync::Arc;
 
 use std::time::Duration;
 
 use super::worker_io::Lanes;
+use super::ws_mailbox::Turns;
+use super::{WebSocketEventData, WsMailbox};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
@@ -99,10 +102,15 @@ impl WorkerQueues {
         }
     }
 
-    /// `count` workers read connections of their own. See `worker_io`.
+    /// `count` workers read connections of their own. They run the events of
+    /// `sockets` too, when there are some for them. See `worker_io`.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn with_lanes(mut self, count: usize) -> Self {
-        self.lanes = Lanes::start(count, &self.receiver);
+    pub(super) fn with_lanes(
+        mut self,
+        count: usize,
+        sockets: Option<&channel::Receiver<Arc<WsMailbox>>>,
+    ) -> Self {
+        self.lanes = Lanes::start(count, &self.receiver, sockets);
         self
     }
 
@@ -116,6 +124,15 @@ impl WorkerQueues {
         WorkerSender {
             sender: self.sender.clone(),
             timeout,
+            lanes: self.lanes.clone(),
+        }
+    }
+
+    /// Where the WebSockets wait for a worker: `shared`, or the worker that
+    /// reads them.
+    pub(super) fn ws_turns(&self, shared: channel::Sender<Arc<WsMailbox>>) -> WsTurns {
+        WsTurns {
+            shared,
             lanes: self.lanes.clone(),
         }
     }
@@ -158,6 +175,27 @@ impl WorkerSender {
     ) -> Result<(), channel::TrySendError<QueuedRequest>> {
         self.sender.try_send(data)?;
         self.lanes.wake_one();
+        Ok(())
+    }
+}
+
+/// Where a WebSocket with events waits for a worker.
+#[derive(Clone)]
+pub(crate) struct WsTurns {
+    shared: channel::Sender<Arc<WsMailbox>>,
+    lanes: Lanes,
+}
+
+impl Turns<WebSocketEventData> for WsTurns {
+    fn try_send(
+        &self,
+        socket: Arc<WsMailbox>,
+    ) -> Result<(), channel::TrySendError<Arc<WsMailbox>>> {
+        let Some(socket) = self.lanes.keep_socket(socket) else {
+            return Ok(());
+        };
+        self.shared.try_send(socket)?;
+        self.lanes.wake_one_for_sockets();
         Ok(())
     }
 }

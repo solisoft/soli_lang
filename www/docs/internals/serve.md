@@ -365,13 +365,27 @@ workers' queue, and is woken for the answer. In this mode a worker owns a
 
 Nothing may block inside a lane: `block_in_place` panics on a current-thread
 runtime, and the watchdog cannot tell a worker that polls from one that is
-stuck in a poll. So `answered_elsewhere` hands the sockets and every path under
+stuck in a poll. So `answered_elsewhere` hands the upgrades and every path under
 `/_` to the server's common runtime, and a body of 32 KB or more is compressed
 on a blocking thread (`pipeline::takes_long`).
 
-WebSocket, LiveView and EUI events need a worker that waits for their queues,
-which a lane's worker does not: this mode adds realtime workers instead of
-taking them from the pool.
+LiveView and EUI events need a worker that waits for their queues, which a
+lane's worker does not: this mode adds realtime workers instead of taking them
+from the pool.
+
+An application's WebSocket goes back to its lane once upgraded (`Home`): the
+network wakes the runtime that accepted the connection, so its tasks anywhere
+else cost a wake-up per message. When no worker is reserved for realtime events:
+
+- **`WsTurns::try_send`** leaves a socket that has events to its lane's worker
+  (`Lanes::keep_socket`). It goes to the queue all workers share when it would
+  wait for more than about 50 µs while another worker sleeps, judging by how long
+  the last ones took, and when the stand-in has the lane.
+- **`Outbox::send`** leaves a message to the lane when the worker that sends it
+  is the one that polls the socket (`Mover::Worker`), for the same reason as
+  `answer`. The messages sent meanwhile go behind it. A handler that sends 128 of
+  them at once has its lane lent right away: its client may read faster than the
+  watchdog looks.
 
 ## File mode
 

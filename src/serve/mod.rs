@@ -486,7 +486,7 @@ pub struct UploadedFile {
 // Import worker pool structures
 use coroutine::Room;
 use tenant::TenantCell;
-use worker_pool::{HotReloadVersions, WorkerQueues, WorkerSender};
+use worker_pool::{HotReloadVersions, WorkerQueues, WorkerSender, WsTurns};
 
 /// Request data sent to interpreter thread
 pub(crate) struct RequestData {
@@ -1439,6 +1439,15 @@ fn run_hyper_server_worker_pool(
     // than an Arc threaded through here: the readiness probe is answered deep
     // inside `handle_hyper_request`, far from this scope.
 
+    // How many workers are for HTTP, and how many for realtime events only. See
+    // where the pool is started. An explicit `SOLI_WS_WORKERS` is always
+    // honored, at any pool size.
+    let explicit_rt_workers = crate::platform::env::var("SOLI_WS_WORKERS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok());
+    let (num_http_workers, num_rt_workers) =
+        server_constants::realtime_worker_split(num_workers, explicit_rt_workers);
+
     // Single shared queue drained by all workers: any free worker pulls the
     // next request, so a request is never stranded behind a busy worker.
     let own_connections = worker_io::wanted(
@@ -1447,12 +1456,13 @@ fn run_hyper_server_worker_pool(
             || crate::interpreter::builtins::test_server::is_test_runner_process(),
     );
     let worker_queues = Arc::new(
-        WorkerQueues::new(num_workers, capacity_per_worker).with_lanes(if own_connections {
-            num_workers
-        } else {
-            0
-        }),
+        WorkerQueues::new(num_workers, capacity_per_worker).with_lanes(
+            if own_connections { num_workers } else { 0 },
+            // Without workers of their own, the sockets are for all of them.
+            (num_rt_workers == 0).then_some(&ws_turn_rx),
+        ),
     );
+    let ws_turns = worker_queues.ws_turns(ws_turn_tx);
 
     // Channel to pass actual bound port from tokio thread to main thread
     let (bound_port_tx, bound_port_rx) = std::sync::mpsc::channel::<u16>();
@@ -1542,7 +1552,7 @@ fn run_hyper_server_worker_pool(
             // bump rather than a path copy.
             public_dir: Arc::new(public_dir.clone()),
             asset_cache,
-            ws_turn_tx: ws_turn_tx.clone(),
+            ws_turns: ws_turns.clone(),
             lv_event_tx: lv_event_tx.clone(),
             dev_mode,
         },
@@ -1838,14 +1848,10 @@ fn run_hyper_server_worker_pool(
     // (`MIN_WORKERS_FOR_REALTIME_SPLIT`). Defaulting it on at every size made
     // `--workers 2` behave exactly like `--workers 1` — one HTTP worker either
     // way — which silently halved throughput for anyone running a small pool.
-    // An explicit `SOLI_WS_WORKERS` is always honored, at any pool size.
-    let explicit_rt_workers = crate::platform::env::var("SOLI_WS_WORKERS")
-        .ok()
-        .and_then(|v| v.parse::<usize>().ok());
-    let (num_http_workers, num_rt_workers) =
-        server_constants::realtime_worker_split(num_workers, explicit_rt_workers);
-    // A worker that reads its own connections waits on them alone: the realtime
-    // events get workers of their own, on top of the others.
+    //
+    // A worker that reads its own connections waits on them alone. It runs the
+    // events of its WebSockets when they have no worker of their own, but the
+    // LiveView events always need one: it comes on top of the others.
     let (num_workers, num_http_workers, num_rt_workers) = if own_connections {
         let realtime = explicit_rt_workers.unwrap_or(num_workers / 4).max(1);
         (num_workers + realtime, num_workers, realtime)
@@ -1853,7 +1859,7 @@ fn run_hyper_server_worker_pool(
         (num_workers, num_http_workers, num_rt_workers)
     };
     let sender = worker_queues.get_sender(None);
-    if let Err(e) = worker_queues.lanes().watch(&sender) {
+    if let Err(e) = worker_queues.lanes().watch(&sender, &ws_turns) {
         eprintln!("[serve] no thread stands in for a busy worker: {e}");
     }
     let split_realtime = num_rt_workers > 0;
@@ -1992,7 +1998,7 @@ fn run_hyper_server_worker_pool(
         let models_dir = models_dir.clone();
         let middleware_dir = middleware_dir.clone();
         let helpers_dir = helpers_dir.clone();
-        let ws_turns = (ws_turn_tx.clone(), ws_turn_rx.clone());
+        let ws_turns = (ws_turns.clone(), ws_turn_rx.clone());
         let lv_event_rx = lv_event_rx.clone();
         let ws_registry = ws_registry.clone();
         let reload_tx = reload_tx.clone();
@@ -2144,10 +2150,7 @@ fn worker_loop(
     middleware_dir: PathBuf,
     helpers_dir: PathBuf,
     // The sockets waiting for a worker, and the way back to the end of them.
-    (ws_turn_tx, ws_turn_rx): (
-        channel::Sender<Arc<WsMailbox>>,
-        channel::Receiver<Arc<WsMailbox>>,
-    ),
+    (ws_turns, ws_turn_rx): (WsTurns, channel::Receiver<Arc<WsMailbox>>),
     lv_event_rx: channel::Receiver<LiveViewEventData>,
     // This worker's own LiveView queue (see `PINNED_LV_TX`); `None` on an
     // HTTP-only worker.
@@ -2543,7 +2546,7 @@ fn worker_loop(
                 match rx.try_recv() {
                     Ok(mailbox) => {
                         // At least one, so that this loop ends.
-                        handled += 1.max(mailbox.run(&ws_turn_tx, |data| {
+                        handled += 1.max(mailbox.run(&ws_turns, |data| {
                             handle_websocket_event_caught(interpreter, data, &runtime_handle);
                         }));
                     }
@@ -2629,11 +2632,23 @@ fn worker_loop(
                 _ => None,
             };
             match lane.wait(room == Room::Yes, ready.as_ref(), idle) {
-                worker_io::Work::Requests => {
+                worker_io::Work::Jobs => {
                     let mut batch = worker_io::Batch::of(lane);
-                    while scheduler.as_ref().is_none_or(|s| s.room() == Room::Yes) {
-                        let Some(data) = batch.next() else {
-                            break;
+                    loop {
+                        let has_room = scheduler.as_ref().is_none_or(|s| s.room() == Room::Yes);
+                        let data = match batch.next(has_room) {
+                            Some(worker_io::Job::Request(data)) => data,
+                            Some(worker_io::Job::Socket(mailbox)) => {
+                                mailbox.run(&ws_turns, |data| {
+                                    handle_websocket_event_caught(
+                                        interpreter,
+                                        data,
+                                        &runtime_handle,
+                                    );
+                                });
+                                continue;
+                            }
+                            None => break,
                         };
                         large_body_seen |= data.has_large_body();
                         match scheduler.as_mut() {
@@ -2735,7 +2750,7 @@ fn worker_loop(
                 } else if Some(idx) == ws_idx {
                     if let Some(ref rx) = ws_turn_rx_inner {
                         if let Ok(mailbox) = oper.recv(rx) {
-                            mailbox.run(&ws_turn_tx, |data| {
+                            mailbox.run(&ws_turns, |data| {
                                 handle_websocket_event_caught(interpreter, data, &runtime_handle);
                             });
                         }
@@ -2870,7 +2885,7 @@ struct TenantRuntime {
     reload_tx: Option<broadcast::Sender<()>>,
     public_dir: Arc<PathBuf>,
     asset_cache: asset_cache::AssetCache,
-    ws_turn_tx: channel::Sender<Arc<WsMailbox>>,
+    ws_turns: WsTurns,
     lv_event_tx: channel::Sender<LiveViewEventData>,
     dev_mode: bool,
 }
@@ -2898,7 +2913,7 @@ async fn handle_hyper_request(
         reload_tx,
         public_dir,
         asset_cache,
-        ws_turn_tx,
+        ws_turns,
         lv_event_tx,
         dev_mode,
     } = runtime;
@@ -3008,7 +3023,7 @@ async fn handle_hyper_request(
             raw_query.as_deref(),
             peer_addr,
             reload_tx.as_ref(),
-            ws_turn_tx,
+            ws_turns,
             lv_event_tx,
         ))
         .await;

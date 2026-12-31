@@ -17,6 +17,8 @@ use uuid::Uuid;
 
 use crate::interpreter::value::{stringify_to_string, HashKey, HashPairs, Value};
 
+use super::worker_io::HomeId;
+
 /// Convert a handler-action payload to a wire string.
 /// `Value::String` passes through; anything else is JSON-encoded so handlers
 /// can return `{"broadcast": {...}}` without manually serializing.
@@ -106,10 +108,25 @@ const BACKLOG_BYTES: usize = 8 * 1024 * 1024;
 struct Backlog {
     waiting: std::collections::VecDeque<Message>,
     bytes: usize,
-    /// A task is moving `waiting` into the queue. While it does, every message
-    /// goes through `waiting`: one sent straight to the queue would overtake.
-    draining: bool,
+    mover: Mover,
 }
+
+/// Who moves `waiting` into the queue. As long as somebody does, every message
+/// goes through `waiting`: one sent straight to the queue would overtake.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Mover {
+    #[default]
+    Nobody,
+    /// The worker that runs a handler, once it polls its connections again: the
+    /// writer task is one of them. See `worker_io`.
+    Worker,
+    /// A task, as the client makes room.
+    Task,
+}
+
+/// How many messages wait for the worker before the thread that stands in for a
+/// slow one is asked to send them.
+const BURST: usize = 128;
 
 /// The way out to one client. Sending never waits for it.
 ///
@@ -124,14 +141,17 @@ pub struct Outbox {
     sender: WsSender,
     backlog: Arc<std::sync::Mutex<Backlog>>,
     cut: Arc<tokio::sync::Notify>,
+    home: HomeId,
 }
 
 impl Outbox {
+    /// Called on the runtime of the writer task.
     fn new(sender: WsSender) -> Self {
         Self {
             sender,
             backlog: Arc::default(),
             cut: Arc::new(tokio::sync::Notify::new()),
+            home: HomeId::here(),
         }
     }
 
@@ -144,7 +164,10 @@ impl Outbox {
     pub(super) fn send(&self, message: Message) {
         use tokio::sync::mpsc::error::TrySendError;
         let mut backlog = self.backlog();
-        let message = if backlog.draining {
+        if backlog.mover == Mover::Nobody && self.home.flushes(self) {
+            backlog.mover = Mover::Worker;
+        }
+        let message = if backlog.mover != Mover::Nobody {
             message
         } else {
             match self.sender.try_send(Ok(message)) {
@@ -165,10 +188,43 @@ impl Outbox {
         }
         backlog.bytes = bytes;
         backlog.waiting.push_back(message);
-        if !backlog.draining {
-            backlog.draining = true;
-            tokio::spawn(self.clone().drain());
+        match backlog.mover {
+            Mover::Nobody => {
+                backlog.mover = Mover::Task;
+                tokio::spawn(self.clone().drain());
+            }
+            Mover::Worker if backlog.waiting.len() == BURST => self.home.flush_soon(),
+            Mover::Worker | Mover::Task => {}
         }
+    }
+
+    /// What was left to the worker goes into the queue. Runs in a tokio
+    /// runtime, as [`Outbox::send`] does.
+    pub(super) fn flush(&self) {
+        self.flush_locked(&mut self.backlog());
+    }
+
+    fn flush_locked(&self, backlog: &mut Backlog) {
+        use tokio::sync::mpsc::error::TrySendError;
+        if backlog.mover != Mover::Worker {
+            return;
+        }
+        while let Some(message) = backlog.waiting.pop_front() {
+            let size = message.len();
+            match self.sender.try_send(Ok(message)) {
+                // Taken, or the connection is closed.
+                Ok(()) | Err(TrySendError::Closed(_) | TrySendError::Full(Err(_))) => {
+                    backlog.bytes = backlog.bytes.saturating_sub(size);
+                }
+                Err(TrySendError::Full(Ok(message))) => {
+                    backlog.waiting.push_front(message);
+                    backlog.mover = Mover::Task;
+                    tokio::spawn(self.clone().drain());
+                    return;
+                }
+            }
+        }
+        backlog.mover = Mover::Nobody;
     }
 
     /// Move the backlog into the queue as room comes, until it is empty, the
@@ -185,7 +241,7 @@ impl Outbox {
                         message
                     }
                     None => {
-                        backlog.draining = false;
+                        backlog.mover = Mover::Nobody;
                         return;
                     }
                 }
@@ -199,8 +255,8 @@ impl Outbox {
                 }
             }
         }
-        // The connection is over: `draining` stays set, so that nothing sent
-        // to it from here on starts another wait.
+        // The connection is over: `mover` stays set, so that nothing sent to it
+        // from here on starts another wait.
         let mut backlog = self.backlog();
         backlog.waiting.clear();
         backlog.bytes = 0;
@@ -209,8 +265,9 @@ impl Outbox {
     /// Send `message` if there is room for it now. False when there is not,
     /// and the message is dropped.
     fn offer(&self, message: Message) -> bool {
-        let backlog = self.backlog();
-        !backlog.draining
+        let mut backlog = self.backlog();
+        self.flush_locked(&mut backlog);
+        backlog.mover == Mover::Nobody
             && !matches!(
                 self.sender.try_send(Ok(message)),
                 Err(tokio::sync::mpsc::error::TrySendError::Full(_))
@@ -218,7 +275,9 @@ impl Outbox {
     }
 
     fn has_room(&self) -> bool {
-        !self.backlog().draining && self.sender.capacity() > 0
+        let mut backlog = self.backlog();
+        self.flush_locked(&mut backlog);
+        backlog.mover == Mover::Nobody && self.sender.capacity() > 0
     }
 
     /// Returns once this client has been given up as not reading. The task
@@ -2281,6 +2340,38 @@ mod tests {
 
     fn text(message: Option<Result<Message, tungstenite::Error>>) -> Option<String> {
         message?.ok()?.into_text().ok().map(|t| t.to_string())
+    }
+
+    /// What a worker left for later goes before what is sent meanwhile, and
+    /// what does not fit then waits as any other message.
+    #[tokio::test]
+    async fn messages_left_to_the_worker_keep_their_place() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let (sender, mut queue) = tokio::sync::mpsc::channel(4);
+        let outbox = Outbox::new(Arc::new(sender));
+        outbox.backlog().mover = Mover::Worker;
+        outbox.send(Message::text("0"));
+        outbox.send(Message::text("1"));
+        assert!(
+            queue.try_recv().is_err(),
+            "the worker has not sent them yet"
+        );
+        assert!(outbox.offer(Message::text("2")), "there is room for it");
+
+        outbox.backlog().mover = Mover::Worker;
+        for n in 3..10 {
+            outbox.send(Message::text(n.to_string()));
+        }
+        assert!(!outbox.has_room());
+        for n in 0..10 {
+            let message = queue.recv().await;
+            assert_eq!(message.transpose()?, Some(Message::text(n.to_string())));
+        }
+        while !outbox.has_room() {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(outbox.backlog().bytes, 0);
+        Ok(())
     }
 
     /// No kind of broadcast waits for a client that does not read, and that

@@ -36,6 +36,7 @@ use crate::live::socket::{
 };
 
 use super::tenant::TenantCell;
+use super::worker_pool::WsTurns;
 use super::{
     box_full, full, header_str, server_constants, LiveViewEventData, ResponseBody,
     WebSocketConnection, WebSocketContext, WebSocketEventData, WebSocketRegistry, WsMailbox,
@@ -54,7 +55,7 @@ pub(super) async fn handle(
     #[cfg_attr(not(feature = "eui"), allow(unused_variables))] raw_query: Option<&str>,
     peer_addr: SocketAddr,
     reload_tx: Option<&broadcast::Sender<()>>,
-    ws_turn_tx: &channel::Sender<Arc<WsMailbox>>,
+    ws_turns: &WsTurns,
     lv_event_tx: &channel::Sender<LiveViewEventData>,
 ) -> Result<Response<ResponseBody>, hyper::Error> {
     // Handle live reload WebSocket endpoint
@@ -230,7 +231,7 @@ pub(super) async fn handle(
             ws_registry,
             path.to_string(),
             path_params,
-            ws_turn_tx.clone(),
+            ws_turns.clone(),
             peer_addr.ip(),
         )
         .await
@@ -496,7 +497,7 @@ async fn handle_websocket_upgrade(
     ws_registry: Arc<WebSocketRegistry>,
     path: String,
     path_params: HashMap<String, String>,
-    ws_turn_tx: channel::Sender<Arc<WsMailbox>>,
+    ws_turns: WsTurns,
     peer: std::net::IpAddr,
 ) -> Result<Response<ResponseBody>, hyper::Error> {
     // Check if this is a valid WebSocket upgrade request
@@ -554,11 +555,13 @@ async fn handle_websocket_upgrade(
             .insert(hyper::header::SEC_WEBSOCKET_PROTOCOL, protocol);
     }
 
-    // Spawn a task to handle the WebSocket connection
+    // Spawn a task to handle the WebSocket connection, on the runtime that
+    // hears from the network when a message is there.
     let ws_registry = ws_registry.clone();
-    let ws_turn_tx = ws_turn_tx.clone();
     let path = path.clone();
 
+    let home = super::worker_io::Home::of(&req);
+    let _spawns_there = home.enter();
     super::tenant::spawn(async move {
         // Held for the life of the connection; dropping it frees the slot on
         // every exit path below, handshake failure included.
@@ -598,7 +601,7 @@ async fn handle_websocket_upgrade(
             context: ws_context.clone(),
             outbox: outbox.clone(),
         };
-        if !post_event(&mailbox, &ws_turn_tx, connect_event, None).await {
+        if !post_event(&mailbox, &ws_turns, connect_event, None).await {
             eprintln!("[WS] realtime queue saturated, dropping connection {connection_id}");
             ws_registry.unregister(&connection_id).await;
             return;
@@ -666,7 +669,7 @@ async fn handle_websocket_upgrade(
                             context: ws_context.clone(),
                             outbox: outbox.clone(),
                         };
-                        if !post_event(&mailbox, &ws_turn_tx, msg_event, Some(size)).await {
+                        if !post_event(&mailbox, &ws_turns, msg_event, Some(size)).await {
                             eprintln!(
                                 "[WS] realtime queue saturated, closing connection {connection_id}"
                             );
@@ -690,7 +693,7 @@ async fn handle_websocket_upgrade(
             context: ws_context.clone(),
             outbox: outbox.clone(),
         };
-        post_event(&mailbox, &ws_turn_tx, disconnect_event, None).await;
+        post_event(&mailbox, &ws_turns, disconnect_event, None).await;
 
         ws_registry.unregister(&connection_id).await;
         write_task.abort();
@@ -794,7 +797,7 @@ async fn enqueue_event<T>(tx: &channel::Sender<T>, event: T) -> bool {
 #[allow(clippy::result_large_err)] // what did not fit comes back whole
 async fn post_event(
     mailbox: &Arc<WsMailbox>,
-    turns: &channel::Sender<Arc<WsMailbox>>,
+    turns: &WsTurns,
     event: WebSocketEventData,
     size: Option<usize>,
 ) -> bool {
@@ -805,8 +808,8 @@ async fn enqueue_with<T>(
     event: T,
     mut try_send: impl FnMut(T) -> Result<(), channel::TrySendError<T>>,
 ) -> bool {
-    let deadline = tokio::time::Instant::now()
-        + Duration::from_secs(server_constants::ws_enqueue_timeout_secs());
+    // Counted from the first refusal: most events find room at once.
+    let mut deadline = None;
     let mut pending = Some(event);
     loop {
         let Some(data) = pending.take() else {
@@ -815,7 +818,11 @@ async fn enqueue_with<T>(
         match try_send(data) {
             Ok(()) => return true,
             Err(crossbeam_channel::TrySendError::Full(returned)) => {
-                if tokio::time::Instant::now() >= deadline {
+                let now = tokio::time::Instant::now();
+                let deadline = *deadline.get_or_insert_with(|| {
+                    now + Duration::from_secs(server_constants::ws_enqueue_timeout_secs())
+                });
+                if now >= deadline {
                     return false;
                 }
                 pending = Some(returned);
