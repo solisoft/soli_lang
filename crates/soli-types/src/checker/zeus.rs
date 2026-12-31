@@ -49,15 +49,17 @@ fn type_of(written: &str) -> Type {
     }
 }
 
-/// What Soli gives for a parameter: numbers in an array, or in a `Floats`.
+/// What Soli gives for a parameter: numbers in an array, or in a `Floats`. The
+/// call waits for the answer of an `HTTP.get`, so its `Future` goes there too.
 fn param_of(written: &str) -> Type {
-    let array = type_of(written);
+    let value = type_of(written);
+    let awaited = Type::Future(Box::new(value.clone()));
     match written {
         "Float[]" | "Float32[]" => {
             let floats = Type::Class(ClassType::new("Floats".to_string()));
-            Type::union(vec![array, floats])
+            Type::union([value, floats, awaited])
         }
-        _ => array,
+        _ => Type::union([value, awaited]),
     }
 }
 

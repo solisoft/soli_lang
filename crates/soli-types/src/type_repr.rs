@@ -160,8 +160,10 @@ impl Type {
             (Type::Null, Type::Class(_)) | (Type::Null, Type::Interface(_)) => true,
             // Int can be assigned to Float (widening)
             (Type::Int, Type::Float) => true,
-            // Array covariance
-            (Type::Array(a), Type::Array(b)) => a.is_assignable_to(b),
+            // Array covariance, and the same for what a `Future` answers
+            (Type::Array(a), Type::Array(b)) | (Type::Future(a), Type::Future(b)) => {
+                a.is_assignable_to(b)
+            }
             // Hash covariance
             (
                 Type::Hash {

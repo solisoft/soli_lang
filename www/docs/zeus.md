@@ -111,6 +111,15 @@ An array that a function returns is a new one, even when it returns one of its a
 
 A wrong argument raises an error that names it: ``Stats.summary: `xs[1]` must be a Float, got string``.
 
+In a script, `HTTP.get` gives a `Future` and goes on while the request runs. Give it to a function as it is: the call waits for the answer, and raises the error of the request if it failed.
+
+```soli
+page = HTTP.get("https://example.com/")
+print(TextTools.count_lines(page))
+```
+
+The items of an array are not awaited: write `await(item)` for a `Future` in one.
+
 ## Arrays are copied
 
 A Soli array holds values of any type and a Zeus array is a flat block of memory, so each call copies its arrays in. The ones that the function may change are copied back when it returns; the library says which.

@@ -10,6 +10,9 @@ use std::time::{Duration, Instant};
 
 use solilang::platform::test_skip;
 
+#[path = "fixtures/zeus/http.rs"]
+mod http;
+
 type Res<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 const ZEUS: &str = concat!(
@@ -100,6 +103,7 @@ fn soli(root: &Path, zeus: bool, args: &[&str]) -> Command {
         .env("ZEUS_LOG", root.join("zeus.log"))
         .env("XDG_CACHE_HOME", root.join("cache"))
         .env("SOLI_BUNDLE_KEY", "a key for this test")
+        .env("SOLI_HTTP_ALLOW_HOSTS", "127.0.0.1")
         .env("SOLI_DB_ADAPTER", "sqlite")
         .env(
             "DATABASE_URL",
@@ -309,6 +313,65 @@ fn production_takes_the_blocks_that_were_built() -> Res {
     Ok(())
 }
 
+/// A script gets a `Future` from `HTTP.get`, and a request under `soli serve`
+/// the answer. A block takes both, and `soli check` lets them through.
+#[test]
+fn a_block_takes_the_answer_of_a_request() -> Res {
+    if no_compiler() {
+        return Ok(());
+    }
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    app(root)?;
+    let site = http::serve(&[("/text", "zeus")])?;
+    let demo =
+        "Demo = @zeus{\n  # answer 7\n  def shout(text: String) -> String\n    text\n  end\n}\n";
+    let script = format!(
+        "{demo}page = HTTP.get(\"{site}/text\")\nprint(Demo.shout(page))\nprint(Demo.shout(HTTP.get(\"{site}/gone\")))\n"
+    );
+    write(root, "app/page.sl", &script)?;
+    let output = said(&soli(root, true, &["page.sl"]).output()?);
+    assert!(output.starts_with("ZEUS\n"), "{output}");
+    assert!(output.contains("HTTP 500 error: broken at"), "{output}");
+    assert!(!output.contains("Demo.shout:"), "{output}");
+
+    write(root, "app/app/services/demo.sl", demo)?;
+    let controller = r##"class NumbersController < Controller
+  # GET /up
+  def up
+    render_text("ok")
+  end
+
+  # GET /now
+  def now
+    render_text(Demo.shout(HTTP.get("SITE/text")))
+  end
+
+  # GET /view
+  def view
+    command = Demo.shout(System.run(["echo", "hi"])) rescue "refused"
+    request = Demo.shout(HTTP.get("SITE/gone")) rescue "failed"
+    render_text("#{command} #{request}")
+  end
+end
+"##;
+    write(
+        root,
+        "app/app/controllers/numbers_controller.sl",
+        &controller.replace("SITE", &site),
+    )?;
+    let output = soli(root, true, &["check", "app"]).output()?;
+    assert!(
+        said(&output).contains("No type errors."),
+        "{}",
+        said(&output)
+    );
+    let server = serve(root, true, ".", true)?;
+    assert_eq!(get(&server, "/now")?, (200, "ZEUS".to_string()));
+    assert_eq!(get(&server, "/view")?, (200, "refused failed".to_string()));
+    Ok(())
+}
+
 #[test]
 fn a_bundle_takes_the_libraries_along() -> Res {
     if no_compiler() {
@@ -367,11 +430,20 @@ fn soli_check_knows_the_functions_of_a_block() -> Res {
     assert_eq!(check(true, good)?, "No type errors. Checked 2 file(s).\n");
     let floats = "def total(n: Int)\n  xs = Floats.new(n)\n  xs[0] = 1\n  xs[-1] += 2.5\n  let first: Float = xs[0]\n  for x in xs\n    first += x\n  end\n  Codec.size(\"a\", xs) + Codec.size(\"a\", xs.fill(2).to_array) + xs.length\nend\n";
     assert_eq!(check(true, floats)?, "No type errors. Checked 2 file(s).\n");
+    let futures = "def total(url: String)\n  page = HTTP.get(url)\n  Codec.size(page, HTTP.get_json(url)) + Codec.size(HTTP.head(url), [1])\nend\n";
+    assert_eq!(
+        check(true, futures)?,
+        "No type errors. Checked 2 file(s).\n"
+    );
     for (body, wanted) in [
         ("def f\n  Codec.size(Floats.new(1), [])\nend\n", "String"),
         ("def f\n  Floats.new(\"5\")\nend\n", "Int"),
         ("def f\n  Floats.new(5)[\"a\"]\nend\n", "Int"),
         ("def f\n  Codec.size(1, [])\nend\n", "String"),
+        (
+            "def f\n  Codec.size(\"a\", HTTP.head(\"b\"))\nend\n",
+            "Future<String>",
+        ),
         ("def f\n  Codec.size(\"a\", [\"b\"])\nend\n", "Float"),
         ("def f\n  Codec.sise(\"a\", [])\nend\n", "size"),
         ("def f\n  Codec._own\nend\n", "_own"),

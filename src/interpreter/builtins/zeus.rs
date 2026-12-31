@@ -555,7 +555,16 @@ mod host {
                 title,
                 Some(f.params.len()),
                 f.params.is_empty(),
-                move |args| invoke(library, f, args).map_err(|e| format!("{label}: {e}")),
+                move |args| {
+                    let settled;
+                    let args = if args.iter().any(Value::is_future) {
+                        settled = awaited(args)?;
+                        &settled
+                    } else {
+                        args
+                    };
+                    invoke(library, f, args).map_err(|e| format!("{label}: {e}"))
+                },
             );
             (f.name.clone(), Rc::new(native))
         });
@@ -567,6 +576,15 @@ mod host {
     }
 
     // ---- a call ------------------------------------------------------------
+
+    /// The arguments, once the requests and commands among them (`HTTP.get`,
+    /// `System.run`) have answered. One that failed raises its own error. The
+    /// array that a `Future` holds is the one its variable shows, so what the
+    /// function writes is seen there.
+    #[cold]
+    fn awaited(args: &[Value]) -> Result<Vec<Value>, String> {
+        args.iter().map(|arg| arg.clone().resolve()).collect()
+    }
 
     enum Buffer<'a> {
         Int(Vec<i64>),
