@@ -18,7 +18,11 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-400 text-sm leading-relaxed mb-8">No unreleased changes.</p>
+        <p class="text-gray-300 leading-relaxed mb-6">A compiled Zeus function takes the answer of a request directly.</p>
+        <h3 id="unreleased-fixes" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Fixes</h3>
+        <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white">A Zeus function waits for a <code>Future</code> it is given.</strong> In a script, <code>words.longest_line(HTTP.get(url))</code> failed with &ldquo;<code>text</code> must be a String, got Future&rdquo;, and <code>soli check</code> refused the same call to a <code>@zeus</code> block. The call now waits for the answer, for every type of parameter, and raises the error of the request if it failed. An array that the function changes is changed in the variable too. <a class="text-cyan-400" href="/docs/language/zeus#what-crosses">What crosses</a></li>
+        </ul>
     </section>
 
     <section id="v3-12-0" class="mb-16 scroll-mt-24">

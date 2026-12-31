@@ -8,6 +8,9 @@ use std::process::Command;
 
 use solilang::platform::test_skip;
 
+#[path = "fixtures/zeus/http.rs"]
+mod http;
+
 type Res = Result<(), Box<dyn std::error::Error>>;
 
 /// Compiles the fixture into `native/` of a folder. `None` without a compiler.
@@ -41,6 +44,7 @@ fn run(dir: &Path, script: &str) -> std::io::Result<(String, String)> {
     let out = Command::new(env!("CARGO_BIN_EXE_soli"))
         .arg(&file)
         .current_dir(dir)
+        .env("SOLI_HTTP_ALLOW_HOSTS", "127.0.0.1")
         .output()?;
     let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
     Ok((text(&out.stdout), text(&out.stderr)))
@@ -275,6 +279,110 @@ fn a_wrong_argument_is_named() -> Res {
         assert_eq!(out, "", "{call}");
         assert!(err.contains(wanted), "{call}: {err}");
     }
+    Ok(())
+}
+
+/// `HTTP.get` gives a script a `Future`. A function gets the answer, whatever
+/// its parameter is, and an array that it writes to is the one of the variable.
+#[test]
+fn a_future_is_awaited() -> Res {
+    let dir = tempfile::tempdir()?;
+    if !library(dir.path(), "demo", &[])? {
+        return Ok(());
+    }
+    let site = http::serve(&[
+        ("/text", "zeus"),
+        (
+            "/long",
+            "a text that is too long to be held in the value itself",
+        ),
+        ("/three", "3"),
+        ("/half", "0.5"),
+        ("/true", "true"),
+        ("/ints", "[1, 2, 255]"),
+        ("/flags", "[true, false]"),
+    ])?;
+    let (out, err) = run(
+        dir.path(),
+        &r##"
+demo = Zeus.load("demo")
+def json(path)
+  HTTP.get_json("SITE" + path)
+end
+text = HTTP.get("SITE/text")
+print(type(text), demo.shout(text), demo.shout(text), text.length)
+print(demo.shout(HTTP.get("SITE/long")))
+print(demo.total(HTTP.get("SITE/text")), demo.total(json("/ints")))
+print(demo.total(HTTP.get("SITE/text", {"response": "binary"})))
+print(demo.upto(json("/three")), demo.sum(json("/ints")))
+
+ints = json("/ints")
+demo.scale(ints, json("/three"))
+print(ints, ints.length)
+twice = json("/ints")
+print(demo.same(twice, twice), twice)
+flags = json("/flags")
+print(demo.negate(flags, json("/true")), flags)
+halves = json("/ints")
+print(demo.multiply(halves, json("/half")), halves)
+out = [0, 0, 0, 0, 0, 0, 0, 0]
+demo.nine(out, 1, 2, 3, 4, 5, 6, 7, json("/three"))
+print(out)
+"##
+        .replace("SITE", &site),
+    )?;
+    assert_eq!(err, "");
+    assert_eq!(
+        out,
+        "Future ZEUS ZEUS 4\nA TEXT THAT IS TOO LONG TO BE HELD IN THE VALUE ITSELF\n\
+         455 258\n455\n[0, 1, 2] 258\n[3, 6, 765] 3\n41 [41, 2, 255]\n\
+         true [false, true]\n0.5 [0.5, 1, 127.5]\n\
+         [1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 3.5]\n"
+    );
+    Ok(())
+}
+
+/// The error of the request, as `await` raises it. An answer of another type is
+/// a wrong argument, named by what it is.
+#[test]
+fn a_future_that_fails_says_why() -> Res {
+    let dir = tempfile::tempdir()?;
+    if !library(dir.path(), "demo", &[])? {
+        return Ok(());
+    }
+    let site = http::serve(&[("/ints", "[1, 2]")])?;
+    let (out, err) = run(
+        dir.path(),
+        &r##"
+demo = Zeus.load("demo")
+gone = HTTP.get("SITE/gone")
+for call in [
+  || await(gone),
+  || demo.shout(gone),
+  || demo.scale([1], gone),
+  || demo.sum(HTTP.get("SITE/gone")),
+  || demo.shout(HTTP.get_json("SITE/ints")),
+  || demo.shout(System.run(["echo", "hi"])),
+  || demo.sum([1, HTTP.get("SITE/ints")])
+]
+  try
+    print(call())
+  catch e
+    print(str(e).split(" at ")[0])
+  end
+end
+"##
+        .replace("SITE", &site),
+    )?;
+    assert_eq!(err, "");
+    assert_eq!(
+        out,
+        "HTTP 500 error: broken\nHTTP 500 error: broken\nHTTP 500 error: broken\n\
+         HTTP 500 error: broken\n\
+         Demo.shout: `text` must be a String, got array\n\
+         Demo.shout: `text` must be a String, got hash\n\
+         Demo.sum: `xs[1]` must be a Float, got Future\n"
+    );
     Ok(())
 }
 

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+A compiled Zeus function takes the answer of a request directly.
+
+### Fixes
+
+- **A Zeus function waits for a `Future` it is given.** In a script, `words.longest_line(HTTP.get(url))` failed with "`text` must be a String, got Future", and `soli check` refused the same call to a `@zeus` block. The call now waits for the answer, for every type of parameter, and raises the error of the request if it failed. An array that the function changes is changed in the variable too. [What crosses](https://soli.solisoft.net/docs/language/zeus#what-crosses)
+
 ## [3.12.0] - 2026-12-30
 
 A Soli file can hold functions written in Zeus, a compiled sibling of Soli for loops over large arrays, parsers and codecs, and an application can call the libraries that Zeus compiles. `Floats` gives them large arrays of numbers without a copy. Hashes written in the program are faster to create, which speeds up JSON answers. A build with the desktop window takes the fixes of two advisories in its D-Bus libraries.

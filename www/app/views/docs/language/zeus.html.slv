@@ -90,6 +90,10 @@ print(TextTools.count_lines("a\nb\n"))   # 2</code></pre>
             </tbody></table></div>
         <p class="text-gray-400 mb-4 leading-relaxed">An array that a function returns is a new one, even when it returns one of its arguments.</p>
         <p class="text-gray-400 mb-4 leading-relaxed">A wrong argument raises an error that names it: <code class="text-amber-400">Stats.summary: `xs[1]` must be a Float, got string</code>.</p>
+        <p class="text-gray-400 mb-4 leading-relaxed">In a script, <code class="text-amber-400">HTTP.get</code> gives a <code class="text-amber-400">Future</code> and goes on while the request runs. Give it to a function as it is: the call waits for the answer, and raises the error of the request if it failed.</p>
+        <pre class="mb-6"><code class="language-soli text-sm">page = HTTP.get("https://example.com/")
+print(TextTools.count_lines(page))</code></pre>
+        <p class="text-gray-400 mb-4 leading-relaxed">The items of an array are not awaited: write <code class="text-amber-400">await(item)</code> for a <code class="text-amber-400">Future</code> in one.</p>
     </section>
     <section>
         <h2 id="arrays-are-copied" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Arrays are copied</h2>
