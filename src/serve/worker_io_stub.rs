@@ -38,6 +38,10 @@ impl HomeId {
 pub(super) struct Lanes;
 
 impl Lanes {
+    pub(super) fn are_used(&self) -> bool {
+        false
+    }
+
     pub(super) fn keep(&self, data: RequestData) -> Option<RequestData> {
         Some(data)
     }

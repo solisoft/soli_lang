@@ -688,7 +688,8 @@ type Turn<'a> = Pin<Box<dyn Future<Output = Result<(), EarlyResponse>> + Send + 
 /// always is, and else what is left to wait for. No `async fn`: a request it
 /// passed through would be a part of the future of every request.
 pub(super) fn offer(request_tx: &WorkerSender, mut data: RequestData) -> Option<Turn<'_>> {
-    if crate::metrics::metrics_enabled() && data.path != "/up" {
+    let measured = crate::metrics::metrics_enabled() && data.path != "/up";
+    if measured || request_tx.lanes.are_used() {
         data.enqueued_at.get_or_insert_with(Instant::now);
     }
     if let Some(timeout) = request_tx.timeout {
@@ -736,13 +737,19 @@ async fn enqueue_within(
 /// Both the batch drain and the parked worker must release the slot even
 /// when the client timed out or disconnected before admission.
 pub(super) fn claim(queued: QueuedRequest) -> Option<RequestData> {
+    let data = take_over(queued)?;
+    record_wait(&data);
+    Some(data)
+}
+
+/// [`claim`] for a worker that may run others first: its wait is not over.
+pub(super) fn take_over(queued: QueuedRequest) -> Option<RequestData> {
     queue_slot_freed();
     if let Some((deadline, ack)) = queued.admission {
         if tokio::time::Instant::now() >= deadline || ack.send(()).is_err() {
             return None;
         }
     }
-    record_wait(&queued.data);
     Some(queued.data)
 }
 
@@ -1423,11 +1430,11 @@ mod read_body_tests {
 }
 
 #[cfg(test)]
-mod enqueue_tests {
+pub(super) mod enqueue_tests {
     use super::*;
     use crate::serve::worker_pool::WorkerQueues;
 
-    fn request_data() -> RequestData {
+    pub(in crate::serve) fn request_data() -> RequestData {
         let (response_tx, _rx) = oneshot::channel();
         RequestData {
             method: Cow::Borrowed("POST"),

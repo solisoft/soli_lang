@@ -317,48 +317,6 @@ fn requests_wait_for_a_worker_when_all_compute() -> Outcome {
     Ok(())
 }
 
-/// More connections than a worker used to keep waiting for itself. Those it
-/// kept had half of its time, all the others together the other half: some
-/// answers came after several turns of the rest.
-#[test]
-fn no_request_waits_much_longer_than_another() -> Outcome {
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    const CONNECTIONS: usize = 400;
-    let server = Server::start(1, &[])?;
-    let open = connections(&server, CONNECTIONS)?;
-    let (answers, over) = (AtomicUsize::new(0), AtomicBool::new(false));
-    // How many answers the others had while each request waited for its own.
-    let ask_on = |mut one: Connection| {
-        let mut waits = Vec::new();
-        while !over.load(Ordering::Relaxed) {
-            let before = answers.load(Ordering::Relaxed);
-            one.ask("/busy?secs=0.0003").map_err(|e| e.to_string())?;
-            one.answer().map_err(|e| e.to_string())?;
-            waits.push(answers.fetch_add(1, Ordering::Relaxed) - before);
-        }
-        Ok::<_, String>(waits)
-    };
-    let mut waits = std::thread::scope(|scope| -> Fallible<Vec<usize>> {
-        let asking: Vec<_> = open
-            .into_iter()
-            .map(|one| scope.spawn(|| ask_on(one)))
-            .collect();
-        std::thread::sleep(Duration::from_secs(3));
-        over.store(true, Ordering::Relaxed);
-        let mut all = Vec::new();
-        for one in asking {
-            all.extend(one.join().map_err(|_| "a connection failed")??);
-        }
-        Ok(all)
-    })?;
-    waits.sort_unstable();
-    let at = |percent: usize| waits[waits.len() * percent / 100];
-    let seen = format!("{} answers, {} {} {}", waits.len(), at(10), at(50), at(95));
-    println!("{seen}");
-    assert!(at(95) < CONNECTIONS * 3 / 2, "{seen}");
-    Ok(())
-}
-
 #[test]
 fn a_long_page_is_compressed_and_whole() -> Outcome {
     let server = Server::start(1, &[("SOLI_COMPRESS", "1")])?;

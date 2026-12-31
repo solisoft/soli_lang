@@ -49,13 +49,9 @@ use super::worker_pool::{QueuedRequest, WorkerSender, WsTurns};
 use super::ws_mailbox::Turns;
 use super::{lanes, pipeline, RequestData, WorkerResponse, WsMailbox};
 
-/// How many requests, and how many sockets, wait for the worker that read them.
-/// Those that come after go to the shared queue, which has a bound of its own.
-///
-/// More than a worker has connections, as a rule. The worker takes from its own
-/// queue and from the shared one in turn: with 64 here and 256 connections, the
-/// 64 had half of its time and the other 192 the other half, and the slowest
-/// answers took twice as long as when no worker reads its connections.
+/// How many requests, and how many sockets, wait for the worker that read them:
+/// more than it has connections, as a rule. Those that come after go to the
+/// shared queue, which has a bound of its own.
 const CAPACITY: usize = 1024;
 /// How long a worker runs actions before it looks at its connections again.
 const BATCH_TIME: Duration = Duration::from_micros(500);
@@ -89,6 +85,8 @@ pub(super) struct Lane {
     runtime: Runtime,
     /// Read by the worker's own thread, waiting for it.
     waiting: Mutex<VecDeque<RequestData>>,
+    /// The next request of the shared queue, when the worker has older ones.
+    aside: Mutex<Option<RequestData>>,
     /// Its WebSockets that have events for it.
     sockets: Mutex<VecDeque<Arc<WsMailbox>>>,
     /// How long one of them takes it, in nanoseconds: an average that follows
@@ -171,6 +169,7 @@ impl Lane {
                 .enable_all()
                 .build()?,
             waiting: Mutex::default(),
+            aside: Mutex::default(),
             sockets: Mutex::default(),
             socket_time: AtomicU64::new(0),
             answers: Mutex::default(),
@@ -189,6 +188,44 @@ impl Lane {
 
     fn waiting(&self) -> MutexGuard<'_, VecDeque<RequestData>> {
         self.waiting.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn aside(&self) -> MutexGuard<'_, Option<RequestData>> {
+        self.aside.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Some request waits that this worker may take.
+    fn has_requests(&self) -> bool {
+        !self.waiting().is_empty() || !self.shared.is_empty() || self.aside().is_some()
+    }
+
+    /// The request that came first, of its own and of those any worker may
+    /// take. One of these stays aside while the older ones of the lane run.
+    fn first_request(&self) -> Option<RequestData> {
+        let (mut waiting, mut aside) = (self.waiting(), self.aside());
+        if aside.is_none() {
+            // Those whose client has given up are passed over.
+            let shared = std::iter::from_fn(|| self.shared.try_recv().ok());
+            *aside = shared.filter_map(pipeline::take_over).next();
+        }
+        let shared_first = match (waiting.front(), &*aside) {
+            (Some(own), Some(shared)) => shared.enqueued_at < own.enqueued_at,
+            (own, _) => own.is_none(),
+        };
+        let data = if shared_first {
+            aside.take()
+        } else {
+            waiting.pop_front()
+        }?;
+        pipeline::record_wait(&data);
+        Some(data)
+    }
+
+    /// Those that wait for this worker, for others to take.
+    fn give_up_requests(&self) -> Vec<RequestData> {
+        let mut left = Vec::from_iter(self.aside().take());
+        left.extend(std::mem::take(&mut *self.waiting()));
+        left
     }
 
     fn sockets(&self) -> MutexGuard<'_, VecDeque<Arc<WsMailbox>>> {
@@ -323,8 +360,7 @@ impl Lane {
             if ready.is_some_and(|r| !r.is_empty()) {
                 return Poll::Ready(Work::Ready);
             }
-            let requests = || !(self.waiting().is_empty() && self.shared.is_empty());
-            if has_room && requests() || self.has_sockets() {
+            if has_room && self.has_requests() || self.has_sockets() {
                 return Poll::Ready(Work::Jobs);
             }
             match &mut idle {
@@ -397,10 +433,10 @@ impl<'a> Batch<'a> {
         }
     }
 
-    /// One job of the lane, then one of the queues all workers share, requests
-    /// and sockets in turn: none waits for the others to be empty. They are
-    /// taken one at a time, because those that are left go elsewhere when this
-    /// one takes long. No request without `has_room`.
+    /// A request, a socket of the lane, a request, a socket any worker may
+    /// take: none waits for the others to be empty. They are taken one at a
+    /// time, because those that are left go elsewhere when this one takes long.
+    /// No request without `has_room`.
     pub(super) fn next(&mut self, has_room: bool) -> Option<Job> {
         let now = self.started.elapsed();
         if let Some(since) = self.socket_since.take() {
@@ -413,9 +449,8 @@ impl<'a> Batch<'a> {
             let source = self.source;
             self.source = (source + 1) % 4;
             match source {
-                0 if has_room => self.own_one().map(Job::Request),
+                0 | 2 if has_room => self.lane.first_request().map(Job::Request),
                 1 => self.own_socket().map(Job::Socket),
-                2 if has_room => self.shared_one().map(Job::Request),
                 3 => self.shared_socket().map(Job::Socket),
                 _ => None,
             }
@@ -432,17 +467,6 @@ impl<'a> Batch<'a> {
 
     fn shared_socket(&self) -> Option<Arc<WsMailbox>> {
         self.lane.shared_sockets.as_ref()?.try_recv().ok()
-    }
-
-    fn own_one(&self) -> Option<RequestData> {
-        let data = self.lane.waiting().pop_front()?;
-        pipeline::record_wait(&data);
-        Some(data)
-    }
-
-    fn shared_one(&self) -> Option<RequestData> {
-        // Those whose client has given up are passed over.
-        std::iter::from_fn(|| self.lane.shared.try_recv().ok()).find_map(pipeline::claim)
     }
 }
 
@@ -530,13 +554,19 @@ impl Lanes {
         self.0.get(worker).cloned()
     }
 
+    /// The workers read their own connections.
+    pub(super) fn are_used(&self) -> bool {
+        !self.0.is_empty()
+    }
+
     pub(super) fn handles(&self) -> Vec<Handle> {
         self.0.iter().map(|l| l.runtime.handle().clone()).collect()
     }
 
     /// How many requests wait for the worker that read them, and how many may.
     pub(super) fn queue_stats(&self) -> (usize, usize) {
-        let waiting = self.0.iter().map(|l| l.waiting().len()).sum();
+        let waiting = |l: &Arc<Lane>| l.waiting().len() + usize::from(l.aside().is_some());
+        let waiting = self.0.iter().map(waiting).sum();
         (waiting, self.0.len() * CAPACITY)
     }
 
@@ -647,8 +677,7 @@ fn stand_in(lane: &Lane, shared: &WorkerSender, turns: &WsTurns) {
         while lane.held.load(Ordering::SeqCst) == OWN {
             thread::park();
         }
-        let left = std::mem::take(&mut *lane.waiting());
-        for data in left {
+        for data in lane.give_up_requests() {
             let shared = shared.clone();
             // Tasks, since the queue may have no room for a while.
             lane.runtime.spawn(async move {
@@ -717,5 +746,58 @@ fn watchdog(lanes: &[Arc<Lane>]) {
             thread::park();
         }
         idle = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::serve::pipeline::enqueue_tests::request_data;
+
+    /// A lane where the requests that came `own`th wait, and the others in the
+    /// queue all workers share.
+    fn lane(own: &[u64], shared: &[u64]) -> std::io::Result<Lane> {
+        let start = Instant::now();
+        let came = |n: &u64| RequestData {
+            path: n.to_string().into(),
+            enqueued_at: Some(start + Duration::from_micros(*n)),
+            ..request_data()
+        };
+        let (sender, receiver) = crossbeam_channel::unbounded();
+        let lane = Lane::new(receiver, None, 1)?;
+        lane.waiting().extend(own.iter().map(came));
+        for data in shared.iter().map(came) {
+            let admission = None;
+            // ignored: the lane holds the other end
+            let _ = sender.send(QueuedRequest { data, admission });
+        }
+        Ok(lane)
+    }
+
+    fn paths(requests: impl IntoIterator<Item = RequestData>) -> Vec<String> {
+        requests.into_iter().map(|r| r.path.to_string()).collect()
+    }
+
+    /// The two queues were served in turn: a request in the longer one waited
+    /// for as many of the other that had come after it.
+    #[test]
+    fn requests_run_in_the_order_they_came() -> std::io::Result<()> {
+        let lane = lane(&[2, 3, 4, 7], &[1, 5, 6, 8, 9])?;
+        let run = std::iter::from_fn(|| lane.first_request());
+        assert_eq!(paths(run), ["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
+        assert!(!lane.has_requests());
+        Ok(())
+    }
+
+    /// The worker holds the 3 while it runs the 1. If that takes long, others
+    /// must find it.
+    #[test]
+    fn a_request_set_aside_is_not_lost() -> std::io::Result<()> {
+        let lane = Arc::new(lane(&[1, 2], &[3])?);
+        assert_eq!(paths(lane.first_request()), ["1"]);
+        assert_eq!(Lanes(Arc::new(vec![lane.clone()])).queue_stats().0, 2);
+        assert_eq!(paths(lane.give_up_requests()), ["3", "2"]);
+        assert!(!lane.has_requests());
+        Ok(())
     }
 }
