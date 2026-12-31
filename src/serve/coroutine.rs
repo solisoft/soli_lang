@@ -23,7 +23,9 @@
 //! [`NoYield`] section (a `stream` block). Off by default, and under `--dev`.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::binary_heap::PeekMut;
+use std::collections::{BinaryHeap, HashMap};
 use std::future::Future;
 use std::pin::pin;
 use std::rc::Rc;
@@ -159,6 +161,16 @@ thread_local! {
     static DIRECT: Cell<bool> = const { Cell::new(false) };
     /// That direct request reached a wait it could have suspended at.
     static WOULD_WAIT: Cell<bool> = const { Cell::new(false) };
+    /// When the requests that sleep on this worker go on, the first on top.
+    static ALARMS: RefCell<BinaryHeap<Reverse<(Instant, u64)>>> =
+        const { RefCell::new(BinaryHeap::new()) };
+}
+
+/// How long until the next request that sleeps goes on; zero when it could
+/// already. `None` when none sleeps, which costs no look at the clock.
+fn next_alarm() -> Option<Duration> {
+    let due = ALARMS.with(|a| a.borrow().peek().map(|Reverse((due, _))| *due))?;
+    Some(due.saturating_duration_since(Instant::now()))
 }
 
 /// While alive, the current request does not suspend: its I/O blocks.
@@ -317,32 +329,47 @@ pub(crate) fn drive<F: Future>(handle: &tokio::runtime::Handle, future: F) -> F:
         if flag.woken.swap(false, Ordering::AcqRel) {
             continue;
         }
-        let state = RequestState::capture();
-        let globals = Globals::save();
-        CURRENT.with(|c| c.set(None));
-        // SAFETY: the yielder belongs to the coroutine running this code; it
-        // lives as long as that coroutine, which is suspended right here.
-        unsafe { (*current.yielder).suspend(()) };
-        CURRENT.with(|c| c.set(Some(current)));
-        globals.restore();
-        state.restore();
+        suspend(current);
         flag.woken.store(false, Ordering::Release);
     }
 }
 
-/// Sleep for `dur` cooperatively when inside a coroutine, or fall back to
-/// `std::thread::sleep` if no Tokio handle is bound on this thread.
-pub(crate) fn sleep(dur: std::time::Duration) {
-    if can_yield() {
-        if let Some(handle) = super::get_tokio_handle() {
-            drive(&handle, async move {
-                tokio::time::sleep(dur).await;
-            });
-            return;
-        }
+/// Lets the worker run others until the scheduler resumes `current`, the
+/// request that runs, which finds its state as it left it.
+fn suspend(current: Current) {
+    let state = RequestState::capture();
+    let globals = Globals::save();
+    CURRENT.with(|c| c.set(None));
+    // SAFETY: the yielder belongs to the coroutine running this code; it
+    // lives as long as that coroutine, which is suspended right here.
+    unsafe { (*current.yielder).suspend(()) };
+    CURRENT.with(|c| c.set(Some(current)));
+    globals.restore();
+    state.restore();
+}
+
+/// Sleep for `dur`: the request alone when it runs on a coroutine, or else its
+/// thread.
+///
+/// The worker keeps the time itself. With the timers of the server's runtime,
+/// all workers took the same lock to set one, and a single thread rang for
+/// every request that slept on any of them.
+pub(crate) fn sleep(dur: Duration) {
+    if dur.is_zero() {
+        return;
     }
-    note_blocking_wait();
-    std::thread::sleep(dur);
+    let current = CURRENT.with(Cell::get).filter(|_| can_yield());
+    let due = Instant::now().checked_add(dur);
+    let (Some(current), Some(due)) = (current, due) else {
+        note_blocking_wait();
+        std::thread::sleep(dur);
+        return;
+    };
+    ALARMS.with(|a| a.borrow_mut().push(Reverse((due, current.id))));
+    // Something it waited for earlier may still wake it.
+    while Instant::now() < due {
+        suspend(current);
+    }
 }
 
 /// Run a blocking I/O closure on Tokio's blocking pool while yielding the
@@ -432,7 +459,9 @@ impl Scheduler {
         let running = self.tasks.len();
         // Past its share, a request that can go on goes first. It also means
         // that those left are still waiting, whatever ran meanwhile.
-        if running >= self.share && !self.ready_rx.is_empty() {
+        if running >= self.share
+            && (!self.ready_rx.is_empty() || next_alarm() == Some(Duration::ZERO))
+        {
             return Room::No;
         }
         let brisk = self.tasks.values().filter(|r| !self.is_slow(r.route));
@@ -600,9 +629,35 @@ impl Scheduler {
 
     /// Resumes every coroutine whose wait is over.
     pub(crate) fn resume_ready(&mut self) {
+        self.resume_rested();
         while let Ok(woken) = self.ready_rx.try_recv() {
             self.resume(woken);
         }
+    }
+
+    /// Resumes those that have slept long enough.
+    pub(crate) fn resume_rested(&mut self) {
+        if ALARMS.with(|a| a.borrow().is_empty()) {
+            return;
+        }
+        // Read once: one that sleeps again waits for the next call.
+        let now = Instant::now();
+        let next = || {
+            ALARMS.with(|a| {
+                let mut alarms = a.borrow_mut();
+                let first = alarms.peek_mut().filter(|first| first.0 .0 <= now)?;
+                let Reverse((at, id)) = PeekMut::pop(first);
+                Some(Woken { id, at })
+            })
+        };
+        while let Some(woken) = next() {
+            self.resume(woken);
+        }
+    }
+
+    /// How long until one has, for the worker not to wait longer.
+    pub(crate) fn next_alarm(&self) -> Option<Duration> {
+        next_alarm()
     }
 }
 
@@ -773,6 +828,63 @@ mod tests {
             assert_eq!((scheduler.stacks.len(), scheduler.vms.len()), (31, 31));
             finish(&mut scheduler, 40 * WINDOW);
             assert_eq!((scheduler.stacks.len(), scheduler.vms.len()), (4, 4));
+        });
+    }
+
+    /// Starts a request that sleeps for `millis`, then tells its `id`.
+    fn start_sleeper(scheduler: &mut Scheduler, id: u64, millis: u64, tell: &channel::Sender<u64>) {
+        let tell = tell.clone();
+        let stack = DefaultStack::new(256 * 1024).unwrap();
+        let task = Coroutine::with_stack(stack, move |yielder: &CoYielder, ()| {
+            CURRENT.with(|c| c.set(Some(Current { yielder, id })));
+            sleep(Duration::from_millis(millis));
+            CURRENT.with(|c| c.set(None));
+            tell.send(id).unwrap();
+            Done { vm: None }
+        });
+        let since = Instant::now();
+        let route = 0;
+        scheduler.tasks.insert(id, Running { task, route, since });
+        scheduler.run(id);
+    }
+
+    /// With no runtime on the thread: the worker's own waits are enough.
+    #[test]
+    fn requests_that_sleep_go_on_when_their_time_has_come() {
+        with_scheduler(|mut scheduler| {
+            assert_eq!(scheduler.next_alarm(), None);
+            let (tell, told) = channel::unbounded();
+            let started = Instant::now();
+            for (id, millis) in [(1, 60), (2, 20), (3, 40), (4, 0)] {
+                start_sleeper(&mut scheduler, id, millis, &tell);
+            }
+            assert_eq!(told.try_recv(), Ok(4), "it has nothing to wait for");
+            scheduler.resume_rested();
+            assert_eq!(scheduler.running(), 3, "none has slept enough");
+            while let Some(wait) = scheduler.next_alarm() {
+                assert!(wait <= Duration::from_millis(60));
+                std::thread::sleep(wait);
+                scheduler.resume_rested();
+            }
+            assert!(started.elapsed() >= Duration::from_millis(60));
+            assert_eq!(told.try_iter().collect::<Vec<_>>(), [2, 3, 1]);
+            assert_eq!(scheduler.running(), 0);
+        });
+    }
+
+    /// An API that answers late wakes a request that has given up on it.
+    #[test]
+    fn a_request_that_sleeps_is_not_woken_by_something_else() {
+        with_scheduler(|mut scheduler| {
+            let (tell, told) = channel::unbounded();
+            start_sleeper(&mut scheduler, 1, 50, &tell);
+            let at = Instant::now();
+            scheduler.resume(Woken { id: 1, at });
+            assert_eq!(scheduler.running(), 1);
+            std::thread::sleep(Duration::from_millis(50));
+            scheduler.resume_rested();
+            assert_eq!(told.try_recv(), Ok(1));
+            assert_eq!(scheduler.next_alarm(), None);
         });
     }
 

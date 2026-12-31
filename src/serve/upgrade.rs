@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use crossbeam_channel as channel;
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{Sink, SinkExt, StreamExt};
 use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};
 use tokio::sync::{broadcast, oneshot};
@@ -42,6 +42,48 @@ use super::{
     WebSocketConnection, WebSocketContext, WebSocketEventData, WebSocketRegistry, WsMailbox,
     WsPayload,
 };
+
+/// What a session gives its writer. An `Err` ends the connection.
+type Outgoing = Result<tungstenite::Message, tungstenite::Error>;
+
+/// The most messages one write takes, so that a sender that never stops does
+/// not hold back those it has already sent.
+const WRITTEN_TOGETHER: usize = 64;
+
+/// Writes `first` with the messages that wait behind it, as `waiting` gives
+/// them: a client that sends sixteen messages at once gets its sixteen answers
+/// for one system call. A message alone leaves at once. False when the
+/// connection is over.
+async fn write_together<S>(
+    socket: &mut S,
+    first: Outgoing,
+    mut waiting: impl FnMut() -> Option<Outgoing>,
+) -> bool
+where
+    S: Sink<tungstenite::Message> + Unpin,
+{
+    let mut next = first;
+    let mut room = WRITTEN_TOGETHER;
+    loop {
+        let Ok(message) = next else {
+            // ignored: the connection is being given up
+            let _ = socket.flush().await;
+            return false;
+        };
+        if socket.feed(message).await.is_err() {
+            return false;
+        }
+        room -= 1;
+        if room == 0 {
+            break;
+        }
+        match waiting() {
+            Some(message) => next = message,
+            None => break,
+        }
+    }
+    socket.flush().await.is_ok()
+}
 
 /// Every socket the binary knows how to open. Called only for a request that
 /// `hyper_tungstenite::is_upgrade_request` already accepted, and every path
@@ -335,14 +377,9 @@ async fn liveview_session<S>(
 
     // Spawn task to forward messages from channel to WebSocket
     let write_task = super::tenant::spawn(async move {
-        while let Ok(msg_result) = rx.recv().await {
-            match msg_result {
-                Ok(msg) => {
-                    if ws_write.send(msg).await.is_err() {
-                        break;
-                    }
-                }
-                Err(_) => break,
+        while let Ok(first) = rx.recv().await {
+            if !write_together(&mut ws_write, first, || rx.try_recv().ok()).await {
+                break;
             }
         }
     });
@@ -611,14 +648,9 @@ async fn handle_websocket_upgrade(
 
         // Spawn task to forward messages from channel to WebSocket
         let write_task = super::tenant::spawn(async move {
-            while let Some(msg_result) = ws_rx.recv().await {
-                match msg_result {
-                    Ok(msg) => {
-                        if ws_write.send(msg).await.is_err() {
-                            break;
-                        }
-                    }
-                    Err(_) => break,
+            while let Some(first) = ws_rx.recv().await {
+                if !write_together(&mut ws_write, first, || ws_rx.try_recv().ok()).await {
+                    break;
                 }
             }
         });
@@ -895,6 +927,82 @@ fn start_liveview_reaper() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
+    /// What a socket was given, and where it was flushed.
+    #[derive(Default)]
+    struct Written(Vec<String>);
+
+    impl Sink<tungstenite::Message> for Written {
+        type Error = ();
+
+        fn poll_ready(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), ()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn start_send(mut self: Pin<&mut Self>, message: tungstenite::Message) -> Result<(), ()> {
+            self.0.push(message.to_string());
+            Ok(())
+        }
+
+        fn poll_flush(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), ()>> {
+            self.0.push("|".to_string());
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_close(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), ()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    /// Runs a writer over `messages`, as the two sessions do.
+    async fn written(messages: Vec<Outgoing>) -> Vec<String> {
+        let mut socket = Written::default();
+        let mut waiting = messages.into_iter();
+        while let Some(first) = waiting.next() {
+            if !write_together(&mut socket, first, || waiting.next()).await {
+                socket.0.push("over".to_string());
+                break;
+            }
+        }
+        socket.0
+    }
+
+    /// The messages `0`, `1`… up to `count` of them.
+    fn texts(count: usize) -> Vec<Outgoing> {
+        let mut all = Vec::new();
+        for n in 0..count {
+            all.push(Ok(tungstenite::Message::Text(n.to_string())));
+        }
+        all
+    }
+
+    #[tokio::test]
+    async fn the_messages_that_wait_leave_in_one_write() {
+        assert_eq!(written(texts(1)).await, ["0", "|"]);
+        assert_eq!(written(texts(3)).await, ["0", "1", "2", "|"]);
+    }
+
+    /// A sender that never stops does not hold back what it has sent, and
+    /// nothing is lost or moved where a write ends.
+    #[tokio::test]
+    async fn a_write_ends_even_when_more_waits() {
+        let count = WRITTEN_TOGETHER * 2 + 1;
+        let written = written(texts(count)).await;
+        let mut expected: Vec<_> = (0..count).map(|n| n.to_string()).collect();
+        expected.insert(WRITTEN_TOGETHER, "|".to_string());
+        expected.insert(WRITTEN_TOGETHER * 2 + 1, "|".to_string());
+        expected.push("|".to_string());
+        assert_eq!(written, expected);
+    }
+
+    #[tokio::test]
+    async fn what_was_sent_before_the_end_is_written() {
+        let mut messages = texts(3);
+        messages.insert(2, Err(tungstenite::Error::ConnectionClosed));
+        assert_eq!(written(messages).await, ["0", "1", "|", "over"]);
+    }
 
     /// With the realtime queue full for good, a LiveView socket is closed: it
     /// used to stay open on a component whose `connect` never ran.

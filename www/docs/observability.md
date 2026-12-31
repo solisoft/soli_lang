@@ -77,7 +77,7 @@ Representative series (all Prometheus text format):
 | `soli_process_resident_memory_bytes` | Resident memory at scrape time on Linux, macOS and Windows when available. Prometheus only. |
 | `soli_metrics_start_time_seconds` | Unix time when the process started counting metrics. A change between scrapes signals a restart to `soli perf`. Prometheus only. |
 | `soli_http_queue_depth` | Occupied slots for this application at scrape time, including expired entries until a worker discards them. Excludes requests still waiting for a slot. Prometheus only. |
-| `soli_http_queue_capacity` | Total slots for this application (64 per worker). Prometheus only. |
+| `soli_http_queue_capacity` | Total slots for this application: 64 per worker, and 1,024 more for each with `SOLI_WORKER_IO=1`. Prometheus only. |
 | `soli_http_queue_duration_seconds` | Process-wide histogram of time waiting for a slot and a worker, for admitted requests excluding `/up`. Also sent to DogStatsD as `soli.http.queue.duration`. |
 | `soli_http_queue_rejections_total` | Process-wide count of queue refusals (503), including expired requests and disconnected queues. Set `SOLI_HTTP_QUEUE_TIMEOUT_MS` to limit the combined wait. |
 | `soli_http_worker_timeouts_total` | Process-wide count of worker response timeouts (504). A handler can still complete after this timeout. |

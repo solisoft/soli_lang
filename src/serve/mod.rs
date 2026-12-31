@@ -92,6 +92,9 @@ pub(crate) mod coroutine {
         pub(crate) fn resume_ready(&mut self) {
             match *self {}
         }
+        pub(crate) fn next_alarm(&self) -> Option<std::time::Duration> {
+            match *self {}
+        }
     }
 }
 mod attention;
@@ -2629,6 +2632,9 @@ fn worker_loop(
         // suspended requests, instead.
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(lane) = &lane {
+            if let Some(scheduler) = scheduler.as_mut() {
+                scheduler.resume_rested();
+            }
             let room = scheduler.as_ref().map_or(Room::Yes, |s| s.room());
             let ready = scheduler.as_ref().map(|s| s.ready().clone());
             let trim_on_idle = trims_on_idle(large_body_seen, scheduler.as_ref());
@@ -2637,6 +2643,8 @@ fn worker_loop(
                 Room::In(time) => Some(time),
                 _ => None,
             };
+            let alarm = scheduler.as_ref().and_then(|s| s.next_alarm());
+            let idle = idle.into_iter().chain(alarm).min();
             match lane.wait(room == Room::Yes, ready.as_ref(), idle) {
                 worker_io::Work::Jobs => {
                     let mut batch = worker_io::Batch::of(lane);
@@ -2674,7 +2682,8 @@ fn worker_loop(
                     trim_idle_worker(scheduler.as_mut());
                     large_body_seen = false;
                 }
-                // A wait turned slow: there may be room now.
+                // A wait turned slow, so there may be room now, or a request
+                // has slept long enough.
                 worker_io::Work::Idle => {}
             }
             continue;
@@ -2702,12 +2711,17 @@ fn worker_loop(
             let pinned_idx = pinned_lv_rx_inner.as_ref().map(|rx| sel.recv(rx));
 
             let trim_on_idle = trims_on_idle(large_body_seen, scheduler.as_ref());
-            let result = match room {
+            let limit = match room {
                 // Dev mode also uses the timeout to check hot reload versions.
-                _ if dev_mode || trim_on_idle => sel.select_timeout(Duration::from_millis(200)),
+                _ if dev_mode || trim_on_idle => Some(Duration::from_millis(200)),
                 // A wait turned slow by then: there may be room.
-                Room::In(time) => sel.select_timeout(time),
-                _ => Ok(sel.select()),
+                Room::In(time) => Some(time),
+                _ => None,
+            };
+            let alarm = scheduler.as_ref().and_then(|s| s.next_alarm());
+            let result = match limit.into_iter().chain(alarm).min() {
+                Some(time) => sel.select_timeout(time),
+                None => Ok(sel.select()),
             };
             if trim_on_idle && result.is_err() {
                 trim_idle_worker(scheduler.as_mut());

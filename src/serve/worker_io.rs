@@ -51,7 +51,12 @@ use super::{lanes, pipeline, RequestData, WorkerResponse, WsMailbox};
 
 /// How many requests, and how many sockets, wait for the worker that read them.
 /// Those that come after go to the shared queue, which has a bound of its own.
-const CAPACITY: usize = super::server_constants::CAPACITY_PER_WORKER;
+///
+/// More than a worker has connections, as a rule. The worker takes from its own
+/// queue and from the shared one in turn: with 64 here and 256 connections, the
+/// 64 had half of its time and the other 192 the other half, and the slowest
+/// answers took twice as long as when no worker reads its connections.
+const CAPACITY: usize = 1024;
 /// How long a worker runs actions before it looks at its connections again.
 const BATCH_TIME: Duration = Duration::from_micros(500);
 /// What waits longer than this for its worker is worth waking another one for.
