@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-labelledby="title">
+  <title id="title">Zeus finds deploy by swapping the last two letters of deplyo</title>
+  <defs>
+    <linearGradient id="bg" x2="1" y2="1">
+      <stop stop-color="#161330"/><stop offset="1" stop-color="#082733"/>
+    </linearGradient>
+    <pattern id="dots" width="30" height="30" patternUnits="userSpaceOnUse">
+      <circle cx="15" cy="15" r="1.3" fill="#abbdea" opacity=".18"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="630" fill="url(#bg)"/>
+  <rect width="1200" height="630" fill="url(#dots)"/>
+  <g font-family="monospace" fill="#f3f6ff">
+    <text x="600" y="106" text-anchor="middle" font-size="32" letter-spacing="6" fill="#a5b4fc">ZEUS / SOLI SEARCH</text>
+    <rect x="208" y="156" width="784" height="144" rx="36" fill="#10182d" stroke="#8479ef" stroke-width="3"/>
+    <g fill="none" stroke="#a5b4fc" stroke-width="9" stroke-linecap="round">
+      <circle cx="287" cy="219" r="26"/><path d="M306 238l25 25"/>
+    </g>
+    <g font-size="94" font-weight="bold" text-anchor="middle">
+      <text x="390" y="256">d</text><text x="480" y="256">e</text><text x="570" y="256">p</text><text x="660" y="256">l</text>
+      <text x="750" y="256" fill="#fac779">y</text><text x="840" y="256" fill="#5cf1da">o</text>
+      <text x="390" y="494">d</text><text x="480" y="494">e</text><text x="570" y="494">p</text><text x="660" y="494">l</text>
+      <text x="750" y="494" fill="#5cf1da">o</text><text x="840" y="494" fill="#fac779">y</text>
+    </g>
+  </g>
+  <g fill="none" stroke-width="7" stroke-linecap="round">
+    <path d="M390 330v48m90-48v48m90-48v48m90-48v48" stroke="#535c83"/>
+    <path d="M750 320C750 356 840 356 840 399" stroke="#fac779"/>
+    <path d="M840 320C840 356 750 356 750 399" stroke="#111e30" stroke-width="19"/>
+    <path d="M840 320C840 356 750 356 750 399" stroke="#5cf1da"/>
+    <path d="M269 462l20 20 42-49" stroke="#5cf1da"/>
+  </g>
+</svg>
