@@ -11,6 +11,11 @@ Soli finds the functions of an application that are worth writing in Zeus, and b
 - **`soli agent` has a `zeus_suggest` tool.** A coding agent asks which functions are worth compiling, in the application or in the file it just wrote, and gets the types or the signature to write, the time your requests spent there, and how to check the change. [Attaching a coding agent](https://soli.solisoft.net/docs/development-tools/debugging#soli-agent)
 - **Soli brings the Zeus compiler.** `install.sh` and `soli update` download it with Soli, to `~/.soli/bin`, and Soli downloads it when the first `@zeus` block needs it where it is missing. The file is checked against a digest that Soli holds. `clang` still has to be installed, a `zeus` on the `PATH` comes first, and a server in production downloads nothing. `soli zeus install` gets it now, and `SOLI_ZEUS_DOWNLOAD=0` leaves it out. [The compiler](https://soli.solisoft.net/docs/language/zeus#the-compiler)
 
+### Security
+
+- **`ammonia` 4.2.9** ([RUSTSEC-2026-0756](https://rustsec.org/advisories/RUSTSEC-2026-0756.html)). Deeply nested CSS in a `style` attribute could stop the program with a panic. `sanitize_html` drops this attribute and does not read its CSS. [sanitize_html](https://soli.solisoft.net/docs/core-concepts/views#html-functions)
+- **`zbus` 5.19.3** ([RUSTSEC-2026-0752](https://rustsec.org/advisories/RUSTSEC-2026-0752.html)). A deadlock could stop a D-Bus service from answering. Only a build with the `eui-desktop` feature uses it, for screen readers on Linux: the published binaries do not contain it. [EUI window](https://soli.solisoft.net/docs/development-tools/desktop#eui-window)
+
 ## [3.12.1] - 2026-12-31
 
 With `SOLI_WORKER_IO=1`, WebSockets are no longer several times slower than without it, and requests run in the order they came. Requests that sleep, and WebSockets that answer several messages at once, cost less. One server can answer on several ports. A compiled Zeus function takes the answer of a request directly.

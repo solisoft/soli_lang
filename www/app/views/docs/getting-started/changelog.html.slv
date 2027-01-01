@@ -26,6 +26,11 @@
             <li><strong class="text-white"><code>soli agent</code> has a <code>zeus_suggest</code> tool.</strong> A coding agent asks which functions are worth compiling, in the application or in the file it just wrote, and gets the types or the signature to write, the time your requests spent there, and how to check the change. <a class="text-cyan-400" href="/docs/development-tools/debugging#soli-agent">Attaching a coding agent</a></li>
             <li><strong class="text-white">Soli brings the Zeus compiler.</strong> <code>install.sh</code> and <code>soli update</code> download it with Soli, to <code>~/.soli/bin</code>, and Soli downloads it when the first <code>@zeus</code> block needs it where it is missing. The file is checked against a digest that Soli holds. <code>clang</code> still has to be installed, a <code>zeus</code> on the <code>PATH</code> comes first, and a server in production downloads nothing. <code>soli zeus install</code> gets it now, and <code>SOLI_ZEUS_DOWNLOAD=0</code> leaves it out. <a class="text-cyan-400" href="/docs/language/zeus#the-compiler">The compiler</a></li>
         </ul>
+        <h3 id="unreleased-security" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Security</h3>
+        <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white"><code>ammonia</code> 4.2.9</strong> (<a class="text-cyan-400" href="https://rustsec.org/advisories/RUSTSEC-2026-0756.html">RUSTSEC-2026-0756</a>). Deeply nested CSS in a <code>style</code> attribute could stop the program with a panic. <code>sanitize_html</code> drops this attribute and does not read its CSS. <a class="text-cyan-400" href="/docs/core-concepts/views#html-functions">sanitize_html</a></li>
+            <li><strong class="text-white"><code>zbus</code> 5.19.3</strong> (<a class="text-cyan-400" href="https://rustsec.org/advisories/RUSTSEC-2026-0752.html">RUSTSEC-2026-0752</a>). A deadlock could stop a D-Bus service from answering. Only a build with the <code>eui-desktop</code> feature uses it, for screen readers on Linux: the published binaries do not contain it. <a class="text-cyan-400" href="/docs/development-tools/desktop#eui-window">EUI window</a></li>
+        </ul>
     </section>
 
     <section id="v3-12-1" class="mb-16 scroll-mt-24">
