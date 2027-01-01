@@ -72,7 +72,7 @@ pub async fn handle_live_reload_websocket(
 
         // Send initial connection confirmation
         if sink
-            .send(tungstenite::Message::Text("connected".to_string()))
+            .send(tungstenite::Message::text("connected"))
             .await
             .is_err()
         {
@@ -114,13 +114,13 @@ pub async fn handle_live_reload_websocket(
                 result = reload_rx.recv() => {
                     match result {
                         Ok(()) => {
-                            if sink.send(tungstenite::Message::Text("reload".to_string())).await.is_err() {
+                            if sink.send(tungstenite::Message::text("reload")).await.is_err() {
                                 break;
                             }
                         }
                         Err(broadcast::error::RecvError::Lagged(_)) => {
                             // Lagged behind, send reload anyway
-                            if sink.send(tungstenite::Message::Text("reload".to_string())).await.is_err() {
+                            if sink.send(tungstenite::Message::text("reload")).await.is_err() {
                                 break;
                             }
                         }
@@ -132,7 +132,7 @@ pub async fn handle_live_reload_websocket(
 
                 // Send keepalive ping
                 _ = ping_interval.tick() => {
-                    if sink.send(tungstenite::Message::Ping(vec![])).await.is_err() {
+                    if sink.send(tungstenite::Message::Ping(Bytes::new())).await.is_err() {
                         break;
                     }
                 }

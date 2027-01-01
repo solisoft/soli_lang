@@ -124,7 +124,7 @@ impl Browser {
         }
         self.next_id += 1;
         self.socket
-            .send(tungstenite::Message::Text(
+            .send(tungstenite::Message::text(
                 json!({"id":self.next_id,"sessionId":self.session,"method":method,"params":reply})
                     .to_string(),
             ))

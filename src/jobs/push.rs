@@ -131,7 +131,7 @@ async fn subscribe_and_pump() -> Result<(), String> {
             "collection": collection,
         });
         socket
-            .send(tokio_tungstenite::tungstenite::Message::Text(
+            .send(tokio_tungstenite::tungstenite::Message::text(
                 subscribe.to_string(),
             ))
             .await

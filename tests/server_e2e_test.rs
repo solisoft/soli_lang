@@ -4610,7 +4610,7 @@ end
                 .unwrap();
         }
         socket
-            .send(Message::Text(json!({"token":token}).to_string()))
+            .send(Message::text(json!({"token":token}).to_string()))
             .unwrap();
         socket
     };
@@ -4641,7 +4641,7 @@ end
         "{ready}"
     );
     macro_rules! call { ($cmd:literal,$args:expr) => {{
-        socket.send(Message::Text(json!({"seq":1,"command":$cmd,"arguments":$args}).to_string())).unwrap();
+        socket.send(Message::text(json!({"seq":1,"command":$cmd,"arguments":$args}).to_string())).unwrap();
         let response=read(&mut socket);
         assert_eq!(response["success"],true,"{response}");
         response["body"].clone()
@@ -4681,7 +4681,7 @@ end
         "{vars}"
     );
     socket
-        .send(Message::Text(json!({"seq":2,"command":"next"}).to_string()))
+        .send(Message::text(json!({"seq":2,"command":"next"}).to_string()))
         .unwrap();
     let messages = [read(&mut socket), read(&mut socket)];
     assert!(

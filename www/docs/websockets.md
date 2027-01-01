@@ -395,6 +395,11 @@ on the hot path.
 - Presence diffs fire on join, leave and state change only — they never poll.
 - Pre-serialize a broadcast payload once with `hash.to_json`; do not recompute
   it per recipient.
+- The connections a message is sent to share one copy of it, however many they
+  are.
+- An open connection keeps 1 KB to read into, or the size of the longest message
+  it has received: send large files over HTTP. 16,384 connections that exchange
+  short messages take about 310 MB on a server with 16 workers.
 
 <a id="slow-clients"></a>
 ### Clients that stop reading

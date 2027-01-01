@@ -18,13 +18,16 @@
 //! accepting the socket it arrives on.
 
 use std::collections::HashMap;
+use std::future::poll_fn;
 use std::net::SocketAddr;
+use std::pin::pin;
 use std::sync::Arc;
+use std::task::{ready, Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
 use crossbeam_channel as channel;
-use futures_util::{Sink, SinkExt, StreamExt};
+use futures_util::{Sink, SinkExt, Stream, StreamExt};
 use hyper::body::Incoming;
 use hyper::{Request, Response, StatusCode};
 use tokio::sync::{broadcast, oneshot};
@@ -50,39 +53,49 @@ type Outgoing = Result<tungstenite::Message, tungstenite::Error>;
 /// not hold back those it has already sent.
 const WRITTEN_TOGETHER: usize = 64;
 
-/// Writes `first` with the messages that wait behind it, as `waiting` gives
-/// them: a client that sends sixteen messages at once gets its sixteen answers
-/// for one system call. A message alone leaves at once. False when the
-/// connection is over.
-async fn write_together<S>(
+/// Writes the messages `next` gives until it ends, or the connection does.
+/// Those that wait behind another leave with it: a client that sends sixteen
+/// messages at once gets its sixteen answers for one system call. A message
+/// alone leaves at once.
+///
+/// A message goes from the channel to the socket without a stop here: an
+/// `async` loop over `recv` keeps room for two of them in the task of every
+/// connection.
+async fn write_as_they_come<S>(
     socket: &mut S,
-    first: Outgoing,
-    mut waiting: impl FnMut() -> Option<Outgoing>,
-) -> bool
-where
+    mut next: impl FnMut(&mut Context<'_>) -> Poll<Option<Outgoing>>,
+) where
     S: Sink<tungstenite::Message> + Unpin,
 {
-    let mut next = first;
     let mut room = WRITTEN_TOGETHER;
-    loop {
-        let Ok(message) = next else {
-            // ignored: the connection is being given up
-            let _ = socket.flush().await;
-            return false;
-        };
-        if socket.feed(message).await.is_err() {
-            return false;
+    let mut over = false;
+    poll_fn(|cx| loop {
+        if room > 0 {
+            if ready!(socket.poll_ready_unpin(cx)).is_err() {
+                return Poll::Ready(());
+            }
+            match next(cx) {
+                Poll::Ready(Some(Ok(message))) => {
+                    if socket.start_send_unpin(message).is_err() {
+                        return Poll::Ready(());
+                    }
+                    room -= 1;
+                    continue;
+                }
+                Poll::Ready(_) => over = true,
+                Poll::Pending if room == WRITTEN_TOGETHER => return Poll::Pending,
+                Poll::Pending => {}
+            }
+            // What comes now waits for this write, in the channel: a client
+            // that does not read is told from there.
+            room = 0;
         }
-        room -= 1;
-        if room == 0 {
-            break;
+        if ready!(socket.poll_flush_unpin(cx)).is_err() || over {
+            return Poll::Ready(());
         }
-        match waiting() {
-            Some(message) => next = message,
-            None => break,
-        }
-    }
-    socket.flush().await.is_ok()
+        room = WRITTEN_TOGETHER;
+    })
+    .await
 }
 
 /// Every socket the binary knows how to open. Called only for a request that
@@ -377,11 +390,8 @@ async fn liveview_session<S>(
 
     // Spawn task to forward messages from channel to WebSocket
     let write_task = super::tenant::spawn(async move {
-        while let Ok(first) = rx.recv().await {
-            if !write_together(&mut ws_write, first, || rx.try_recv().ok()).await {
-                break;
-            }
-        }
+        let mut rx = pin!(rx);
+        write_as_they_come(&mut ws_write, |cx| rx.as_mut().poll_next(cx)).await;
     });
 
     // Handle incoming messages (events from client)
@@ -648,11 +658,7 @@ async fn handle_websocket_upgrade(
 
         // Spawn task to forward messages from channel to WebSocket
         let write_task = super::tenant::spawn(async move {
-            while let Some(first) = ws_rx.recv().await {
-                if !write_together(&mut ws_write, first, || ws_rx.try_recv().ok()).await {
-                    break;
-                }
-            }
+            write_as_they_come(&mut ws_write, |cx| ws_rx.poll_recv(cx)).await;
         });
 
         // Handle incoming messages
@@ -675,7 +681,13 @@ async fn handle_websocket_upgrade(
                 Ok(msg) => {
                     let payload = match msg {
                         tungstenite::Message::Close(_) => break,
+                        tungstenite::Message::Text(text) if text.len() > KEPT_IN_PLACE => {
+                            Some(WsPayload::Text(text.as_str().into()))
+                        }
                         tungstenite::Message::Text(text) => Some(WsPayload::Text(text)),
+                        tungstenite::Message::Binary(bytes) if bytes.len() > KEPT_IN_PLACE => {
+                            Some(WsPayload::Binary(Bytes::copy_from_slice(&bytes)))
+                        }
                         tungstenite::Message::Binary(bytes) => Some(WsPayload::Binary(bytes)),
                         _ => None,
                     };
@@ -865,6 +877,18 @@ async fn enqueue_with<T>(
     }
 }
 
+/// What a connection reads at a time, and keeps for it while it is open.
+/// tungstenite clears the whole block before each read and takes 128 KiB
+/// unless told otherwise. On an echo with 16,384 connections, 4 KiB cost 15 %
+/// of the messages against 1 KiB. A longer message gets the room it needs,
+/// which the connection then keeps.
+const READ_BLOCK: usize = 1024;
+
+/// The longest message handed over where it was read. It is a part of the
+/// block, which the connection cannot use again while a message waits in it:
+/// eight of these fill one, and a longer one is copied out.
+const KEPT_IN_PLACE: usize = READ_BLOCK / 8;
+
 /// SEC-047: tungstenite's default caps are 64 MiB per message and 16 MiB
 /// per frame. Combined with the per-connection mpsc channel of 32
 /// pending messages, a few hundred connections drip-feeding maximum-size
@@ -873,11 +897,10 @@ async fn enqueue_with<T>(
 /// large blobs (file uploads, images) belong on HTTP, not WS.
 pub(crate) fn default_websocket_config() -> hyper_tungstenite::tungstenite::protocol::WebSocketConfig
 {
-    hyper_tungstenite::tungstenite::protocol::WebSocketConfig {
-        max_message_size: Some(1 << 20),
-        max_frame_size: Some(1 << 20),
-        ..Default::default()
-    }
+    hyper_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(1 << 20))
+        .max_frame_size(Some(1 << 20))
+        .read_buffer_size(READ_BLOCK)
 }
 
 /// The flat 403 every one of the four sockets answers a foreign origin with.
@@ -928,11 +951,10 @@ fn start_liveview_reaper() {
 mod tests {
     use super::*;
     use std::pin::Pin;
-    use std::task::{Context, Poll};
 
     /// What a socket was given, and where it was flushed.
     #[derive(Default)]
-    struct Written(Vec<String>);
+    struct Written(Vec<String>, std::rc::Rc<std::cell::Cell<bool>>);
 
     impl Sink<tungstenite::Message> for Written {
         type Error = ();
@@ -947,6 +969,9 @@ mod tests {
         }
 
         fn poll_flush(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), ()>> {
+            if self.1.get() {
+                return Poll::Pending;
+            }
             self.0.push("|".to_string());
             Poll::Ready(Ok(()))
         }
@@ -956,16 +981,11 @@ mod tests {
         }
     }
 
-    /// Runs a writer over `messages`, as the two sessions do.
+    /// What is written of `messages`, all of them waiting, before the end.
     async fn written(messages: Vec<Outgoing>) -> Vec<String> {
         let mut socket = Written::default();
         let mut waiting = messages.into_iter();
-        while let Some(first) = waiting.next() {
-            if !write_together(&mut socket, first, || waiting.next()).await {
-                socket.0.push("over".to_string());
-                break;
-            }
-        }
+        write_as_they_come(&mut socket, |_| Poll::Ready(waiting.next())).await;
         socket.0
     }
 
@@ -973,7 +993,7 @@ mod tests {
     fn texts(count: usize) -> Vec<Outgoing> {
         let mut all = Vec::new();
         for n in 0..count {
-            all.push(Ok(tungstenite::Message::Text(n.to_string())));
+            all.push(Ok(tungstenite::Message::text(n.to_string())));
         }
         all
     }
@@ -982,6 +1002,42 @@ mod tests {
     async fn the_messages_that_wait_leave_in_one_write() {
         assert_eq!(written(texts(1)).await, ["0", "|"]);
         assert_eq!(written(texts(3)).await, ["0", "1", "2", "|"]);
+    }
+
+    /// A message alone leaves at once: nothing waits for a second one.
+    #[tokio::test]
+    async fn a_message_alone_does_not_wait_for_another() {
+        let mut socket = Written::default();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        {
+            let mut writer = pin!(write_as_they_come(&mut socket, |cx| rx.poll_recv(cx)));
+            for message in texts(2) {
+                assert!(tx.try_send(message).is_ok());
+                assert!(futures_util::poll!(writer.as_mut()).is_pending());
+            }
+        }
+        assert_eq!(socket.0, ["0", "|", "1", "|"]);
+    }
+
+    /// A client that reads nothing takes no more than the write in progress:
+    /// the rest stays in the channel, which is where it is counted.
+    #[tokio::test]
+    async fn nothing_is_taken_while_a_write_waits() {
+        let mut socket = Written::default();
+        let stuck = socket.1.clone();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        {
+            let mut writer = pin!(write_as_they_come(&mut socket, |cx| rx.poll_recv(cx)));
+            stuck.set(true);
+            for (n, message) in texts(3).into_iter().enumerate() {
+                assert!(tx.try_send(message).is_ok());
+                assert!(futures_util::poll!(writer.as_mut()).is_pending());
+                assert_eq!(tx.capacity(), 4 - n);
+            }
+            stuck.set(false);
+            assert!(futures_util::poll!(writer.as_mut()).is_pending());
+        }
+        assert_eq!(socket.0, ["0", "|", "1", "2", "|"]);
     }
 
     /// A sender that never stops does not hold back what it has sent, and
@@ -1001,7 +1057,47 @@ mod tests {
     async fn what_was_sent_before_the_end_is_written() {
         let mut messages = texts(3);
         messages.insert(2, Err(tungstenite::Error::ConnectionClosed));
-        assert_eq!(written(messages).await, ["0", "1", "|", "over"]);
+        assert_eq!(written(messages).await, ["0", "1", "|"]);
+    }
+
+    /// The writer of a connection holds no message: its task is there for as
+    /// long as the connection, used or not.
+    #[test]
+    fn the_writer_keeps_no_message_of_its_own() {
+        let mut socket = Written::default();
+        let writer = write_as_they_come(&mut socket, |_| Poll::Ready(None));
+        assert!(std::mem::size_of_val(&writer) <= 64);
+    }
+
+    /// A reader slower than the writer: every write waits, and all arrives.
+    #[tokio::test]
+    async fn nothing_is_lost_when_the_socket_is_full() -> Result<(), tungstenite::Error> {
+        use tungstenite::protocol::Role;
+        let (server, client) = tokio::io::duplex(16);
+        let mut server =
+            tokio_tungstenite::WebSocketStream::from_raw_socket(server, Role::Server, None).await;
+        let mut client =
+            tokio_tungstenite::WebSocketStream::from_raw_socket(client, Role::Client, None).await;
+        let count = WRITTEN_TOGETHER * 3;
+        let mut waiting = texts(count).into_iter();
+        let writing = async {
+            write_as_they_come(&mut server, |_| Poll::Ready(waiting.next())).await;
+            drop(server);
+        };
+        let reading = async {
+            let mut got = Vec::new();
+            while got.len() < count {
+                match client.next().await {
+                    Some(message) => got.push(message?.to_string()),
+                    None => break,
+                }
+            }
+            Ok::<_, tungstenite::Error>(got)
+        };
+        let (got, ()) = tokio::join!(reading, writing);
+        let expected: Vec<_> = (0..count).map(|n| n.to_string()).collect();
+        assert_eq!(got?, expected);
+        Ok(())
     }
 
     /// With the realtime queue full for good, a LiveView socket is closed: it
@@ -1051,6 +1147,8 @@ mod tests {
         let cfg = default_websocket_config();
         assert_eq!(cfg.max_message_size, Some(1 << 20));
         assert_eq!(cfg.max_frame_size, Some(1 << 20));
+        // 128 KiB for each connection otherwise.
+        assert_eq!(cfg.read_buffer_size, READ_BLOCK);
     }
 
     #[test]

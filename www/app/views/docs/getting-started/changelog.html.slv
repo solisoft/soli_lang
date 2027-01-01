@@ -18,11 +18,13 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-300 leading-relaxed mb-6">A call to a compiled Zeus function takes half the time, and binary data crosses without a copy.</p>
+        <p class="text-gray-300 leading-relaxed mb-6">A call to a compiled Zeus function takes half the time, binary data crosses without a copy, and an open WebSocket takes less memory.</p>
         <h3 id="unreleased-performance" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Performance</h3>
         <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
             <li><strong class="text-white">A call to a Zeus function takes half the time.</strong> It costs 47 ns instead of 84, less than a call of an empty Soli function. A call in a loop remembers the function it found, and no longer looks for it by name each time. <a class="text-cyan-400" href="/docs/language/zeus#arrays-are-copied">Arrays are copied</a></li>
             <li><strong class="text-white"><code>Bytes</code> cross to Zeus without a copy, and hold bytes.</strong> They were kept as base64 inside, so each method and each call to Zeus decoded all of them. For 128 KiB, <code>length</code> and <code>slice</code> of a few bytes take 0.2 µs instead of 51, <code>to_string</code> 4 instead of 54, and a Zeus function that reads them 0.1 instead of 46. <code>print</code> of a <code>Bytes</code> now says how many bytes it holds, where it showed the base64. <a class="text-cyan-400" href="/docs/builtins/bytes#bytes">Bytes</a></li>
+            <li><strong class="text-white">An open WebSocket takes less memory.</strong> Each connection kept 8&nbsp;KB to read into. It now keeps 1&nbsp;KB, and still as much as its longest message once it has received one. A server with 16 workers that exchanges short messages with 16,384 connections takes 306&nbsp;MB instead of 524, and answers as many of them a second. LiveViews gain it too. <a class="text-cyan-400" href="/docs/core-concepts/websockets#performance">Performance</a></li>
+            <li><strong class="text-white">A message sent to many WebSockets is held once.</strong> A <code>broadcast</code> made a copy of it for each connection. They now share one. Messages of 16&nbsp;KB sent to 1,024 connections go from about 465,000 to 820,000 deliveries a second. <a class="text-cyan-400" href="/docs/core-concepts/websockets#performance">Performance</a></li>
         </ul>
     </section>
 

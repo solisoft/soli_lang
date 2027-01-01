@@ -247,7 +247,7 @@ impl Browser {
         let payload = command.to_string();
 
         self.socket
-            .send(Message::Text(payload))
+            .send(Message::text(payload))
             .map_err(|e| format!("cannot send {} to the browser: {}", method, e))?;
 
         let deadline = Instant::now() + COMMAND_TIMEOUT;
@@ -586,7 +586,7 @@ impl Browser {
             "params": { "accept": DIALOG_ACCEPT }
         })
         .to_string();
-        let _ = self.socket.send(Message::Text(payload));
+        let _ = self.socket.send(Message::text(payload));
 
         if self.page_errors.len() < MAX_PAGE_ERRORS {
             self.page_errors.push(format!(

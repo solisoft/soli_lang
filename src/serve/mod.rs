@@ -2815,8 +2815,8 @@ type WsMailbox = ws_mailbox::Mailbox<WebSocketEventData>;
 
 /// What a client sent.
 enum WsPayload {
-    Text(String),
-    Binary(Vec<u8>),
+    Text(tungstenite::Utf8Bytes),
+    Binary(Bytes),
 }
 
 /// Data for WebSocket events sent to the interpreter thread.

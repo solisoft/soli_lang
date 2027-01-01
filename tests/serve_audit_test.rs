@@ -520,7 +520,7 @@ fn a_client_that_stops_reading_does_not_hold_the_broadcasts_of_a_room() -> Outco
     // More than the kernel buffers and the connection's queue hold together.
     for n in 0..400 {
         let message = format!("{n} {filler}");
-        reading.send(tungstenite::Message::Text(message.clone()))?;
+        reading.send(tungstenite::Message::text(message.clone()))?;
         let got = reading
             .read()
             .map_err(|e| format!("broadcast {n} never came: {e}"))?;
@@ -593,7 +593,7 @@ fn what_a_handler_sends_arrives_in_the_order_it_was_sent() -> Outcome {
         }
         assert_eq!(
             burst.read()?,
-            tungstenite::Message::Binary(vec![0, 159, 255])
+            tungstenite::Message::binary(vec![0, 159, 255])
         );
     }
 
@@ -623,8 +623,8 @@ fn a_binary_message_reaches_the_handler_and_comes_back_binary() -> Outcome {
     let every_byte: Vec<u8> = (0..=255).collect();
     // The last one is valid UTF-8, and a binary message all the same.
     for sent in [every_byte, Vec::new(), b"plain".to_vec()] {
-        echo.send(tungstenite::Message::Binary(sent.clone()))?;
-        assert_eq!(echo.read()?, tungstenite::Message::Binary(sent));
+        echo.send(tungstenite::Message::binary(sent.clone()))?;
+        assert_eq!(echo.read()?, tungstenite::Message::binary(sent));
     }
     Ok(())
 }
@@ -1148,8 +1148,8 @@ fn a_websocket_and_the_client_protocols_over_https() -> Outcome {
     let (mut echo, _) = tungstenite::client(format!("wss://localhost:{https}/ws/echo"), stream)
         .map_err(|e| e.to_string())?;
     let sent: Vec<u8> = (0..=255).cycle().take(100_000).collect();
-    echo.send(tungstenite::Message::Binary(sent.clone()))?;
-    assert_eq!(echo.read()?, tungstenite::Message::Binary(sent));
+    echo.send(tungstenite::Message::binary(sent.clone()))?;
+    assert_eq!(echo.read()?, tungstenite::Message::binary(sent));
     Ok(())
 }
 

@@ -632,6 +632,8 @@ SOLIKV_TOKEN=…</code></pre>
                 <li>Use rooms to scope fan-out — <code>broadcast_room</code> is far cheaper than global <code>broadcast</code>.</li>
                 <li>Presence diffs only fire on join/leave/state-change — they don't poll.</li>
                 <li>Pre-serialize broadcast payloads with <code>hash.to_json</code> once; don't recompute per recipient.</li>
+                <li>The connections a message is sent to share one copy of it, however many they are.</li>
+                <li>An open connection keeps 1&nbsp;KB to read into, or the size of the longest message it has received: send large files over HTTP. 16,384 connections that exchange short messages take about 310&nbsp;MB on a server with 16 workers.</li>
             </ul>
         </div>
 

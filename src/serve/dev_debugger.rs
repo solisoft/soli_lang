@@ -148,14 +148,14 @@ async fn bridge(
     let auth: Value = serde_json::from_str(&text)?;
     let token = auth["token"].as_str().unwrap_or_default();
     if !dev_routes::constant_time_eq(token, dev_routes::dev_repl_auth_token()) {
-        ws.send(Message::Text(
+        ws.send(Message::text(
             json!({"error":"Invalid dev token."}).to_string(),
         ))
         .await?;
         return Ok(());
     }
     if crate::debug::session::client_connected() {
-        ws.send(Message::Text(
+        ws.send(Message::text(
             json!({"error":"Another debugger is attached."}).to_string(),
         ))
         .await?;
@@ -177,7 +177,7 @@ async fn bridge(
     if serde_json::from_str::<Value>(&attached)?["success"] != true {
         return Ok(());
     }
-    ws.send(Message::Text(
+    ws.send(Message::text(
         json!({"event":"ready","files":files,"root":root}).to_string(),
     ))
     .await?;
@@ -193,11 +193,11 @@ async fn bridge(
                 let text=data?;
                 drop(frame);
                 frame=Box::pin(read_frame(&mut reader));
-                Message::Text(text)
+                Message::text(text)
             }
             _=heartbeat.tick()=>{
                 if last_seen.elapsed()>Duration::from_secs(45){break;}
-                Message::Ping(vec![])
+                Message::Ping(Default::default())
             }
             input=ws.next()=>{
                 let Some(Ok(input))=input else {break};
@@ -215,7 +215,7 @@ async fn bridge(
                 if matches!(command,"source"|"setBreakpoints") && !files.iter().any(|f| f==file) {break;}
                 if command=="source" {
                     let content=source(&root,file).await;
-                    Message::Text(json!({"type":"response","request_seq":seq,"success":content.is_some(),
+                    Message::text(json!({"type":"response","request_seq":seq,"success":content.is_some(),
                         "message":"Source unavailable or over 512 KiB.","body":{"content":content}}).to_string())
                 } else {
                     let arguments=match command {

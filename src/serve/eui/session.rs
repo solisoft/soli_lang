@@ -232,7 +232,7 @@ pub fn upgrade(
             Err(why) => {
                 eprintln!("[EUI] refusing the session: {}", printable(&why));
                 let _ = ws_write
-                    .send(Message::Binary(
+                    .send(Message::binary(
                         Frame::Error {
                             code: 1,
                             message: format!("expected Hello: {why}"),
@@ -292,7 +292,7 @@ pub fn upgrade(
         };
         if offered.is_none()
             && ws_write
-                .send(Message::Binary(
+                .send(Message::binary(
                     Frame::Welcome(Welcome {
                         // The version both ends speak, not this one's own: a
                         // server that answered with its highest would lock out
@@ -335,7 +335,7 @@ pub fn upgrade(
                 );
             }
             for bytes in owed {
-                if ws_write.send(Message::Binary(bytes.clone())).await.is_err() {
+                if ws_write.send(Message::binary(bytes.clone())).await.is_err() {
                     return;
                 }
             }
@@ -432,7 +432,7 @@ pub fn upgrade(
         if let Some(tree) = offered.filter(|_| connected) {
             let mut rendered: Vec<Vec<u8>> = Vec::new();
             while let Ok(Ok(Message::Binary(bytes))) = rx.try_recv() {
-                rendered.push(bytes);
+                rendered.push(bytes.into());
             }
             let adopted = !already && is_the_tree_they_have(tree, &rendered);
             let start = if adopted {
@@ -457,7 +457,7 @@ pub fn upgrade(
                 start,
             });
             if ws_write
-                .send(Message::Binary(welcome.encode()))
+                .send(Message::binary(welcome.encode()))
                 .await
                 .is_err()
             {
@@ -468,7 +468,7 @@ pub fn upgrade(
             // thing.
             if !adopted {
                 for frame in rendered {
-                    if ws_write.send(Message::Binary(frame)).await.is_err() {
+                    if ws_write.send(Message::binary(frame)).await.is_err() {
                         return;
                     }
                 }
@@ -538,13 +538,13 @@ pub fn upgrade(
                         .duration_since(web_time::UNIX_EPOCH)
                         .map_or(0, |d| d.as_nanos() as u64)
                         .to_le_bytes();
-                    let _ = sender.try_send(Ok(Message::Binary(Frame::Ping(nonce).encode())));
+                    let _ = sender.try_send(Ok(Message::binary(Frame::Ping(nonce).encode())));
                     continue;
                 }
                 }
             };
             if !budget.allow() {
-                let _ = sender.try_send(Ok(Message::Binary(
+                let _ = sender.try_send(Ok(Message::binary(
                     Frame::Error {
                         code: 429,
                         message: "too many frames".into(),
@@ -557,7 +557,7 @@ pub fn upgrade(
                 Message::Binary(b) => b,
                 Message::Close(_) => break,
                 Message::Text(_) => {
-                    let _ = sender.try_send(Ok(Message::Binary(
+                    let _ = sender.try_send(Ok(Message::binary(
                         Frame::Error {
                             code: 2,
                             message: "binary frames only".into(),
@@ -571,7 +571,7 @@ pub fn upgrade(
             let mut frame = match Frame::decode(&bytes) {
                 Ok(f) => f,
                 Err(e) => {
-                    let _ = sender.try_send(Ok(Message::Binary(
+                    let _ = sender.try_send(Ok(Message::binary(
                         Frame::Error {
                             code: e.code(),
                             message: e.to_string(),
@@ -689,7 +689,7 @@ pub fn upgrade(
                 }
                 Frame::Resync => {
                     if !budget.allow_cost(RESYNC_COST - 1.0) {
-                        let _ = sender.try_send(Ok(Message::Binary(
+                        let _ = sender.try_send(Ok(Message::binary(
                             Frame::Error {
                                 code: 429,
                                 message: "too many resyncs".into(),
@@ -713,7 +713,7 @@ pub fn upgrade(
                     }
                 }
                 Frame::Ping(n) => {
-                    let _ = sender.try_send(Ok(Message::Binary(Frame::Pong(n).encode())));
+                    let _ = sender.try_send(Ok(Message::binary(Frame::Pong(n).encode())));
                 }
                 Frame::Viewport(v) => {
                     if !post(
@@ -748,7 +748,7 @@ pub fn upgrade(
                 | Frame::Blob(_)
                 | Frame::Fetch { .. }
                 | Frame::Asset(_) => {
-                    let _ = sender.try_send(Ok(Message::Binary(
+                    let _ = sender.try_send(Ok(Message::binary(
                         Frame::Error {
                             code: 301,
                             message: "server-only frame".into(),
@@ -767,7 +767,7 @@ pub fn upgrade(
                         Chunk::More => {}
                         Chunk::Refused { code, why } => {
                             eprintln!("[EUI] {component}: refusing an upload: {}", printable(&why));
-                            let _ = sender.try_send(Ok(Message::Binary(
+                            let _ = sender.try_send(Ok(Message::binary(
                                 Frame::Error { code, message: why }.encode(),
                             )));
                             break;
@@ -1180,7 +1180,7 @@ async fn post(
     // raised is neither — the state is unchanged, the screen still right,
     // and the next click works — so that stays a log line.
     let fail = |code: u32, message: &str| {
-        let _ = sender.try_send(Ok(Message::Binary(
+        let _ = sender.try_send(Ok(Message::binary(
             Frame::Error {
                 code,
                 message: message.into(),

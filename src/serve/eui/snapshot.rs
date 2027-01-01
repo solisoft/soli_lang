@@ -106,7 +106,7 @@ impl Capture {
     fn drain(&self) -> Vec<Vec<u8>> {
         let mut out = Vec::new();
         while let Ok(Ok(Message::Binary(bytes))) = self.frames.try_recv() {
-            out.push(bytes);
+            out.push(bytes.into());
         }
         out
     }
@@ -881,7 +881,7 @@ mod tests {
         let sender = capture.sender();
         for i in 0..200u32 {
             sender
-                .try_send(Ok(Message::Binary(vec![0x03, i as u8])))
+                .try_send(Ok(Message::binary(vec![0x03, i as u8])))
                 .expect("an unbounded queue never refuses");
         }
         let drained = capture.drain();

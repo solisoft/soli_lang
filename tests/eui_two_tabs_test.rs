@@ -99,7 +99,7 @@ impl Tab {
     }
 
     fn send(&mut self, frame: Frame) -> Outcome {
-        Ok(self.0.send(Message::Binary(frame.encode()))?)
+        Ok(self.0.send(Message::binary(frame.encode()))?)
     }
 
     /// Read until the server sends a tree or a change to it.

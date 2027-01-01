@@ -619,7 +619,7 @@ fn send_or_close(
     bytes: Vec<u8>,
     deadline: web_time::Instant,
 ) {
-    let mut message = Ok(Message::Binary(bytes));
+    let mut message = Ok(Message::binary(bytes));
     loop {
         match sender.try_send(message) {
             Ok(()) => return,

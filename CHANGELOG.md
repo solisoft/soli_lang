@@ -2,12 +2,14 @@
 
 ## [Unreleased]
 
-A call to a compiled Zeus function takes half the time, and binary data crosses without a copy.
+A call to a compiled Zeus function takes half the time, binary data crosses without a copy, and an open WebSocket takes less memory.
 
 ### Performance
 
 - **A call to a Zeus function takes half the time.** It costs 47 ns instead of 84, less than a call of an empty Soli function. A call in a loop remembers the function it found, and no longer looks for it by name each time. [Arrays are copied](https://soli.solisoft.net/docs/language/zeus#arrays-are-copied)
 - **`Bytes` cross to Zeus without a copy, and hold bytes.** They were kept as base64 inside, so each method and each call to Zeus decoded all of them. For 128 KiB, `length` and `slice` of a few bytes take 0.2 µs instead of 51, `to_string` 4 instead of 54, and a Zeus function that reads them 0.1 instead of 46. `print` of a `Bytes` now says how many bytes it holds, where it showed the base64. [Bytes](https://soli.solisoft.net/docs/builtins/bytes#bytes)
+- **An open WebSocket takes less memory.** Each connection kept 8 KB to read into. It now keeps 1 KB, and still as much as its longest message once it has received one. A server with 16 workers that exchanges short messages with 16,384 connections takes 306 MB instead of 524, and answers as many of them a second. LiveViews gain it too. [Performance](https://soli.solisoft.net/docs/core-concepts/websockets#performance)
+- **A message sent to many WebSockets is held once.** A `broadcast` made a copy of it for each connection. They now share one. Messages of 16 KB sent to 1,024 connections go from about 465,000 to 820,000 deliveries a second. [Performance](https://soli.solisoft.net/docs/core-concepts/websockets#performance)
 
 ## [3.13.0] - 2027-01-01
 

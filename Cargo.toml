@@ -219,10 +219,10 @@ http-body-util = "0.1"
 # "signal" powers the graceful-drain listener in `serve::spawn_drain_on_signal`.
 tokio = { version = "1", features = ["sync", "macros", "rt", "time", "io-util"] }
 tokio-stream = "0.1"
-tokio-tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 bytes = "1.11.1"
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
-tungstenite = "0.24"
+tungstenite = "0.30"
 lru = "0.18"
 futures-util = "0.3"
 crossbeam-channel = "0.5"
@@ -490,8 +490,8 @@ reqwest = { version = "0.12", features = ["rustls-tls", "blocking", "cookies", "
 ureq = { version = "2.9", features = ["json"] }
 hyper-util = { version = "0.1", features = ["tokio", "server", "server-auto"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "process", "io-std", "signal", "fs"] }
-tokio-tungstenite = "0.24"
-hyper-tungstenite = "0.15"
+tokio-tungstenite = "0.30"
+hyper-tungstenite = "0.30"
 notify = "8"
 image = { version = "0.25", default-features = false, features = ["webp", "rayon"] }
 webp = "0.3"

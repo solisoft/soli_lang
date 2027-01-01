@@ -697,7 +697,7 @@ impl WebSocketRegistry {
     /// Send a binary frame to a specific connection, if it is still there.
     pub async fn send_binary(&self, id: &Uuid, bytes: Vec<u8>) {
         if let Some(outbox) = self.connections.outbox(id) {
-            outbox.send(Message::Binary(bytes));
+            outbox.send(Message::binary(bytes));
         }
     }
 
@@ -813,7 +813,7 @@ impl WebSocketRegistry {
         if let Some(outbox) = self.connections.outbox(id) {
             let close_frame = tungstenite::protocol::CloseFrame {
                 code: tungstenite::protocol::frame::coding::CloseCode::Normal,
-                reason: std::borrow::Cow::Owned(reason.to_string()),
+                reason: reason.into(),
             };
             outbox.send(Message::Close(Some(close_frame)));
         }
@@ -1519,8 +1519,8 @@ impl WebSocketHandlerAction {
                         }
                         "send" => {
                             action.send = match soli_stdlib::bytes::contents(v) {
-                                Some(bytes) => Some(Message::Binary(bytes)),
-                                None => action_payload_to_string(v).map(Message::Text),
+                                Some(bytes) => Some(Message::binary(bytes)),
+                                None => action_payload_to_string(v).map(Message::text),
                             };
                         }
                         "broadcast" => {
@@ -2765,7 +2765,7 @@ mod tests {
             );
         }
         let action = WebSocketHandlerAction::from_value(&Value::Hash(Rc::new(RefCell::new(hash))));
-        assert_eq!(action.send, Some(Message::Binary(sent)));
+        assert_eq!(action.send, Some(Message::binary(sent)));
         assert_eq!(action.broadcast, None);
         assert_eq!(action.broadcast_room, None);
         Ok(())
