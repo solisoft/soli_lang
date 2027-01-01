@@ -60,10 +60,6 @@ mod host {
         load(name)
     }
 
-    pub fn compiler() -> Option<std::path::PathBuf> {
-        None
-    }
-
     pub fn load(_name: &str) -> Result<Rc<Class>, String> {
         #[cfg(target_arch = "wasm32")]
         return Err(crate::platform::unsupported_on_edge("Zeus.load"));
@@ -75,11 +71,6 @@ mod host {
 /// The library at `path`, as a class called `name`.
 pub(super) fn class_at(path: &std::path::Path, name: &str) -> Result<Rc<Class>, String> {
     host::class_at(path, name)
-}
-
-/// The Zeus compiler of this machine.
-pub(super) fn compiler() -> Option<std::path::PathBuf> {
-    host::compiler()
 }
 
 #[cfg(unix)]
@@ -226,22 +217,22 @@ mod host {
             Err(e) => return Err(format!("Zeus.load() cannot read {shown}: {e}")),
         }
         let suffix = std::env::consts::DLL_SUFFIX;
-        let Some(zeus) = compiler() else {
-            let library = source.with_file_name(format!("lib{name}{suffix}"));
-            if !library.exists() {
-                return Err(format!(
-                    "Zeus.load() cannot compile {shown}: there is no `zeus` on the PATH — see \
-                     https://github.com/solisoft/zeus"
-                ));
+        let zeus = match crate::zeus_compiler::get() {
+            Ok(zeus) => zeus,
+            Err(why) => {
+                let library = source.with_file_name(format!("lib{name}{suffix}"));
+                if !library.exists() {
+                    return Err(format!("Zeus.load() cannot compile {shown}: {why}"));
+                }
+                static ONCE: std::sync::Once = std::sync::Once::new();
+                ONCE.call_once(|| {
+                    eprintln!(
+                        "warning: {shown} is not compiled, and lib{name}{suffix} is used as it \
+                         is: {why}"
+                    );
+                });
+                return Ok(None);
             }
-            static ONCE: std::sync::Once = std::sync::Once::new();
-            ONCE.call_once(|| {
-                eprintln!(
-                    "warning: there is no `zeus` on the PATH, so {shown} is not compiled: \
-                     using lib{name}{suffix} as it is"
-                );
-            });
-            return Ok(None);
         };
 
         let failed = |what: &str, e: std::io::Error| format!("Zeus.load({name}): {what}: {e}");
@@ -321,14 +312,6 @@ mod host {
         let json: Json = serde_json::from_slice(&manifest).ok()?;
         let files = json["sources"].as_array()?.iter();
         files.map(|f| f.as_str().map(str::to_string)).collect()
-    }
-
-    /// `zeus`, as the shell would find it.
-    pub fn compiler() -> Option<PathBuf> {
-        std::env::split_paths(&std::env::var_os("PATH")?)
-            .map(|dir| dir.join("zeus"))
-            .find(|file| file.is_file())
-            .and_then(|file| std::path::absolute(file).ok())
     }
 
     /// Removes the libraries of the versions before this one. One that is

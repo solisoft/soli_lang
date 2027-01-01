@@ -360,6 +360,8 @@ pub enum Command {
         all: bool,
         json: bool,
     },
+    /// `soli zeus install`: the Zeus compiler, without waiting for a block.
+    ZeusInstall,
     /// `soli zeus build [folder]` — compile the app's `@zeus{ … }` blocks into
     /// `native/zeus`, which is where a server in production looks for them.
     ZeusBuild {
@@ -971,7 +973,7 @@ pub fn print_usage() {
     eprintln!("       soli lint --duplicates [--min-body-statements N | --min-statements N]");
     eprintln!("       soli openapi --soli SPEC.json | --typescript SPEC.json | --check BASE.json CURRENT.json");
     eprintln!("       soli quality [--ci|--baseline] | bench --baseline|--check");
-    eprintln!("       soli zeus build [folder] | suggest [path] [--profile FILE] [--all] [--json]");
+    eprintln!("       soli zeus build [folder] | install | suggest [path] [--profile FILE] [--all] [--json]");
     eprintln!(
         "       soli lint --architecture|--cycles|--duplicates|--complexity | graph --domains"
     );
@@ -1000,6 +1002,7 @@ pub fn print_usage() {
     eprintln!("  soli db:indexes [folder]");
     eprintln!("  soli routes [folder] [-g PATTERN] [--json]");
     eprintln!("  soli zeus build [folder]");
+    eprintln!("  soli zeus install");
     eprintln!("  {ZEUS_SUGGEST_USAGE}");
     eprintln!("  soli i18n:export <locale> [folder] [--force]");
     eprintln!("  soli i18n:missing <locale> [folder] [--from <locale>]");
@@ -2150,12 +2153,17 @@ pub fn parse_args() -> Options {
             }
             "zeus" => {
                 let folder = match &args[i + 1..] {
+                    [install] if install == "install" => {
+                        options.command = Command::ZeusInstall;
+                        return options;
+                    }
                     [build] if build == "build" => ".".to_string(),
                     [build, folder] if build == "build" && !folder.starts_with('-') => {
                         folder.clone()
                     }
                     _ => {
                         eprintln!("Usage: soli zeus build [folder]");
+                        eprintln!("       soli zeus install");
                         eprintln!("       {ZEUS_SUGGEST_USAGE}");
                         process::exit(64);
                     }

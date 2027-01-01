@@ -243,12 +243,8 @@ fn mark_used(library: &Path) {
 }
 
 fn compiler(at: &str) -> Result<PathBuf, String> {
-    super::zeus::compiler().ok_or_else(|| {
-        format!(
-            "the @zeus block of {at} cannot be compiled: there is no `zeus` on the PATH — see \
-             https://github.com/solisoft/zeus"
-        )
-    })
+    crate::zeus_compiler::get()
+        .map_err(|why| format!("the @zeus block of {at} cannot be compiled: {why}"))
 }
 
 /// The block on its own lines of a file, with its functions exported.
@@ -345,12 +341,6 @@ pub fn for_bundle(root: &Path, target: Option<&str>) -> Result<(), Vec<String>> 
         };
         format!("{os}-{processor}")
     });
-    if system == this_system() && super::zeus::compiler().is_some() {
-        for block in build(root)? {
-            println!("  Compiled {block}");
-        }
-        return Ok(());
-    }
     let suffix = match system.split_once('-') {
         Some(("macos", _)) => ".dylib",
         _ => ".so",
@@ -366,6 +356,14 @@ pub fn for_bundle(root: &Path, target: Option<&str>) -> Result<(), Vec<String>> 
             block.at()
         ))
     });
+    // A compiler is worth a download for the blocks that are not there only.
+    let here = system == this_system();
+    if here && (!missing.is_empty() || crate::zeus_compiler::ready().is_some()) {
+        for block in build(root)? {
+            println!("  Compiled {block}");
+        }
+        return Ok(());
+    }
     if missing.is_empty() {
         Ok(())
     } else {
@@ -476,7 +474,7 @@ pub fn mistakes(text: &str) -> Vec<TypeError> {
     if blocks.is_empty() {
         return Vec::new();
     }
-    let Some(zeus) = super::zeus::compiler() else {
+    let Some(zeus) = crate::zeus_compiler::checker() else {
         return Vec::new();
     };
     let mut found = Vec::new();

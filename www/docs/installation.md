@@ -65,6 +65,9 @@ the artifact. A release that fails either is not installed. `install.sh` checks 
 same two things once the release key is written into it (it needs `openssl` then);
 until then it checks the published SHA-256 only.
 
+Both also download [Zeus](zeus.md#the-compiler), the compiler of `@zeus` blocks, to
+`~/.soli/bin` (2 MB). `SOLI_ZEUS_DOWNLOAD=0` leaves it out.
+
 ### Via Cargo
 
 ```bash

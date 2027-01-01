@@ -19705,6 +19705,21 @@
       ]
     },
     {
+      "title": "soli zeus install",
+      "type": "command",
+      "category": "Language Reference",
+      "path": "/docs/language/zeus#the-compiler",
+      "signature": "soli zeus install",
+      "description": "Downloads the Zeus compiler to ~/.soli/bin. Soli does it itself with soli update, or when the first @zeus block needs it.",
+      "keywords": [
+        "zeus",
+        "compiler",
+        "download",
+        "clang",
+        "SOLI_ZEUS_DOWNLOAD"
+      ]
+    },
+    {
       "title": "soli zeus suggest",
       "type": "command",
       "category": "Language Reference",

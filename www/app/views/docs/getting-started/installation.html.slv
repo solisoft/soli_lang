@@ -116,6 +116,9 @@ cargo install --path . --locked --no-default-features \
     <p class="text-gray-400 mb-4">
         The download is checked before anything is installed: against the SHA-256 published beside it, and &mdash; on a binary built with a release key &mdash; against the release&rsquo;s signature, which only the key&rsquo;s holder can make and which names the version and the artifact. A release that fails either is not installed. <code>install.sh</code> checks the same two things once the release key is written into it (it needs <code>openssl</code> then); until then it checks the published SHA-256 only.
     </p>
+    <p class="text-gray-400 mb-4">
+        Both also download <a href="/docs/language/zeus#the-compiler" class="text-amber-400 hover:underline">Zeus</a>, the compiler of <code>@zeus</code> blocks, to <code>~/.soli/bin</code> (2&nbsp;MB). <code>SOLI_ZEUS_DOWNLOAD=0</code> leaves it out.
+    </p>
 
     <h2 class="text-2xl font-bold text-white mb-6 flex items-center gap-3">
         <div class="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500/20 text-amber-400">3</div>

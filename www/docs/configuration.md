@@ -223,6 +223,8 @@ Used when serving an encrypted / protected `.soli` bundle (see [Encrypted & Prot
 | `SOLI_RELEASE_BASE_URL` | Base URL `soli build --standalone --target <t>` **and the version pin** download release runtimes from (layout: `{base}/v{version}/soli-{target}.tar.gz` + `.sha256`, and `.sig` for a soli built with a release key). For mirrors and air-gapped machines. Note the pin *executes* what it fetches, where a cross-target build only embeds it — point this at a host you trust. | GitHub releases |
 | `SOLI_ALLOW_UNSIGNED_RUNTIME` | `1` lets a soli built with a release key download a pinned or cross-target runtime whose release publishes no signature (one from before releases were signed). Its SHA-256 is still checked; a signature that is present and wrong is refused whatever this says. | unset |
 | `SOLI_NO_PIN` | Set to `1` to ignore an exact `soli_version` pin in `soli.toml` and run the soli you invoked. For CI, air-gapped machines, and bisecting a version-dependent bug. | unset |
+| `SOLI_ZEUS_DOWNLOAD` | `0` keeps Soli from downloading the [Zeus compiler](zeus.md#the-compiler): it then uses the `zeus` of the `PATH`, if there is one. A server in production never downloads it. | unset |
+| `SOLI_ZEUS_RELEASE_BASE_URL` | Base URL of the Zeus releases (layout: `{base}/v{version}/zeus-{system}.tar.gz`). For mirrors. The SHA-256 is in Soli, so a mirror cannot give another file. | GitHub releases |
 | `SOLI_PINNED_EXEC` | Set by soli on itself when it switches to a pinned version, carrying that version. Its presence stops the child switching again, so a toolchain whose compiled version disagrees with its release tag cannot loop. Not something you set. | unset |
 
 ### Production logging (`SOLI_LOG`)

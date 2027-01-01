@@ -42,9 +42,23 @@ print(TextTools.count_lines("a\nb\n"))   # 2
 - A block does not go in a view. Write it in a service, and call the service from the view.
 - `#{…}` puts nothing into a block, except in the strings of its own code: machine code is never made from the data of a program.
 
-A script, `soli test` and `soli serve --dev` compile a block when they run it, in about 80 ms, and keep the result in `~/.cache/soli/zeus` for the next time. This needs `zeus` and `clang`, as [below](#in-development). Under `--dev`, an edit of the block is compiled as soon as the file is saved.
+A script, `soli test` and `soli serve --dev` compile a block when they run it, in about 80 ms, and keep the result in `~/.cache/soli/zeus` for the next time. Soli [brings the compiler](#the-compiler); `clang` has to be installed. Under `--dev`, an edit of the block is compiled as soon as the file is saved.
 
-A mistake is shown at its line in the Soli file, and so is an index out of bounds when the function runs. `soli check` verifies the calls to a block against the types of its functions and, with `zeus` on the `PATH`, the code of the block too.
+A mistake is shown at its line in the Soli file, and so is an index out of bounds when the function runs. `soli check` verifies the calls to a block against the types of its functions and, once the compiler is there, the code of the block too.
+
+### The compiler
+
+Soli comes with Zeus. `install.sh` and `soli update` download the compiler with Soli, to `~/.soli/bin`. Where it is missing, Soli downloads it when the first block needs it. To have it now, for an image or before you go offline:
+
+```bash
+soli zeus install
+```
+
+- Zeus calls `clang` 16 or later, which Soli does not install: it is the package `clang` on Linux, and comes with the command line tools of Xcode on macOS.
+- Each Soli asks for one version of Zeus and holds its SHA-256. A file that is not the one it expects is refused.
+- A `zeus` on the `PATH` comes first. There is no download for a Mac with an Intel processor: [build Zeus](https://github.com/solisoft/zeus) there.
+- An installation as root leaves the compiler out. Soli downloads it for each user who needs it.
+- A server in production downloads nothing. `SOLI_ZEUS_DOWNLOAD=0` keeps Soli from doing it anywhere, and `SOLI_ZEUS_RELEASE_BASE_URL` names a mirror.
 
 ### Before a deployment
 
@@ -127,7 +141,7 @@ The library describes its own functions, so there is nothing to declare in Soli.
 
 Under `soli serve --dev`, `Zeus.load("stats")` compiles `native/stats.zs` when it first needs it, and again when that file, or one that it imports, has changed. Edit the source, reload the page, and the new version answers. A mistake in the source raises an error with the message of the compiler and its place in the file.
 
-This needs `zeus` on the `PATH`, and `clang`, which Zeus calls. Without `zeus`, Soli uses the library that is in `native/` and says so in the log.
+Soli [brings the compiler](#the-compiler), which needs `clang`. Where Zeus cannot work, Soli uses the library that is in `native/` and says why in the log.
 
 The result goes to `tmp/zeus`. The library in `native/` is neither used nor changed. A name given as a path is never compiled.
 

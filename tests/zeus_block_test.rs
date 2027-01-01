@@ -54,8 +54,11 @@ fn block(answer: &str) -> String {
 fn app(root: &Path) -> Res {
     use std::os::unix::fs::PermissionsExt;
     write(root, "bin/zeus", ZEUS)?;
-    let zeus = root.join("bin/zeus");
-    std::fs::set_permissions(zeus, std::fs::Permissions::from_mode(0o755))?;
+    write(root, "clang/clang", "#!/bin/sh\n")?;
+    for program in ["bin/zeus", "clang/clang"] {
+        let program = root.join(program);
+        std::fs::set_permissions(program, std::fs::Permissions::from_mode(0o755))?;
+    }
     write(
         root,
         "app/config/routes.sl",
@@ -94,7 +97,8 @@ fn soli(root: &Path, zeus: bool, args: &[&str]) -> Command {
     let path = if zeus {
         format!("{}:{path}", root.join("bin").display())
     } else {
-        "/usr/bin:/bin".to_string()
+        // `clang` is not in every /usr/bin: this one is always there.
+        format!("{}:/usr/bin:/bin", root.join("clang").display())
     };
     command
         .args(args)
@@ -102,6 +106,9 @@ fn soli(root: &Path, zeus: bool, args: &[&str]) -> Command {
         .env("PATH", path)
         .env("ZEUS_LOG", root.join("zeus.log"))
         .env("XDG_CACHE_HOME", root.join("cache"))
+        // Where a compiler is downloaded to, and never from the network.
+        .env("HOME", root.join("home"))
+        .env("SOLI_ZEUS_RELEASE_BASE_URL", "http://127.0.0.1:9")
         .env("SOLI_BUNDLE_KEY", "a key for this test")
         .env("SOLI_HTTP_ALLOW_HOSTS", "127.0.0.1")
         .env("SOLI_DB_ADAPTER", "sqlite")
@@ -211,12 +218,138 @@ fn a_script_compiles_its_blocks_once() -> Res {
     );
     assert!(text.contains("none.sl:4:3"), "{text}");
 
-    let output = soli(root, false, &["none.sl"]).output()?;
-    assert!(
-        said(&output).contains("there is no `zeus` on the PATH"),
-        "{}",
-        said(&output)
-    );
+    Ok(())
+}
+
+#[test]
+fn a_compiler_is_downloaded_where_there_is_none() -> Res {
+    if no_compiler() {
+        return Ok(());
+    }
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    app(root)?;
+    write(
+        root,
+        "app/five.sl",
+        &(block("answer 5") + "print(Demo.answer)\n"),
+    )?;
+    let refused = |command: &mut Command, why: &str| -> Res {
+        let output = command.output()?;
+        assert!(!output.status.success());
+        let text = said(&output);
+        let wanted = "the @zeus block of five.sl:2 cannot be compiled: ";
+        assert!(text.contains(wanted) && text.contains(why), "{text}");
+        assert!(!root.join("home/.soli/bin").exists(), "nothing was kept");
+        Ok(())
+    };
+
+    // Nothing answers there, or it answers something else than Zeus.
+    let mut command = soli(root, false, &["five.sl"]);
+    refused(&mut command, "http://127.0.0.1:9/v")?;
+    let server = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let url = format!("http://{}/mirror/", server.local_addr()?);
+    let asked = std::thread::spawn(move || -> std::io::Result<String> {
+        use std::io::{Read, Write};
+        let (mut stream, _) = server.accept()?;
+        let mut request = [0; 1024];
+        let read = stream.read(&mut request)?;
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nzeus")?;
+        Ok(String::from_utf8_lossy(&request[..read]).into_owned())
+    });
+    if solilang::zeus_compiler::has_a_release() {
+        let mut command = soli(root, false, &["five.sl"]);
+        command.env("SOLI_ZEUS_RELEASE_BASE_URL", url);
+        refused(&mut command, "its SHA-256 is ")?;
+        let asked = asked.join().map_err(|_| "the mirror stopped")??;
+        assert!(asked.starts_with("GET /mirror/v"), "{asked}");
+    }
+
+    let mut command = soli(root, false, &["five.sl"]);
+    command.env("SOLI_ZEUS_DOWNLOAD", "0");
+    refused(&mut command, "SOLI_ZEUS_DOWNLOAD forbids")?;
+    let mut command = soli(root, false, &["five.sl"]);
+    refused(command.env("PATH", "/nowhere"), "Zeus needs `clang`")?;
+
+    // Once it is there, no `zeus` on the PATH is needed.
+    let version = solilang::zeus_compiler::VERSION;
+    let kept = root.join(format!("home/.soli/bin/zeus-{version}"));
+    std::fs::create_dir_all(kept.parent().ok_or("no parent")?)?;
+    std::fs::copy(root.join("bin/zeus"), &kept)?;
+    let output = soli(root, false, &["five.sl"]).output()?;
+    assert_eq!(said(&output), "5\n");
+    let output = soli(root, false, &["zeus", "install"]).output()?;
+    let wanted = format!("Zeus {version} is at {}\n", kept.display());
+    assert_eq!(said(&output), wanted);
+    let output = soli(root, true, &["zeus", "install"]).output()?;
+    assert!(said(&output).contains("the `zeus` of the PATH"));
+    Ok(())
+}
+
+/// The release that Soli asks for, from where it is published: its digest, and
+/// what the two say to each other.
+#[test]
+fn the_real_compiler_compiles_a_block() -> Res {
+    if std::env::var_os("CI").is_none() {
+        test_skip::skip("zeus", "it is downloaded from GitHub only where CI is set");
+        return Ok(());
+    }
+    if !solilang::zeus_compiler::has_a_release() {
+        test_skip::skip("zeus", "there is no release of Zeus for this system");
+        return Ok(());
+    }
+    if let Err(e) = Command::new("clang").arg("--version").output() {
+        test_skip::skip("clang", &e.to_string());
+        return Ok(());
+    }
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let script = r#"Tools = @zeus{
+  def lines(text: String) -> Int
+    count = 0
+    for byte in text.bytes
+      count += 1 if byte == 10
+    end
+    count
+  end
+
+  def scale(values: Float[], by: Float) -> Float[]
+    result = Array.new(values.length, 0.0)
+    for i in 0...values.length
+      result[i] = values[i] * by
+    end
+    result
+  end
+
+  def at(values: Int[], place: Int) -> Int
+    values[place]
+  end
+}
+print(Tools.lines("one\ntwo\n"))
+print(Tools.scale([1.5, 2], 1.5))
+print(Tools.at([7, 8], 1))
+print(Tools.at([7, 8], 2) rescue "out of bounds")
+"#;
+    write(root, "real.sl", script)?;
+    let soli = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_soli"))
+            .args(args)
+            .current_dir(root)
+            .env("HOME", root)
+            .env("XDG_CACHE_HOME", root.join("cache"))
+            .output()
+    };
+    // GitHub may not answer the first time.
+    let mut tries = 1;
+    while !soli(&["zeus", "install"])?.status.success() && tries < 4 {
+        tries += 1;
+        std::thread::sleep(Duration::from_secs(5));
+    }
+    let output = soli(&["real.sl"])?;
+    assert_eq!(said(&output), "2\n[2.25, 3]\n8\nout of bounds\n");
+    let output = soli(&["check", "real.sl"])?;
+    assert!(output.status.success(), "{}", said(&output));
     Ok(())
 }
 
@@ -385,7 +518,7 @@ fn a_bundle_takes_the_libraries_along() -> Res {
     let output = soli(root, false, &build).output()?;
     assert!(!output.status.success());
     assert!(
-        said(&output).contains("is not compiled for"),
+        said(&output).contains("the @zeus block of app/services/demo.sl:2 cannot be compiled"),
         "{}",
         said(&output)
     );

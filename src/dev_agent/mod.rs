@@ -323,7 +323,7 @@ impl Agent {
             next.push("way `types`: write the types of `to_write` in the signature and nothing else; Soli then compiles the function itself. A wrong type on a parameter changes nothing. A wrong type on the result raises: write `-> Float` if it can have decimals, and leave the function alone if it can be nil.");
         }
         if zeus {
-            next.push("way `zeus`: read docs/zeus.md first (`soli update docs` brings it). Write the signature in a `@zeus{ … }` block, with the functions of `with`. When `loop_line` is set, move this loop only. Replace each `?` by a type. With strength `maybe`, keep the change only if you measured that it is faster.");
+            next.push("way `zeus`: read docs/zeus.md first (`soli update docs` brings it). Write the signature in a `@zeus{ … }` block, with the functions of `with`. When `loop_line` is set, move this loop only. Replace each `?` by a type. Soli downloads the Zeus compiler itself; `clang` has to be installed. With strength `maybe`, keep the change only if you measured that it is faster.");
         }
         if types || zeus {
             next.push("Leave alone a function with a small `share` of the time. After a change, run its spec with `test`: the answers must be the same. `replay` a request and compare `elapsed_us`: a compiled function has no time of its own here.");

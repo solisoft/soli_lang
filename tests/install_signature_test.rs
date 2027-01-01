@@ -30,7 +30,8 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 /// A release whose `soli` is a script that says its version.
 fn tarball() -> Vec<u8> {
-    let script = b"#!/bin/sh\necho \"soli 9.9.9\"\n";
+    let script =
+        b"#!/bin/sh\n[ \"$1\" = zeus ] && echo \"asked to $*\" && exit 1\necho \"soli 9.9.9\"\n";
     let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(
         Vec::new(),
         flate2::Compression::fast(),
@@ -190,6 +191,14 @@ fn the_installer_installs_only_what_the_release_key_signed() {
     let run = install(Some(sign(&private_pem, TAG, &name, &bytes)), Some(&public));
     assert!(run.output.contains("Signature verified."), "{}", run.output);
     assert!(run.installed, "{}", run.output);
+
+    // The compiler of `@zeus` blocks comes with it, but for root. Soli is
+    // installed without it all the same.
+    let is_root = unsafe { libc::geteuid() } == 0;
+    let asked = run.output.contains("asked to zeus install");
+    assert_eq!(asked, !is_root, "{}", run.output);
+    assert_eq!(run.output.contains("Zeus was not installed."), !is_root);
+    assert!(run.output.contains("Soli installed to"), "{}", run.output);
 
     // The same tarball signed as an older release: a rollback.
     let run = install(

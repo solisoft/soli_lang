@@ -266,6 +266,18 @@ if [ "$INSTALL_DIR" = "$SYSTEM_DIR" ]; then
   done
 fi
 
+# --- Zeus ---
+# The compiler of `@zeus` blocks, in the version that this Soli wants: it
+# downloads it itself, checks it against a digest it holds, and keeps it in
+# ~/.soli/bin. Not for root, whose HOME is not that of the other users: Soli
+# does the same for each of them when an application needs it.
+# SOLI_ZEUS_DOWNLOAD=0 leaves it out.
+SOLI_NUMBER=$(version_number "$NEW_VERSION")
+if [ "$IS_ROOT" != "1" ] && [ "${SOLI_ZEUS_DOWNLOAD:-}" != "0" ] && [ "${SOLI_NUMBER:-0}" -ge 3013000 ]; then
+  SOLI_NO_PIN=1 "${INSTALL_DIR}/soli" zeus install ||
+    echo "Zeus was not installed. Soli tries again when an application needs it."
+fi
+
 # --- Check PATH ---
 case ":${PATH}:" in
   *":${INSTALL_DIR}:"*) ;;

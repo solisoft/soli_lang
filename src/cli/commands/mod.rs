@@ -3155,6 +3155,9 @@ pub fn run_self_update(requested: Option<String>) -> Result<(), Box<dyn std::err
                 current_version
             );
             println!();
+            if let Ok(soli) = std::env::current_exe() {
+                update_zeus(&soli, current_version);
+            }
             return Ok(());
         }
         // A version named on the command line is installed even when older:
@@ -3410,6 +3413,7 @@ pub fn run_self_update(requested: Option<String>) -> Result<(), Box<dyn std::err
     println!();
     println!("  \x1b[32m\x1b[1m✓\x1b[0m Updated to v{}", latest_tag);
     println!();
+    update_zeus(&current_exe, latest_tag);
     Ok(())
 }
 
@@ -3973,6 +3977,53 @@ pub fn run_zeus_build(folder: &str) {
         }
     }
 }
+
+/// `soli zeus install`: the compiler, now and not with the first block.
+#[cfg(unix)]
+pub fn run_zeus_install() {
+    use solilang::zeus_compiler;
+    match zeus_compiler::install() {
+        Ok(zeus) if zeus.ends_with("zeus") => {
+            println!("Soli uses the `zeus` of the PATH: {}", zeus.display());
+        }
+        Ok(zeus) => println!("Zeus {} is at {}", zeus_compiler::VERSION, zeus.display()),
+        Err(why) => {
+            eprintln!("\x1b[31mError:\x1b[0m {why}");
+            process::exit(1);
+        }
+    }
+    if !zeus_compiler::has_clang() {
+        println!("{}", zeus_compiler::NEEDS_CLANG);
+    }
+}
+
+#[cfg(not(unix))]
+pub fn run_zeus_install() {
+    eprintln!("soli zeus install works on Linux and macOS only");
+    process::exit(1);
+}
+
+/// With `soli update`: the Zeus that the new `soli` wants, which it knows
+/// itself.
+#[cfg(unix)]
+fn update_zeus(soli: &Path, version: &str) {
+    let knows_it = solilang::module::compare_versions(version, "3.13.0").is_ge();
+    // Each user has theirs, and `sudo` can keep the HOME of who called it.
+    let is_root = unsafe { libc::geteuid() } == 0;
+    if !knows_it || is_root || solilang::zeus_compiler::is_refused() {
+        return;
+    }
+    let done = process::Command::new(soli)
+        .args(["zeus", "install"])
+        .env("SOLI_NO_PIN", "1")
+        .status();
+    if !done.is_ok_and(|status| status.success()) {
+        println!("  Zeus was not installed. Soli tries again when an application needs it.");
+    }
+}
+
+#[cfg(not(unix))]
+fn update_zeus(_soli: &Path, _version: &str) {}
 
 #[cfg(not(unix))]
 pub fn run_zeus_build(_folder: &str) {

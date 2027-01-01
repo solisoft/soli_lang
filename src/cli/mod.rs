@@ -195,6 +195,7 @@ pub fn run() {
             from,
         } => commands::i18n::run_i18n_missing(locale, folder, from.as_deref()),
         Command::ZeusBuild { folder } => commands::run_zeus_build(folder),
+        Command::ZeusInstall => commands::run_zeus_install(),
         Command::ZeusSuggest {
             path,
             profile,
