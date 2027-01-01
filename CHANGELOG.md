@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.13.0] - 2027-01-01
+
 Soli finds the functions of an application that are worth writing in Zeus, and brings the Zeus compiler with it.
 
 ### Features
