@@ -485,6 +485,12 @@ pub fn read(programs: &[(String, Program)]) -> Report {
     report
 }
 
+/// A path as the report writes it, on Windows too: the console, an agent and a
+/// profile name the same file.
+fn with_slashes(path: &str) -> String {
+    path.replace('\\', "/")
+}
+
 /// Reads an application, a folder or a file.
 pub fn of(root: &Path) -> Report {
     let has_app = root.join("app").is_dir();
@@ -510,7 +516,7 @@ pub fn of(root: &Path) -> Report {
             true => root,
             false => inside,
         };
-        let shown = shown.display().to_string();
+        let shown = with_slashes(&shown.to_string_lossy());
         let source = std::fs::read_to_string(&path).map_err(|e| e.to_string());
         match source.and_then(|source| crate::parse(&source).map_err(|e| e.to_string())) {
             Ok(program) => programs.push((shown, program)),
@@ -548,6 +554,7 @@ impl Report {
     /// Keeps what concerns a file, or the files of a folder, as named in the
     /// report.
     pub fn only(&mut self, path: &str) {
+        let path = &*with_slashes(path);
         let inside = |file: &str| {
             let rest = file.strip_prefix(path.trim_end_matches('/'));
             rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))

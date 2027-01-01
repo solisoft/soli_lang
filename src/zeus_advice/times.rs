@@ -33,7 +33,7 @@ impl Times {
 
     pub fn add(&mut self, file: &str, line: u32, amount: f64, calls: u64) {
         let here = self.by_line.entry(line).or_default();
-        let time = here.entry(file.to_string()).or_default();
+        let time = here.entry(super::with_slashes(file)).or_default();
         *time = (time.0 + amount, time.1 + calls);
         self.total += amount;
     }

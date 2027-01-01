@@ -290,6 +290,7 @@ fn a_report_on_a_file_keeps_what_goes_with_it() {
         // `sum_of` takes `Mix.up` along, so a change of `Mix.up` concerns it.
         ("app/mix.sl", 1, 0),
         ("app/mix.sl.old/", 1, 1),
+        ("app\\mix.sl.old", 1, 1),
         ("app/mi", 0, 0),
     ] {
         let mut report = read_all(&files);
@@ -340,7 +341,8 @@ fn the_time_of_a_function_holds_that_of_those_that_go_with_it() {
     let mut times = Times::in_ms();
     times.add("app/a.sl", 1, 2.0, 1);
     times.add("/home/me/shop/app/a.sl", 11, 4.0, 90);
-    times.add("app/b.sl", 3, 1.0, 5);
+    // As Windows writes it.
+    times.add("C:\\shop\\app\\b.sl", 3, 1.0, 5);
     times.add_elsewhere(1.0);
     report.add_times(&times);
 
