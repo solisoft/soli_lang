@@ -43,6 +43,12 @@ impl DevClient {
         self.send("GET", path, &[], None)
     }
 
+    /// The data of a `/__soli/*` page, behind the header that its own script
+    /// sends: reading it starts an analysis.
+    pub fn console(&self, path_and_query: &str) -> Result<HttpResponse, String> {
+        self.send("GET", path_and_query, &[("X-Soli-Console", "1")], None)
+    }
+
     /// A POST that passes the dev endpoints' same-origin gate.
     pub fn post(
         &self,

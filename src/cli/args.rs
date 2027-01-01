@@ -353,6 +353,13 @@ pub enum Command {
         /// Emit a machine-readable JSON array instead of the table.
         json: bool,
     },
+    /// `soli zeus suggest [path]`: the functions worth writing in Zeus.
+    ZeusSuggest {
+        path: String,
+        profile: Option<String>,
+        all: bool,
+        json: bool,
+    },
     /// `soli zeus build [folder]` — compile the app's `@zeus{ … }` blocks into
     /// `native/zeus`, which is where a server in production looks for them.
     ZeusBuild {
@@ -771,6 +778,45 @@ impl Default for ProfileArgs {
     }
 }
 
+const ZEUS_SUGGEST_USAGE: &str =
+    "soli zeus suggest [path] [--profile FILE.folded] [--all] [--json]";
+
+fn parse_zeus_suggest(args: &[String]) -> Command {
+    let refuse = |why: String| -> ! {
+        eprintln!("zeus suggest: {why}\nUsage: {ZEUS_SUGGEST_USAGE}");
+        process::exit(64);
+    };
+    let (mut path, mut profile) = (None, None);
+    let (mut all, mut json) = (false, false);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--all" => all = true,
+            "--json" => json = true,
+            "--profile" => match args.next() {
+                Some(file) => profile = Some(file.clone()),
+                None => refuse("--profile takes a file".into()),
+            },
+            "-h" | "--help" => {
+                println!("Usage: {ZEUS_SUGGEST_USAGE}");
+                process::exit(0);
+            }
+            other if other.starts_with("--profile=") => {
+                profile = Some(other["--profile=".len()..].to_string());
+            }
+            other if other.starts_with('-') => refuse(format!("unknown option {other}")),
+            _ if path.is_some() => refuse("takes one path".into()),
+            other => path = Some(other.to_string()),
+        }
+    }
+    Command::ZeusSuggest {
+        path: path.unwrap_or_else(|| ".".to_string()),
+        profile,
+        all,
+        json,
+    }
+}
+
 /// Parse the profiler flag at `args[*i]` (any argument starting with
 /// `--profile`), advancing `*i` past a separate value. Any of them turns the
 /// profiler on.
@@ -925,7 +971,7 @@ pub fn print_usage() {
     eprintln!("       soli lint --duplicates [--min-body-statements N | --min-statements N]");
     eprintln!("       soli openapi --soli SPEC.json | --typescript SPEC.json | --check BASE.json CURRENT.json");
     eprintln!("       soli quality [--ci|--baseline] | bench --baseline|--check");
-    eprintln!("       soli zeus build [folder]");
+    eprintln!("       soli zeus build [folder] | suggest [path] [--profile FILE] [--all] [--json]");
     eprintln!(
         "       soli lint --architecture|--cycles|--duplicates|--complexity | graph --domains"
     );
@@ -954,6 +1000,7 @@ pub fn print_usage() {
     eprintln!("  soli db:indexes [folder]");
     eprintln!("  soli routes [folder] [-g PATTERN] [--json]");
     eprintln!("  soli zeus build [folder]");
+    eprintln!("  {ZEUS_SUGGEST_USAGE}");
     eprintln!("  soli i18n:export <locale> [folder] [--force]");
     eprintln!("  soli i18n:missing <locale> [folder] [--from <locale>]");
     eprintln!("  soli graph build [folder] [--no-embed] [--database NAME] [--dry-run] [--fresh]");
@@ -2097,6 +2144,10 @@ pub fn parse_args() -> Options {
                 };
                 return options;
             }
+            "zeus" if args.get(i + 1).is_some_and(|arg| arg == "suggest") => {
+                options.command = parse_zeus_suggest(&args[i + 2..]);
+                return options;
+            }
             "zeus" => {
                 let folder = match &args[i + 1..] {
                     [build] if build == "build" => ".".to_string(),
@@ -2105,6 +2156,7 @@ pub fn parse_args() -> Options {
                     }
                     _ => {
                         eprintln!("Usage: soli zeus build [folder]");
+                        eprintln!("       {ZEUS_SUGGEST_USAGE}");
                         process::exit(64);
                     }
                 };

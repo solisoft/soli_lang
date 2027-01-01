@@ -82,6 +82,11 @@ pub(super) static SCREENS: &[Screen] = &[
         "Process and request metrics sampled every three seconds while visible.",
     ),
     page(
+        "/__soli/zeus",
+        "Zeus",
+        "Functions worth compiling, first those that the last requests spent their time in.",
+    ),
+    page(
         "/__soli/memory",
         "Memory",
         "Inspect retained instances, cycle paths and allocation sites.",
@@ -129,7 +134,10 @@ pub(super) async fn handle(
             .body(full(Bytes::new()))
             .unwrap();
     }
-    if method == "POST" || req.uri().query() == Some("data") {
+    // `data`, and for some screens more: `data&file=app/models/post.sl`.
+    let data = req.uri().query().and_then(|q| q.strip_prefix("data"));
+    let data = data.filter(|more| more.is_empty() || more.starts_with('&'));
+    if method == "POST" || data.is_some() {
         // Require an explicit same-origin fetch before starting any analysis.
         if !req
             .headers()
@@ -179,7 +187,7 @@ pub(super) async fn handle(
                 .body(full(Bytes::from(data.to_string())))
                 .unwrap();
         }
-        let data = snapshot(screen.path).await;
+        let data = snapshot(screen.path, data.unwrap_or_default()).await;
         return response
             .header("Content-Type", "application/json")
             .body(full(Bytes::from(data.to_string())))
@@ -222,7 +230,7 @@ pub(super) async fn handle(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-async fn snapshot(path: &str) -> Value {
+async fn snapshot(path: &str, query: &str) -> Value {
     match path {
         "/__soli/overview" => {
             let app = inspect(&["inspect", "app"]).await;
@@ -247,6 +255,7 @@ async fn snapshot(path: &str) -> Value {
             let report = report("soli-mutations.json").await;
             json!({"history":history,"report":report})
         }
+        "/__soli/zeus" => zeus(query).await,
         "/__soli/memory" => report("soli-retained.json").await,
         "/__soli/security" => inspect(&["inspect", "security"]).await,
         "/__soli/migrations" => inspect(&["db:migrate", "verify"]).await,
@@ -254,6 +263,33 @@ async fn snapshot(path: &str) -> Value {
         // Performance reads /_metrics directly, preserving its bearer-token gate.
         _ => Value::Null,
     }
+}
+
+/// What `soli zeus suggest` finds, with the time of the last requests. With
+/// `file`, what concerns this file only.
+#[cfg(not(target_arch = "wasm32"))]
+async fn zeus(query: &str) -> Value {
+    let query = crate::interpreter::builtins::server::parse_query_string(query);
+    let found = inspect(&["zeus", "suggest", "--all"]).await;
+    let Ok(mut report) = serde_json::from_value::<crate::zeus_advice::Report>(found.clone()) else {
+        return found;
+    };
+    let (requests, times) = super::dev_store::times();
+    if requests > 0 {
+        report.add_times(&times);
+    }
+    if let Some(file) = query.get("file") {
+        // Whoever asks about a file wants to know what holds each function.
+        report.only(file);
+        report
+            .stays
+            .retain(|stay| stay.time.is_some() || stay.why != "has no loop");
+    } else {
+        // A function that no request ran has nothing to say here.
+        report.stays.retain(|stay| stay.time.is_some());
+        report.stays.truncate(10);
+    }
+    json!({"report":report,"requests":requests})
 }
 
 #[cfg(not(target_arch = "wasm32"))]

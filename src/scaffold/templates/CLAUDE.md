@@ -82,6 +82,7 @@ matches); `docs/builtins.md` is indexed by its headings (`grep -n "^##"`).
 | Error tracking, slow queries, metrics, alerts | on by default: `/__soli/errors`, `/__soli/slow_queries` | `docs/observability.md` |
 | OpenAPI | under `--dev` at `/openapi`, from `# @param` / `# @response` comments | `docs/openapi.md` |
 | Native mobile / desktop, EUI, Cloudflare Workers, deploy, CI | `soli generate client`, `soli edge build`, `soli deploy` | `docs/native/*.md`, `docs/eui/*.md`, `docs/edge.md`, `docs/deploy.md`, `docs/ci-cd.md` |
+| A slow loop over numbers or texts | `soli zeus suggest` (the types to write, or a `@zeus{ … }` block) | `docs/zeus.md`, `docs/native-kernels.md` |
 | Debugging, code search for agents | `soli serve --dev` (dev bar: queries, timings); `soli graph` | `docs/debugging.md`, `docs/graph.md` |
 
 Also in `docs/`: `docs/introduction.md`, `docs/installation.md`, `docs/configuration.md`,
@@ -91,7 +92,7 @@ Also in `docs/`: `docs/introduction.md`, `docs/installation.md`, `docs/configura
 `docs/postgres.md`, `docs/mysql.md`, `docs/sqlite.md`, `docs/engines.md` (mountable sub-apps),
 `docs/error-pages.md`, `docs/error-codes.md` (`soli explain`), `docs/formatting.md`,
 `docs/linting.md`, `docs/live-reload.md`, `docs/static-server.md`, `docs/editor-integration.md`,
-`docs/metaprogramming.md`, `docs/native-kernels.md` (typed functions as machine code), `docs/zeus.md` (compiled functions: `@zeus{ … }` blocks and `Zeus.load`),
+`docs/metaprogramming.md`, `docs/native-kernels.md` (typed functions as machine code), `docs/zeus.md` (compiled functions: `@zeus{ … }` blocks and `Zeus.load`; `soli zeus suggest` finds what to write),
 `docs/native-bridge.md`, `docs/desktop.md`, `docs/auto-update.md`, `docs/encoding.md`, `docs/base64.md`,
 `docs/roadmap.md`, `docs/benchmarks.md`, `docs/ai.md`, `docs/ai-agents.md`, `docs/ai-evals.md`; testing in
 `docs/testing.md`, `docs/testing-guide.md`, `docs/testing-e2e.md`, `docs/testing-assertions.md`,

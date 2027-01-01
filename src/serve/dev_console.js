@@ -57,10 +57,19 @@
     });
     btn.prepend(icon('copy'));
   }
-  function command(text, parent = root) {
+  function command(text, parent = root, marked = []) {
     const row = add(parent,'div',undefined,'wb-command');
     row.append(icon('terminal'));
-    add(row,'pre',text);
+    const code = add(row,'pre');
+    let rest = text;
+    for (const part of marked) {
+      const at = rest.indexOf(part);
+      if (at < 0) continue;
+      code.append(rest.slice(0,at));
+      add(code,'mark',part);
+      rest = rest.slice(at+part.length);
+    }
+    code.append(rest);
     copyButton(row,text);
   }
   function cards(entries, parent = root) {
@@ -963,6 +972,63 @@
     add(buttons,'a','Individual scenarios').href='/__soli/tests';
     add(buttons,'a','Mutation history').href='/__soli/mutations';
   }
+  function zeus(data) {
+    const found = data.report;
+    if (!found) return problem(data) || note('No analysis.');
+    const advice = list(found.advice), stays = list(found.stays), total = data.requests;
+    const kernels = list(found.kernels);
+    const isZeus = a => a.way === 'zeus', isStrong = a => a.strength === 'strong';
+    const isSlow = a => a.time?.share >= .01;
+    const inRequests = total === 1 ? 'the last request' : `the last ${total} requests`;
+    cards([['Functions read',found.functions],['For Zeus',advice.filter(isZeus).length],
+      ['Types are enough',advice.length-advice.filter(isZeus).length],['Compiled already',list(found.kernels).length]]);
+    if (!total) note('No request yet. Visit the pages of the application, then refresh: the functions that take time come first.');
+    function suggestion(parent,a) {
+      const item = add(parent,'article',undefined,'wb-advice');
+      const head = add(item,'header');
+      add(head,'h3',a.name);
+      const sure = isStrong(a) || !isZeus(a);
+      add(head,'span',isZeus(a) ? (sure ? 'Strong' : 'To measure') : 'Types to write','wb-tag '+(sure ? 'good' : 'neutral'));
+      add(head,'code',a.file+':'+(a.loop_line || a.line));
+      add(item,'p',(a.loop_line ? 'This loop only: ' : '')+a.why+'.');
+      if (total) {
+        const time = a.time;
+        add(item,'p',time ? `${number(time.ms)} ms`+(time.calls ? ` in ${time.calls} call${time.calls > 1 ? 's' : ''}` : '')+
+          `, ${percent(time.share*100)} of ${inRequests}.` : `Not called in ${inRequests}.`,
+          isSlow(a) ? 'wb-time' : 'wb-note');
+      }
+      command(a.signature,item,list(a.to_write));
+      for (const other of list(a.others)) command(other.text,item,list(other.to_write));
+      const notes = list(a.notes).slice();
+      const others = list(a.with);
+      if (others.length) notes.unshift('With it: '+others.map(p => `${p.name} (${p.file}:${p.line})`).join(', ')+'.');
+      if (notes.length) {
+        const box = add(item,'ul');
+        for (const line of notes) add(box,'li',line.replaceAll('`',''));
+      }
+    }
+    function suggestions(title,all,empty) {
+      const box = panel(title);
+      add(box.firstChild,'span',all.length,'wb-count');
+      if (!all.length) return note(empty,box);
+      const first = all.filter(a => isStrong(a) || isSlow(a) || !isZeus(a));
+      const rest = all.filter(a => !first.includes(a));
+      first.forEach(a => suggestion(box,a));
+      if (!rest.length) return;
+      const more = add(box,'details');
+      add(more,'summary',rest.length+(first.length ? ' more' : '')+' with a single loop, or hashes to turn into structs');
+      rest.forEach(a => suggestion(more,a));
+    }
+    suggestions('Worth writing in Zeus',advice.filter(isZeus),
+      'No function spends its time in loops over numbers and texts alone.');
+    const typed = advice.filter(a => !isZeus(a));
+    if (typed.length) suggestions('Write their types, and Soli compiles them',typed,'');
+    if (kernels.length) table('Compiled by Soli, thanks to their types',['Function','Signature','Source'],
+      kernels.map(k => [k.name,k.signature,k.file+':'+k.line]));
+    if (stays.length) table('Slowest functions that stay in Soli',['Function','Source','Time (ms)','Calls','Why'],
+      stays.map(s => [s.name,s.file+':'+s.at,number(s.time.ms),s.time.calls,s.why.replaceAll('`','')]));
+    if (list(found.unread).length) table('Files not read',['File'],found.unread.map(f => [f]));
+  }
   let trend = '1', busy = false, paused = false;
   async function load() {
     if (busy) return;
@@ -977,7 +1043,7 @@
       const data = await response.json();
       root.replaceChildren();
       if (page === 'debugger') return mountDebugger(data,{root,refresh,panel,add,button,field,choice,command,note});
-      await ({database,runner,requests:traffic,logs:traffic,playground,overview,graph,impact,ci,mutations,memory,security,api,migrations})[page](data);
+      await ({zeus,database,runner,requests:traffic,logs:traffic,playground,overview,graph,impact,ci,mutations,memory,security,api,migrations})[page](data);
     } catch (error) {
       root.replaceChildren();
       add(root,'p',error.message,'notice bad');

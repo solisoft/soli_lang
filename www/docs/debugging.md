@@ -279,7 +279,7 @@ through a local proxy (`X-Forwarded-For: 127.0.0.1`) stays local.
 
 ## Developer console
 
-Run `SOLI_METRICS=1 soli serve . --dev` and open `/__soli/overview` from the Development sidebar. These sixteen pages require the dev diagnostics peer and Host checks. The operations overview stays at `/__soli/`. Use a trusted checkout and keep the dev server off public proxies.
+Run `SOLI_METRICS=1 soli serve . --dev` and open `/__soli/overview` from the Development sidebar. These seventeen pages require the dev diagnostics peer and Host checks. The operations overview stays at `/__soli/`. Use a trusted checkout and keep the dev server off public proxies.
 
 Use Ctrl K or ⌘ K on any `/__soli/` page, in production too, to find another one, then the arrow keys and Enter to open it. Select a chart legend entry to inspect a file role, a column heading to sort, or Pause to freeze the performance chart.
 
@@ -300,6 +300,8 @@ Use `/__soli/playground` to select an operation from `/openapi.json`. Fill in pa
 At `/__soli/runner`, confirm Run CI & tests or Run mutations on a trusted checkout. The runner invokes `soli ci --record --json` or `soli test --mutation --suggest --record --json`. It allows one console run at a time, with a five-minute timeout. Mutation suggestions appear in the run result. The separate mutations page reads a saved report. Use `/__soli/tests` to replay an individual scenario.
 
 Start with `SOLI_DEV_COLLECTIONS=orders,products soli serve . --dev` to browse those document collections at `/__soli/database`. No collections are enabled by default. Names start with a letter and contain only ASCII letters, digits and underscores. Each page contains up to 25 documents on the default connection. Filters search the current page. Only enable `SOLI_DEV_DB_WRITE=1` on a disposable development database. Create, merge and delete act directly on stored documents and bypass model validations and callbacks. Do not enable sensitive collections. Console action bodies are limited to 64 KiB.
+
+In `/__soli/zeus`, see which functions are worth writing in [Zeus](zeus.md#find-what-to-write-in-zeus), or only need their types. Use the application first: the page orders them by the time they took in the last requests, and says why the other slow functions stay in Soli.
 
 In `/__soli/performance`, visit application routes and select Set baseline to compare cumulative route means with subsequent three-second intervals in this tab. The screen reads `/_metrics` without supplying a bearer token. For protected metrics use the CLI. Set `SOLI_HTTP_RETENTION=1` for HTTP counters in `/__soli/memory`. Run `soli import.sl --profile=retained` with your own script to inspect cycle paths from `soli-retained.json` in the project root.
 
@@ -708,8 +710,8 @@ Start `soli serve . --dev` first. When it binds, the dev server writes
 `0600`) and removes it on shutdown; `soli new` gitignores it. `soli agent` reads
 that file from the current directory and exits with `dev server is not running`
 when it is missing or its process is gone — it never scans ports. It then calls
-the dev server on `127.0.0.1` through the same `/__solidev/*` and `/__dev/repl`
-endpoints the dev bar uses, so the same gates apply: loopback peer, local
+the dev server on `127.0.0.1` through the same `/__solidev/*`, `/__soli/*` and
+`/__dev/repl` endpoints the dev bar uses, so the same gates apply: loopback peer, local
 `Host`, same-origin POST, REPL token.
 
 | Tool | What it returns |
@@ -718,6 +720,7 @@ endpoints the dev bar uses, so the same gates apply: loopback peer, local
 | `request` | One request: phase timings, middleware and template timings, every query (statement, binds, duration), outgoing HTTP and KV calls, `n_plus_one` when the dev bar flags one |
 | `replay` | Re-runs a request (see **Replay** above) and returns the new request id and status. Anything but `GET`/`HEAD` needs `confirm: true` |
 | `errors` | Open [error groups](observability.md#error-tracking-__solierrors) with their latest sample: message, stack, a `curl` line, locals — redacted when stored |
+| `zeus_suggest` | What [`/__soli/zeus`](#developer-console) shows: the functions worth compiling, with the time of the last requests, the types or the signature to write, and how to apply them. `file` keeps one file or folder and says what holds its other functions in Soli; `limit` is 10 by default |
 | `graph` | `soli graph query --json` for a question (needs `soli graph build` and SolidB): the code, the collections it reads and writes, the notes earlier sessions left and earlier questions that share its words |
 | `graph_note` | `soli graph note`: keeps a finding (`text`, anchored `on` qualified names, optional `question`) so later `graph` calls return it. Writes to the graph's note store only |
 | `test` | `soli test <path>` for one spec file or directory, never the whole suite; failures only, 120 s timeout, 20 failures / 8 KB at most |
@@ -733,6 +736,11 @@ A typical loop: `requests` shows `GET /orders` at 400 ms with 53 queries;
 `request` shows 50 of them are the same `customers` lookup; the agent adds an
 `includes(...)`; `replay` of the same id shows 4 queries; `test` on
 `tests/controllers/orders_controller_spec.sl` passes.
+
+When the time goes in the code of the app and not in queries, `zeus_suggest` names
+the function: the agent writes the types it marks, or a [Zeus](zeus.md) block, runs
+the spec, and `replay` shows the gain. Ask the agent to call it with `file` after it
+wrote a loop over numbers or texts.
 
 ## The mail inbox
 

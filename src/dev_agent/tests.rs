@@ -169,6 +169,7 @@ fn stdio_handshake_list_and_call() {
             "request",
             "replay",
             "errors",
+            "zeus_suggest",
             "graph",
             "graph_note",
             "ci",
@@ -233,6 +234,72 @@ fn malformed_line_is_a_parse_error() {
     serve(&mut agent, "{not json\n".as_bytes(), &mut out).unwrap();
     let reply: Value = serde_json::from_slice(&out).unwrap();
     assert_eq!(reply["error"]["code"], -32700);
+}
+
+#[test]
+fn zeus_suggest_says_what_to_write_and_how() -> Result<(), Box<dyn std::error::Error>> {
+    let advice = |way: &str| json!({ "name": way, "way": way, "file": "app/sums.sl" });
+    let found = json!({ "requests": 0, "report": { "advice":
+        [advice("types"), advice("types"), advice("zeus")] } });
+    let busy = json!({ "error": "Analysis busy. Refresh to retry." });
+    let (port, seen) = fake_backend(vec![
+        ("GET", "/__soli/zeus?data", 200, vec![], found.to_string()),
+        (
+            "GET",
+            "/__soli/zeus?data&file=app%2Fsums.sl",
+            200,
+            vec![],
+            busy.to_string(),
+        ),
+    ]);
+    let dir = tempfile::tempdir()?;
+    std::fs::create_dir(dir.path().join("app"))?;
+    std::fs::write(dir.path().join("app/sums.sl"), "")?;
+    let mut agent = agent_for(port, None);
+    agent.app_root = dir.path().to_path_buf();
+    let absolute = dir.path().join("app/sums.sl").display().to_string();
+    let call = |args: Value| {
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": "zeus_suggest", "arguments": args } })
+    };
+    let replies = session(
+        &mut agent,
+        &[
+            call(json!({})),
+            call(json!({ "limit": 2, "file": "." })),
+            call(json!({ "file": absolute })),
+            call(json!({ "file": "app/gone.sl" })),
+            call(json!({ "file": ".." })),
+        ],
+    );
+
+    let all = tool_text(&replies[0]);
+    assert_eq!(all["more"], 0);
+    let next = all["next"].to_string();
+    for part in ["No request was measured", "`to_write`", "docs/zeus.md"] {
+        assert!(next.contains(part), "{part}: {next}");
+    }
+
+    // What the answer leaves out is counted, and not explained.
+    let first = tool_text(&replies[1]);
+    assert_eq!(first["more"], 1);
+    assert_eq!(first["report"]["advice"].as_array().map(Vec::len), Some(2));
+    assert!(!first["next"].to_string().contains("docs/zeus.md"));
+
+    for (reply, error) in [
+        (&replies[2], "Analysis busy"),
+        (&replies[3], "app/gone.sl does not exist"),
+        (&replies[4], ".. is outside the app"),
+    ] {
+        assert_eq!(reply["result"]["isError"], true);
+        let said = tool_text(reply)["error"].to_string();
+        assert!(said.contains(error), "{said}");
+    }
+
+    let seen = seen.lock().map_err(|e| e.to_string())?;
+    assert_eq!(seen.len(), 3, "a wrong path asks nothing");
+    assert!(seen.iter().all(|s| s.header("x-soli-console") == Some("1")));
+    Ok(())
 }
 
 #[test]

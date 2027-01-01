@@ -19705,6 +19705,24 @@
       ]
     },
     {
+      "title": "soli zeus suggest",
+      "type": "command",
+      "category": "Language Reference",
+      "path": "/docs/language/zeus#find-what-to-write-in-zeus",
+      "signature": "soli zeus suggest [path] [--profile FILE.folded] [--all] [--json]",
+      "description": "Names the functions of an application that are worth writing in Zeus, and those that Soli would compile itself if their types were written. /__soli/zeus shows them with the time of the last requests.",
+      "keywords": [
+        "zeus",
+        "suggest",
+        "detector",
+        "slow functions",
+        "optimize",
+        "performance",
+        "compiled",
+        "__soli/zeus"
+      ]
+    },
+    {
       "title": "Zeus.load",
       "type": "method",
       "category": "Language Reference",

@@ -82,6 +82,8 @@ pub mod types;
 pub mod update;
 pub mod virtual_fs;
 pub mod vm;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod zeus_advice;
 pub use soli_xml as xml;
 
 use ast::expr::Argument;

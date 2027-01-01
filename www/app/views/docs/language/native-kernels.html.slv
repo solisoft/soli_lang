@@ -371,6 +371,9 @@ end</code></pre>
     <section id="section-log" class="scroll-mt-20 mb-12">
         <h2 class="text-2xl font-bold text-white mb-4">Seeing What Was Compiled</h2>
         <p class="text-gray-400 mb-4">
+            To find the functions that lack only their types, run <a href="/docs/language/zeus#types-that-are-enough" class="text-amber-400 hover:text-amber-300"><code>soli zeus suggest</code></a>: it marks what to write.
+        </p>
+        <p class="text-gray-400 mb-4">
             <code class="text-amber-400">SOLI_NATIVE_LOG=1</code> prints to stderr which functions were compiled, which were refused and why, and the first decline of each kernel:
         </p>
         <pre data-filename="log_demo.sl"><code class="language-soli text-sm">total = 0

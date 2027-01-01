@@ -6,6 +6,7 @@ pub mod mobile;
 mod progress;
 mod publish;
 mod test_runner;
+pub mod zeus;
 pub(super) use test_runner::preview_report;
 
 pub use publish::run_publish;

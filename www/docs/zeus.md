@@ -58,6 +58,59 @@ Deploy `native/zeus` with the application. A block that is not there, or that ch
 
 `soli build` compiles the blocks itself and puts them in the bundle. For another system (`--target`), run `soli zeus build` there first, and bring its folder of `native/zeus` back. With `--protect`, the bundle does not hold the source of the blocks. An executable made from a single script (`soli build tool.sl`) compiles its blocks on the machine that runs it.
 
+## Find what to write in Zeus
+
+`soli zeus suggest` reads the functions of an application and names those that would gain from Zeus:
+
+```bash
+soli zeus suggest
+```
+
+```
+Worth writing in Zeus
+
+  Crc32.of  app/services/crc32.sl:4
+    2 loops, one inside another, over numbers
+    def of(text: String) -> Int
+    With it: Crc32.xor.
+```
+
+Each suggestion has the signature to write, and the functions to take along because the first one calls them. It is a loop alone when the rest of its function needs Soli. A query, a request to another service, an object, a hash with any keys: a loop that holds one stays in Soli.
+
+- Loops inside one another are shown first. `--all` adds the single loops, and those whose data has to change shape: rows that become one array, hashes that become structs. Measure these before you write anything.
+- When Zeus is suggested for a function that has, or could have, all the types of a [native kernel](native-kernels.md), the command says what else keeps Soli from compiling it, with the line.
+
+### Types that are enough
+
+Some functions need no Zeus. With types on their parameters and their result, Soli compiles them itself, as native kernels. The command tries this with the compiler of Soli, and marks the types that are missing:
+
+```
+Write their types, and Soli compiles them without Zeus
+
+  Totals.sum  app/services/totals.sl:2
+    a loop over numbers, one operation a turn
+    static def sum(values: Int[]) -> Int
+```
+
+One light loop is enough here, since types cost nothing: adding 20 numbers goes from 499 to 137 ns. A function without a loop is not marked, because the call itself takes most of its time.
+
+The types come from what the code does with each value, and `Int` is a guess where decimals could come. A wrong type on a parameter leaves the function as fast as it was. A wrong type on the result raises an error, so check that one.
+
+`--all` also lists the functions that Soli compiles already, thanks to their types.
+
+### Measure first
+
+The code does not say how many times a loop turns, and a loop over ten letters is not worth a library. So measure. Open `/__soli/zeus` under `soli serve --dev`: after a few requests, the functions that took the most time come first. For a script, give the command a [profile](debugging.md):
+
+```bash
+soli import.sl --profile
+soli zeus suggest --profile soli-profile.folded
+```
+
+A coding agent connected to [`soli agent`](debugging.md#attaching-a-coding-agent-soli-agent) has the same report, with these times, in the `zeus_suggest` tool.
+
+`--json` prints the whole report, for a tool. A path reads another folder, or one file: `soli zeus suggest app/services/crc32.sl`.
+
 ## Loading
 
 `Zeus.load("stats")` opens `native/libstats.so` of the application (`libstats.dylib` on macOS). A name with a slash or a dot is a path, which has to stay inside the application under `soli serve`.

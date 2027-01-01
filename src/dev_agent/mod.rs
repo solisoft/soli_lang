@@ -7,9 +7,10 @@
 //! sampling, and no socket of its own.
 //!
 //! Every tool but `graph`, `graph_note` and `test` is a call to the dev server's own
-//! `/__solidev/*` or `/__dev/repl` endpoints on `127.0.0.1`, so the gates in
-//! `serve::dev_routes::dispatch` (trusted peer, local `Host`, same-origin
-//! POST, REPL token) apply to the agent exactly as they do to the browser.
+//! `/__solidev/*`, `/__soli/*` or `/__dev/repl` endpoints on `127.0.0.1`, so the
+//! gates in `serve::dev_routes::dispatch` (trusted peer, local `Host`,
+//! same-origin POST, REPL token) apply to the agent exactly as they do to the
+//! browser.
 //! Nothing here writes into the application; `graph_note` writes a note into
 //! the code graph's own store (`soli_graph_insights`), beside the graph.
 
@@ -238,6 +239,7 @@ impl Agent {
                 let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(20);
                 self.http_json(self.client.get(&format!("/__solidev/errors?limit={limit}")))
             }
+            "zeus_suggest" => self.zeus_suggest(args),
             "graph" => self.graph(args),
             "graph_note" => self.graph_note(args),
             "test_plan" | "inspect_tests" | "inspect_security" | "inspect_route"
@@ -281,6 +283,54 @@ impl Agent {
             value: json!({ "error": message, "status": resp.status }),
             is_error: true,
         }
+    }
+
+    /// `/__soli/zeus` as data: the functions worth compiling, with the time the
+    /// last requests spent in them, and how to write what it suggests.
+    fn zeus_suggest(&self, args: &Value) -> ToolOutcome {
+        let mut path = "/__soli/zeus?data".to_string();
+        if let Some(file) = str_arg(args, "file") {
+            match path_in_app(&self.app_root, file) {
+                // The whole app.
+                Ok(file) if file.as_os_str().is_empty() => {}
+                Ok(file) => {
+                    let file = file.to_string_lossy().replace('\\', "/");
+                    path += &format!("&file={}", urlencoding::encode(&file));
+                }
+                Err(e) => return ToolOutcome::err(e),
+            }
+        }
+        let mut found = self.http_json(self.client.console(&path));
+        if found.is_error {
+            return found;
+        }
+        let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(10);
+        let Some(advice) = found.value["report"]["advice"].as_array_mut() else {
+            // The analysis itself failed, and says why.
+            found.is_error = true;
+            return found;
+        };
+        let more = advice.len().saturating_sub(limit.clamp(1, 100) as usize);
+        advice.truncate(advice.len() - more);
+        let has = |way: &str| advice.iter().any(|a| a["way"] == way);
+        let (types, zeus) = (has("types"), has("zeus"));
+
+        let mut next = Vec::new();
+        if found.value["requests"] == 0 {
+            next.push("No request was measured, so the order comes from the code alone. Request the slow pages of the app, then call this again.");
+        }
+        if types {
+            next.push("way `types`: write the types of `to_write` in the signature and nothing else; Soli then compiles the function itself. A wrong type on a parameter changes nothing. A wrong type on the result raises: write `-> Float` if it can have decimals, and leave the function alone if it can be nil.");
+        }
+        if zeus {
+            next.push("way `zeus`: read docs/zeus.md first (`soli update docs` brings it). Write the signature in a `@zeus{ … }` block, with the functions of `with`. When `loop_line` is set, move this loop only. Replace each `?` by a type. With strength `maybe`, keep the change only if you measured that it is faster.");
+        }
+        if types || zeus {
+            next.push("Leave alone a function with a small `share` of the time. After a change, run its spec with `test`: the answers must be the same. `replay` a request and compare `elapsed_us`: a compiled function has no time of its own here.");
+        }
+        found.value["more"] = json!(more);
+        found.value["next"] = json!(next);
+        found
     }
 
     fn replay(&self, args: &Value) -> ToolOutcome {
@@ -662,7 +712,7 @@ fn initialize_result(params: &Value) -> Value {
         "protocolVersion": version,
         "capabilities": { "tools": {} },
         "serverInfo": { "name": "soli", "version": env!("CARGO_PKG_VERSION") },
-        "instructions": "Attached to this app's running `soli serve --dev`. Start with `requests` or `errors`, open one with `request`, edit the code yourself, then `replay` the same request and run `test` on the spec you touched.",
+        "instructions": "Attached to this app's running `soli serve --dev`. Start with `requests` or `errors`, open one with `request`, edit the code yourself, then `replay` the same request and run `test` on the spec you touched. When the time goes in the app's own code and not in queries, or after you wrote a loop over numbers or texts, ask `zeus_suggest`.",
     })
 }
 
@@ -701,6 +751,17 @@ pub fn tool_definitions() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": { "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "Groups to return (default 20)." } }
+            }
+        },
+        {
+            "name": "zeus_suggest",
+            "description": "Which functions of the app are worth compiling to run faster, and what to write: the types that are missing for Soli to compile them itself (way `types`), or the signature of a `@zeus` block (way `zeus`). Ordered by the time the last requests spent in them, with `next` to say how to apply them. `kernels` are compiled already; `stays` says what keeps a function in Soli, with its line. Reads the code and edits nothing.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "file": { "type": "string", "description": "Only what concerns this file or folder, such as the one you just wrote." },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Suggestions to return (default 10); `more` counts the others." }
+                }
             }
         },
         {
@@ -771,9 +832,8 @@ pub fn tool_definitions() -> Value {
     ])
 }
 
-/// Refuse a path that is the whole suite (the app root or its `tests/`), or
-/// one outside the app.
-fn check_test_path(app_root: &Path, path: &str) -> Result<(), String> {
+/// A file or a folder of the app, from its root.
+fn path_in_app(app_root: &Path, path: &str) -> Result<PathBuf, String> {
     let root = app_root
         .canonicalize()
         .map_err(|e| format!("app root {}: {e}", app_root.display()))?;
@@ -781,13 +841,20 @@ fn check_test_path(app_root: &Path, path: &str) -> Result<(), String> {
         .join(path)
         .canonicalize()
         .map_err(|_| format!("{path} does not exist under {}", root.display()))?;
-    if !target.starts_with(&root) {
-        return Err(format!("{path} is outside the app"));
+    match target.strip_prefix(&root) {
+        Ok(inside) => Ok(inside.to_path_buf()),
+        // ignored: it says no more than this
+        Err(_) => Err(format!("{path} is outside the app")),
     }
-    let whole_suite = target == root
-        || ["tests", "test", "spec", "specs"]
-            .iter()
-            .any(|dir| target == root.join(dir));
+}
+
+/// Refuse a path that is the whole suite (the app root or its `tests/`), or
+/// one outside the app.
+fn check_test_path(app_root: &Path, path: &str) -> Result<(), String> {
+    let target = path_in_app(app_root, path)?;
+    let whole_suite = ["", "tests", "test", "spec", "specs"]
+        .iter()
+        .any(|dir| target == Path::new(dir));
     if whole_suite {
         return Err(format!(
             "{path} is the whole suite; pass the spec file or a directory inside it"

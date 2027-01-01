@@ -210,7 +210,8 @@ The guides above tell an agent how to write Soli; they cannot tell it what the
 app just did. `soli agent` can: it is a local MCP server that attaches the agent
 to the running `soli serve --dev`, so it reads the recent requests with their
 queries and N+1 alerts, the open error groups, replays a request after a fix,
-and runs the one spec it touched.
+runs the one spec it touched, and asks which functions are worth compiling
+([`zeus_suggest`](zeus.md#find-what-to-write-in-zeus)).
 
 ```json
 {

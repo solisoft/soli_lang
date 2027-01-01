@@ -48,6 +48,38 @@ print(TextTools.count_lines("a\nb\n"))   # 2</code></pre>
         <p class="text-gray-400 mb-4 leading-relaxed"><code class="text-amber-400">soli build</code> compiles the blocks itself and puts them in the bundle. For another system (<code class="text-amber-400">--target</code>), run <code class="text-amber-400">soli zeus build</code> there first, and bring its folder of <code class="text-amber-400">native/zeus</code> back. With <code class="text-amber-400">--protect</code>, the bundle does not hold the source of the blocks. An executable made from a single script (<code class="text-amber-400">soli build tool.sl</code>) compiles its blocks on the machine that runs it.</p>
     </section>
     <section>
+        <h2 id="find-what-to-write-in-zeus" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Find what to write in Zeus</h2>
+        <p class="text-gray-400 mb-4 leading-relaxed"><code class="text-amber-400">soli zeus suggest</code> reads the functions of an application and names those that would gain from Zeus:</p>
+        <pre class="mb-6"><code class="language-bash text-sm">soli zeus suggest</code></pre>
+        <pre class="mb-6"><code class="language-text text-sm">Worth writing in Zeus
+
+  Crc32.of  app/services/crc32.sl:4
+    2 loops, one inside another, over numbers
+    def of(text: String) -&gt; Int
+    With it: Crc32.xor.</code></pre>
+        <p class="text-gray-400 mb-4 leading-relaxed">Each suggestion has the signature to write, and the functions to take along because the first one calls them. It is a loop alone when the rest of its function needs Soli. A query, a request to another service, an object, a hash with any keys: a loop that holds one stays in Soli.</p>
+        <ul class="list-disc pl-6 text-gray-400 mb-4 space-y-2">
+            <li>Loops inside one another are shown first. <code class="text-amber-400">--all</code> adds the single loops, and those whose data has to change shape: rows that become one array, hashes that become structs. Measure these before you write anything.</li>
+            <li>When Zeus is suggested for a function that has, or could have, all the types of a <a href="/docs/language/native-kernels" class="text-amber-400 hover:underline">native kernel</a>, the command says what else keeps Soli from compiling it, with the line.</li>
+        </ul>
+        <h3 id="types-that-are-enough" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Types that are enough</h3>
+        <p class="text-gray-400 mb-4 leading-relaxed">Some functions need no Zeus. With types on their parameters and their result, Soli compiles them itself, as native kernels. The command tries this with the compiler of Soli, and marks the types that are missing:</p>
+        <pre class="mb-6"><code class="language-text text-sm">Write their types, and Soli compiles them without Zeus
+
+  Totals.sum  app/services/totals.sl:2
+    a loop over numbers, one operation a turn
+    static def sum(values: Int[]) -&gt; Int</code></pre>
+        <p class="text-gray-400 mb-4 leading-relaxed">One light loop is enough here, since types cost nothing: adding 20 numbers goes from 499 to 137&nbsp;ns. A function without a loop is not marked, because the call itself takes most of its time.</p>
+        <p class="text-gray-400 mb-4 leading-relaxed">The types come from what the code does with each value, and <code class="text-amber-400">Int</code> is a guess where decimals could come. A wrong type on a parameter leaves the function as fast as it was. A wrong type on the result raises an error, so check that one.</p>
+        <p class="text-gray-400 mb-4 leading-relaxed"><code class="text-amber-400">--all</code> also lists the functions that Soli compiles already, thanks to their types.</p>
+        <h3 id="measure-first" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Measure first</h3>
+        <p class="text-gray-400 mb-4 leading-relaxed">The code does not say how many times a loop turns, and a loop over ten letters is not worth a library. So measure. Open <code class="text-amber-400">/__soli/zeus</code> under <code class="text-amber-400">soli serve --dev</code>: after a few requests, the functions that took the most time come first. For a script, give the command a <a href="/docs/development-tools/debugging" class="text-amber-400 hover:underline">profile</a>:</p>
+        <pre class="mb-6"><code class="language-bash text-sm">soli import.sl --profile
+soli zeus suggest --profile soli-profile.folded</code></pre>
+        <p class="text-gray-400 mb-4 leading-relaxed">A coding agent connected to <a href="/docs/development-tools/debugging#soli-agent" class="text-amber-400 hover:text-amber-300"><code>soli agent</code></a> has the same report, with these times, in the <code class="text-amber-400">zeus_suggest</code> tool.</p>
+        <p class="text-gray-400 mb-4 leading-relaxed"><code class="text-amber-400">--json</code> prints the whole report, for a tool. A path reads another folder, or one file: <code class="text-amber-400">soli zeus suggest app/services/crc32.sl</code>.</p>
+    </section>
+    <section>
         <h2 id="loading" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Loading</h2>
         <p class="text-gray-400 mb-4 leading-relaxed"><code class="text-amber-400">Zeus.load("stats")</code> opens <code class="text-amber-400">native/libstats.so</code> of the application (<code class="text-amber-400">libstats.dylib</code> on macOS). A name with a slash or a dot is a path, which has to stay inside the application under <code class="text-amber-400">soli serve</code>.</p>
         <p class="text-gray-400 mb-4 leading-relaxed">A library is loaded once for the whole process, however many workers call it, and is never unloaded.</p>

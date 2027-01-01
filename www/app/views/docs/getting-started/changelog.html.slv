@@ -18,7 +18,13 @@
 
     <section id="unreleased" class="mb-16 scroll-mt-24">
         <h2 class="text-3xl font-bold text-white mb-4">Unreleased</h2>
-        <p class="text-gray-400 text-sm leading-relaxed mb-8">No unreleased changes.</p>
+        <p class="text-gray-300 leading-relaxed mb-6">Soli finds the functions of an application that are worth writing in Zeus.</p>
+        <h3 id="unreleased-features" class="text-xl font-semibold text-white mb-4 scroll-mt-24">Features</h3>
+        <ul class="release-items space-y-3 text-gray-400 text-sm leading-relaxed mb-8">
+            <li><strong class="text-white"><code>soli zeus suggest</code> names the functions worth writing in Zeus.</strong> It reads an application and lists the loops over numbers and texts that hold nothing of Soli, each with its place, the signature to write and the functions to take along. It also marks the types to write for Soli to compile a function itself, without Zeus, and says what keeps it from compiling the others. <code>--profile</code> orders them by the time a script spends in them, and <code>--json</code> is for tools. <a class="text-cyan-400" href="/docs/language/zeus#find-what-to-write-in-zeus">Find what to write in Zeus</a></li>
+            <li><strong class="text-white"><code>/__soli/zeus</code> shows them with the time of your requests.</strong> Under <code>soli serve --dev</code>, use the application, then open the page: the functions that took the most time come first, and the slow ones that stay in Soli say why. <a class="text-cyan-400" href="/docs/development-tools/debugging#developer-console">Developer console</a></li>
+            <li><strong class="text-white"><code>soli agent</code> has a <code>zeus_suggest</code> tool.</strong> A coding agent asks which functions are worth compiling, in the application or in the file it just wrote, and gets the types or the signature to write, the time your requests spent there, and how to check the change. <a class="text-cyan-400" href="/docs/development-tools/debugging#soli-agent">Attaching a coding agent</a></li>
+        </ul>
     </section>
 
     <section id="v3-12-1" class="mb-16 scroll-mt-24">

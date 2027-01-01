@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+Soli finds the functions of an application that are worth writing in Zeus.
+
+### Features
+
+- **`soli zeus suggest` names the functions worth writing in Zeus.** It reads an application and lists the loops over numbers and texts that hold nothing of Soli, each with its place, the signature to write and the functions to take along. It also marks the types to write for Soli to compile a function itself, without Zeus, and says what keeps it from compiling the others. `--profile` orders them by the time a script spends in them, and `--json` is for tools. [Find what to write in Zeus](https://soli.solisoft.net/docs/language/zeus#find-what-to-write-in-zeus)
+- **`/__soli/zeus` shows them with the time of your requests.** Under `soli serve --dev`, use the application, then open the page: the functions that took the most time come first, and the slow ones that stay in Soli say why. [Developer console](https://soli.solisoft.net/docs/development-tools/debugging#developer-console)
+- **`soli agent` has a `zeus_suggest` tool.** A coding agent asks which functions are worth compiling, in the application or in the file it just wrote, and gets the types or the signature to write, the time your requests spent there, and how to check the change. [Attaching a coding agent](https://soli.solisoft.net/docs/development-tools/debugging#soli-agent)
+
 ## [3.12.1] - 2026-12-31
 
 With `SOLI_WORKER_IO=1`, WebSockets are no longer several times slower than without it, and requests run in the order they came. Requests that sleep, and WebSockets that answer several messages at once, cost less. One server can answer on several ports. A compiled Zeus function takes the answer of a request directly.

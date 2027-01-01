@@ -80,6 +80,10 @@ const ICONS: &[(&str, &str)] = &[
         "M2 12h5l3-9 4 18 3-9h5",
     ),
     (
+        "zeus",
+        "M13 2L4 14h7l-1 8 9-12h-7z",
+    ),
+    (
         "memory",
         "M5 5h14v14H5z M9 9h6v6H9z M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3",
     ),

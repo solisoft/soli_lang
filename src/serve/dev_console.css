@@ -208,3 +208,11 @@
   .wb-field textarea { font-size:16px; }
   .wb-documents small { margin:0; flex-basis:100%; text-align:left; }
 }
+.wb-advice { display:grid; gap:10px; padding:18px 0; border-top:1px solid var(--line); }
+.wb-advice header { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+.wb-advice h3 { margin:0; font:640 15px/1.4 var(--mono); }
+.wb-advice header code { margin-left:auto; color:var(--muted); }
+.wb-advice p,.wb-advice ul { margin:0; color:var(--ink-2); }
+.wb-advice ul { padding-left:18px; font-size:13px; }
+.wb-command mark { padding:1px 4px; border-radius:4px; background:var(--solar-soft); color:var(--solar); }
+.wb-advice .wb-time { color:var(--ink); font-weight:600; }

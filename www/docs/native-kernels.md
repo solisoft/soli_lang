@@ -356,6 +356,8 @@ takes 23 ms.
 
 ## Seeing what was compiled
 
+To find the functions that lack only their types, run [`soli zeus suggest`](zeus.md#types-that-are-enough): it marks what to write.
+
 `SOLI_NATIVE_LOG=1` prints to stderr which functions were compiled, which were refused and why,
 and the first decline of each kernel:
 
