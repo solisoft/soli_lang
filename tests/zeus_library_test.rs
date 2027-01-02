@@ -374,9 +374,11 @@ end
         .args(["test", "--no-coverage", "double_spec.sl"])
         .current_dir(dir.path())
         .output()?;
+    // Its status also says whether a database could be cleaned, and there may be
+    // none here.
     let said = String::from_utf8_lossy(&spec.stdout);
     assert!(
-        spec.status.success() && said.contains("1 assertions"),
+        said.contains("1 file passed, 0 failed") && said.contains("1 assertions"),
         "{said}"
     );
     Ok(())
