@@ -392,6 +392,10 @@ mod tests {
     #[test]
     fn a_loop_over_a_query_runs_it() -> Result<(), String> {
         use crate::interpreter::builtins::model::{crud, QueryBuilder};
+        // The tests of the SQL adapters send every query of the process to SQLite.
+        let _lock = crate::db::registry::registry_test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let nodes = parse_template("<% for p in posts %>[<%= p[\"title\"] %>]<% end %>")?;
         let query = QueryBuilder::new("LoopPost".to_string(), "loop_posts".to_string());
         let (sdbql, _) = query.build_query();
