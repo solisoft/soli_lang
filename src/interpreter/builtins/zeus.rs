@@ -14,7 +14,8 @@
 //! A Soli array is a list of tagged values and a Zeus array is a flat buffer,
 //! so arrays are copied on the way in — and on the way out for the ones the
 //! manifest says the function may write. A `Floats` is such a buffer already, so
-//! a `Float[]` gets it as it is. An index out of bounds, a division by
+//! a `Float[]` gets it as it is, and so does a `Byte[]` that is only read with a
+//! string or a `Bytes`. An index out of bounds, a division by
 //! zero or an overflow in the library comes back as an error, which Soli
 //! raises; nothing is copied back then.
 //!
@@ -75,7 +76,6 @@ pub(super) fn class_at(path: &std::path::Path, name: &str) -> Result<Rc<Class>, 
 
 #[cfg(unix)]
 mod host {
-    use std::borrow::Cow;
     use std::ffi::{c_char, c_void, CStr, CString};
     use std::hash::{Hash, Hasher};
     use std::os::unix::ffi::OsStrExt;
@@ -534,11 +534,8 @@ mod host {
         let methods = library.functions.iter().map(|f| {
             let title = format!("{name}.{}", f.name);
             let label = title.clone();
-            let native = NativeFunction::new_with_auto(
-                title,
-                Some(f.params.len()),
-                f.params.is_empty(),
-                move |args| {
+            let native =
+                NativeFunction::new_leaf(title, f.params.len(), f.params.is_empty(), move |args| {
                     let settled;
                     let args = if args.iter().any(Value::is_future) {
                         settled = awaited(args)?;
@@ -547,8 +544,7 @@ mod host {
                         args
                     };
                     invoke(library, f, args).map_err(|e| format!("{label}: {e}"))
-                },
-            );
+                });
             (f.name.clone(), Rc::new(native))
         });
         Class {
@@ -569,22 +565,20 @@ mod host {
         args.iter().map(|arg| arg.clone().resolve()).collect()
     }
 
-    enum Buffer<'a> {
+    enum Buffer {
         Int(Vec<i64>),
         Float(Vec<f64>),
         Float32(Vec<f32>),
-        /// Borrowed for a string that the function only reads.
-        Byte(Cow<'a, [u8]>),
+        Byte(Vec<u8>),
     }
 
-    impl Buffer<'_> {
+    impl Buffer {
         fn slot(&mut self) -> Slot {
             let (p, len) = match self {
                 Buffer::Int(v) => (v.as_mut_ptr() as u64, v.len()),
                 Buffer::Float(v) => (v.as_mut_ptr() as u64, v.len()),
                 Buffer::Float32(v) => (v.as_mut_ptr() as u64, v.len()),
-                Buffer::Byte(Cow::Borrowed(v)) => (v.as_ptr() as u64, v.len()),
-                Buffer::Byte(Cow::Owned(v)) => (v.as_mut_ptr() as u64, v.len()),
+                Buffer::Byte(v) => (v.as_mut_ptr() as u64, v.len()),
             };
             Slot {
                 bits: p,
@@ -597,14 +591,12 @@ mod host {
     enum Source {
         Array(Rc<RefCell<Vec<Value>>>),
         Floats(floats::Numbers),
-        /// Bytes, which the library cannot change.
-        Fixed,
     }
 
     /// A buffer lent to the library, and what to copy it back to.
-    struct Lent<'a> {
+    struct Lent {
         slot: Slot,
-        buffer: Buffer<'a>,
+        buffer: Buffer,
         of: Scalar,
         source: Source,
         written: bool,
@@ -650,8 +642,9 @@ mod host {
         // SAFETY: the manifest inside the library gives the type of each slot,
         // and each was filled to match. Buffers and strings outlive the call,
         // the lengths are theirs, and Zeus checks every index against them. The
-        // numbers of a `Floats` are lent as they are: `args` keeps them, and
-        // nothing else reads or resizes them, as a library never calls Soli.
+        // numbers of a `Floats`, the text of a string and what a `Bytes` holds
+        // are lent as they are: `args` keeps them, and nothing else reads or
+        // resizes them, as a library never calls Soli.
         let failed = unsafe { (library.call)(f.index, slots.as_ptr(), &mut result) };
         if failed != 0 {
             // SAFETY: a string of this thread, valid until its next call.
@@ -669,7 +662,6 @@ mod host {
                             .for_each(|(o, x)| *o = f64::from(*x));
                     }
                 }
-                Source::Fixed => {}
             }
         }
         Ok(match f.returns {
@@ -743,12 +735,12 @@ mod host {
 
     /// The buffer for an array argument. One array given twice is one buffer,
     /// so the function sees them as the same array, as Zeus code would.
-    fn lend<'a>(
-        lent: &mut Vec<Lent<'a>>,
+    fn lend(
+        lent: &mut Vec<Lent>,
         p: &Param,
         of: Scalar,
         written: bool,
-        arg: &'a Value,
+        arg: &Value,
     ) -> Result<Slot, String> {
         if of == Scalar::Float {
             if let Some(numbers) = floats::of(arg) {
@@ -774,11 +766,15 @@ mod host {
             }
             // Binary data and text are bytes already, but cannot be changed.
             _ if of == Scalar::Byte => {
-                let bytes = match arg {
-                    Value::String(s) => Some(Cow::Borrowed(s.as_bytes())),
-                    _ => soli_stdlib::bytes::contents(arg).map(Cow::Owned),
+                let slot = |bytes: &[u8]| Slot {
+                    bits: bytes.as_ptr() as u64,
+                    len: bytes.len() as i64,
                 };
-                let bytes = bytes.ok_or_else(|| wrong(&p.name, &wanted(), arg))?;
+                let slot = match arg {
+                    Value::String(s) => Some(slot(s.as_bytes())),
+                    _ => soli_stdlib::bytes::of(arg).map(|bytes| slot(&bytes)),
+                };
+                let slot = slot.ok_or_else(|| wrong(&p.name, &wanted(), arg))?;
                 if written {
                     return Err(format!(
                         "it writes to `{}`, so pass an array: a {} cannot be changed",
@@ -786,7 +782,7 @@ mod host {
                         arg.type_name()
                     ));
                 }
-                (Buffer::Byte(bytes), Source::Fixed)
+                return Ok(slot);
             }
             _ => {
                 let numbers = floats::of(arg).filter(|_| of == Scalar::Float32);
@@ -813,7 +809,7 @@ mod host {
         Ok(slot)
     }
 
-    fn flatten(values: &[Value], p: &Param, of: Scalar) -> Result<Buffer<'static>, String> {
+    fn flatten(values: &[Value], p: &Param, of: Scalar) -> Result<Buffer, String> {
         let flat = match of {
             Scalar::Int => gather(values, |v| match v {
                 Value::Int(n) => Some(*n),
@@ -832,8 +828,16 @@ mod host {
                 _ => None,
             })
             .map(Buffer::Float32),
-            _ => gather(values, |v| scalar(of, v).map(|b| b as u8))
-                .map(|v| Buffer::Byte(Cow::Owned(v))),
+            Scalar::Bool => gather(values, |v| match v {
+                Value::Bool(b) => Some(u8::from(*b)),
+                _ => None,
+            })
+            .map(Buffer::Byte),
+            Scalar::Byte => gather(values, |v| match v {
+                Value::Int(n) => u8::try_from(*n).ok(),
+                _ => None,
+            })
+            .map(Buffer::Byte),
         };
         flat.map_err(|i| wrong(&format!("{}[{i}]", p.name), name_of(of), &values[i]))
     }

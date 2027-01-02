@@ -9,7 +9,7 @@ use crate::interpreter::executor::MAX_CALL_DEPTH;
 use crate::interpreter::floats;
 use crate::interpreter::value::{
     build_interpolated, hash_get_value, hash_set_value, same_string, Class, HashKey, HashPairs,
-    IntKey, StrKey, Value,
+    IntKey, NativeFunction, StrKey, Value,
 };
 use crate::metrics::{metrics_enabled, Metrics};
 use crate::span::Span;
@@ -269,6 +269,8 @@ pub struct Vm {
     /// What each `CallMethod` / `CallMethodById` site found on each receiver
     /// class it saw, for the fast tier's method calls (`Vm::fast_method`).
     method_cache: super::method_cache::MethodCache,
+    /// The functions compiled by Zeus that each call site found.
+    leaf_cache: super::method_cache::LeafCache,
     /// What slot index each `GetProperty` / `GetLocalProperty` /
     /// `GetPropertyOrNull` / `SetProperty` site found on each receiver class,
     /// for the fast tier's instance field reads and writes.
@@ -838,6 +840,35 @@ impl Vm {
         Some((method, defining))
     }
 
+    /// The function compiled by Zeus that the call at `site` names, when the
+    /// receiver is a class that holds some and takes exactly `argc`. `None`
+    /// hands the op to the general arm, which also raises the error of a wrong
+    /// count, and waits for a `Future`. Such a function never calls Soli back,
+    /// so the fast tier calls it with its own state still in registers.
+    ///
+    /// The general path looks at the doubles of a test, `new`, the members of a
+    /// model, static methods, then static fields before natives: all of them are
+    /// ruled out here.
+    #[inline]
+    fn fast_leaf(&mut self, site: *const Op, argc: usize, name: &str) -> Option<NativeFunction> {
+        let (receiver, args) = self.stack[self.stack.len() - 1 - argc..].split_first()?;
+        let Value::Class(class) = receiver else {
+            return None;
+        };
+        if !super::method_cache::only_natives(class)
+            || args.iter().any(Value::is_future)
+            || crate::interpreter::builtins::mock::stubs_active()
+        {
+            return None;
+        }
+        let frames = &self.frames;
+        self.leaf_cache
+            .lookup(site, class, name, || {
+                frames.last().unwrap().closure.proto.clone()
+            })
+            .filter(|native| native.arity == Some(argc))
+    }
+
     /// Whether field `name`, present on `inst`, is read as its stored value.
     /// It is not on a model whose declared relation or translated field it
     /// is: `model_instance_member` turns a preloaded hash into an instance
@@ -953,6 +984,7 @@ impl Vm {
             spare_callback_loop: None,
             closure_cache: Box::new([const { None }; CLOSURE_CACHE_SLOTS]),
             method_cache: Default::default(),
+            leaf_cache: Default::default(),
             field_cache: Default::default(),
             global_cache: Default::default(),
             closure_spares: Box::new([const { None }; CLOSURE_CACHE_SLOTS]),
@@ -2414,7 +2446,21 @@ impl Vm {
                     // The op's own address: `ip` is already past it.
                     let site = code.wrapping_add(ip - 1);
                     let Some((method, defining)) = self.fast_method(site, argc, name) else {
-                        break Some(op);
+                        let Some(native) = self.fast_leaf(site, argc, name) else {
+                            break Some(op);
+                        };
+                        // Where an error says that it happened.
+                        self.frames.last_mut().unwrap().ip = ip;
+                        let receiver = self.stack.len() - 1 - argc;
+                        let result = (native.func)(&self.stack[receiver + 1..]);
+                        self.stack.truncate(receiver);
+                        match result {
+                            Ok(value) => self.stack.push(value),
+                            Err(e) => {
+                                return Err(RuntimeError::from_native(e, self.current_span()))
+                            }
+                        }
+                        continue;
                     };
                     // The handler budget, before the stack is touched (see
                     // `Op::Call` above): recursion through a method has no

@@ -607,6 +607,9 @@ pub enum Value {
     /// instance (see [`super::floats`]), so that a library is lent the memory
     /// itself.
     Numbers(super::floats::Numbers),
+    /// What a `Bytes` holds. It only ever sits in a hidden field of the
+    /// instance, and never changes, so whoever reads it shares it.
+    Blob(Rc<Vec<u8>>),
 }
 
 impl Value {
@@ -1028,6 +1031,7 @@ impl Value {
             Value::ImagePlan(_) => "ImagePlan".to_string(),
             Value::Xml(_) => "Xml".to_string(),
             Value::Numbers(_) => "Numbers".to_string(),
+            Value::Blob(_) => "Blob".to_string(),
             Value::Deferred(_) => self.force_deferred().type_name(),
         }
     }
@@ -1247,6 +1251,7 @@ impl Value {
             Value::ImagePlan(_) => 11,
             Value::Xml(_) => 5,
             Value::Numbers(_) => 9,
+            Value::Blob(_) => 16,
             Value::Deferred(_) => self.force_deferred().display_len(),
         }
     }
@@ -1347,6 +1352,7 @@ impl Value {
             Value::ImagePlan(_) => s.push_str("<ImagePlan>"),
             Value::Xml(_) => s.push_str("<Xml>"),
             Value::Numbers(_) => s.push_str("<Numbers>"),
+            Value::Blob(bytes) => s.push_str(&format!("{} bytes", bytes.len())),
             Value::Deferred(_) => self.force_deferred().write_to_string(s),
         }
     }
@@ -1824,6 +1830,7 @@ impl Value {
             Value::ImagePlan(p) => write!(f, "{}", crate::hooks::image_plan_display(p)),
             Value::Xml(_) => write!(f, "<Xml>"),
             Value::Numbers(_) => write!(f, "<Numbers>"),
+            Value::Blob(bytes) => write!(f, "{} bytes", bytes.len()),
             // Auto-resolve a `grouped {}` deferred when displaying.
             Value::Deferred(_) => write!(f, "{}", self.force_deferred()),
         }
@@ -1999,6 +2006,10 @@ pub struct NativeFunctionInner {
     /// once from `name` at construction so a global native call branches on
     /// a byte instead of comparing its name against every special.
     pub vm_special: NativeSpecial,
+    /// It works on its arguments alone: it never calls Soli back, keeps no
+    /// argument and reads nothing of the engine. The VM calls one straight from
+    /// its fast tier (`Vm::fast_leaf`).
+    pub leaf: bool,
 }
 
 /// The natives the VM handles itself before (or instead of) calling `func`:
@@ -2113,13 +2124,40 @@ impl NativeFunction {
     where
         F: Fn(&[Value]) -> Result<Value, String> + 'static,
     {
-        let name = name.into();
+        Self::made(name.into(), arity, is_auto_invocable, false, func)
+    }
+
+    /// A function that works on its arguments alone (see
+    /// [`NativeFunctionInner::leaf`]).
+    pub fn new_leaf<F>(
+        name: impl Into<String>,
+        arity: usize,
+        is_auto_invocable: bool,
+        func: F,
+    ) -> Self
+    where
+        F: Fn(&[Value]) -> Result<Value, String> + 'static,
+    {
+        Self::made(name.into(), Some(arity), is_auto_invocable, true, func)
+    }
+
+    fn made<F>(
+        name: String,
+        arity: Option<usize>,
+        is_auto_invocable: bool,
+        leaf: bool,
+        func: F,
+    ) -> Self
+    where
+        F: Fn(&[Value]) -> Result<Value, String> + 'static,
+    {
         let vm_special = NativeSpecial::of(&name);
         Self(Rc::new(NativeFunctionInner {
             name,
             arity,
             func: Rc::new(func),
             is_auto_invocable,
+            leaf: leaf && vm_special == NativeSpecial::None,
             vm_special,
         }))
     }

@@ -126,6 +126,21 @@ describe("Bytes") do
     assert_eq(Bytes.from_base64("aGVsbG8=").to_string, "hello")
   end
 
+  test("holds every byte as it is") do
+    all = (0..255)
+    raw = Bytes.from_array(all)
+    assert_eq(raw.to_array, all)
+    assert_eq(raw.length, 256)
+    assert_eq(Bytes.from_base64(raw.to_base64).to_array, all)
+    assert_eq(raw.slice(250).to_array, [250, 251, 252, 253, 254, 255])
+    assert_eq(raw.to_array, all)
+  end
+
+  test("says how long it is, and shows nothing of itself in JSON") do
+    assert("#{Bytes.from_string("hello")}".includes?("5 bytes"))
+    assert_eq({"data": Bytes.from_string("hello")}.to_json, "{\"data\":{}}")
+  end
+
   test("rejects a bad range, bad base64 and non-UTF-8") do
     hello = Bytes.from_string("hello")
 

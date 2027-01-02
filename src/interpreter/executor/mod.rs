@@ -540,6 +540,7 @@ impl Interpreter {
             Value::ImagePlan(_) => "\"<ImagePlan>\"".to_string(),
             Value::Xml(_) => "\"<Xml>\"".to_string(),
             Value::Numbers(_) => "\"<Numbers>\"".to_string(),
+            Value::Blob(bytes) => format!("\"<{} bytes>\"", bytes.len()),
             Value::Deferred(_) => self.value_to_json(&value.force_deferred()),
             other => crate::interpreter::value::stringify_to_string(other)
                 .unwrap_or_else(|_| format!("\"<{}>\"", other.type_name())),

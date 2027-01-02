@@ -17,7 +17,7 @@ use crate::interpreter::value::{
 fn ws_message_to_string(value: &Value, fn_name: &str) -> Result<String, String> {
     match value {
         Value::String(s) => Ok(s.clone().to_string()),
-        other if soli_bytes::contents(other).is_some() => Err(format!(
+        other if soli_bytes::of(other).is_some() => Err(format!(
             "{fn_name}() sends text; Channel.send() and a handler's \"send\" take a Bytes"
         )),
         other => stringify_to_string(other)

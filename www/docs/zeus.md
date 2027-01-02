@@ -191,7 +191,9 @@ The items of an array are not awaited: write `await(item)` for a `Future` in one
 
 A Soli array holds values of any type and a Zeus array is a flat block of memory, so each call copies its arrays in. The ones that the function may change are copied back when it returns; the library says which.
 
-One call over an array is faster than one call for each of its elements. A string is not copied, even for a `Byte[]` that the function only reads. `Bytes` are decoded at each call, which is still faster than an array of integers.
+One call over an array is faster than one call for each of its elements. A string is not copied, and neither are `Bytes`, whatever their size, for a `Byte[]` that the function only reads.
+
+A call by itself takes about 50 ns, as much as a call of an empty Soli function. An array adds 0.6 ns for each element, or 1.1 ns when the function changes it.
 
 ## Floats
 

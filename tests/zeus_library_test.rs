@@ -86,6 +86,42 @@ print(Zeus.load("native/libdemo.so").answer)
     Ok(())
 }
 
+/// A string and a `Bytes` are lent as they are: the library reads the memory of
+/// Soli, whatever the bytes, and they are the same after the call.
+#[test]
+fn bytes_are_lent() -> Res {
+    let dir = tempfile::tempdir()?;
+    if !library(dir.path(), "demo", &[])? {
+        return Ok(());
+    }
+    let (out, err) = run(
+        dir.path(),
+        r##"
+demo = Zeus.load("demo")
+raw = Bytes.from_array([0, 255, 128, 10])
+print(demo.total(raw), demo.total(raw), raw.to_array)
+print(demo.total(Bytes.from_string("")), demo.total(""), demo.total([]))
+made = demo.raw(100000)
+print(made.length, demo.total(made) == made.to_array.sum, demo.total(made.slice(1, 3)))
+print(demo.total(demo.raw(4)) + demo.total(Bytes.from_base64("//8=")))
+begin
+  demo.zero(raw, 7)
+rescue e
+  print(e)
+end
+print(raw.to_array)
+"##,
+    )?;
+    assert_eq!(err, "");
+    assert_eq!(
+        out,
+        "393 393 [0, 255, 128, 10]\n0 0 0\n100000 true 503\n1516\n\
+         Demo.zero: it writes to `data`, so pass an array: a Bytes cannot be changed at 10:3\n\
+         [0, 255, 128, 10]\n"
+    );
+    Ok(())
+}
+
 /// The five kinds of array that a function can return, empty ones too, and
 /// numbers of 32 bits, which Soli holds in 64.
 #[test]
@@ -238,6 +274,111 @@ end
     );
     assert!(out.contains("\n[1, 2]\n"), "{out}");
     assert!(out.contains("not valid UTF-8"), "{out}");
+    Ok(())
+}
+
+/// The loop of a function calls the library straight from the fast tier, once the
+/// site has found it. One site can see two libraries, a mistake has the line of
+/// the call, and a double comes first.
+#[test]
+fn a_call_site_runs_many_times() -> Res {
+    let dir = tempfile::tempdir()?;
+    if !library(dir.path(), "demo", &[])? || !library(dir.path(), "other", &[])? {
+        return Ok(());
+    }
+    let (out, err) = run(
+        dir.path(),
+        r##"
+demo = Zeus.load("demo")
+other = Zeus.load("other")
+
+def sums(libraries, xs)
+  let all = 0.0
+  for i in 0...1000
+    all += libraries[i % 2].sum(xs)
+  end
+  all
+end
+print(sums([demo, other], [0.5, 1]))
+
+def told(library, all)
+  let n = 0
+  for xs in all
+    n += library.sum(xs)
+  end
+  n
+end
+begin
+  told(demo, [[1.0], [2.0], ["no"]])
+rescue e
+  print(e)
+end
+
+def counted(library, turns)
+  let n = 0
+  for i in 0...turns
+    n = library.sum([1.0], i) if i > 5
+    n = library.sum([1.0])
+  end
+  n
+end
+begin
+  counted(demo, 10)
+rescue e
+  print(e)
+end
+
+def changed(library, xs)
+  for i in 0...10
+    library.scale(xs, 2)
+  end
+  xs
+end
+print(changed(demo, [1, 2]))
+
+told(demo, [[1.0], 3])
+"##,
+    )?;
+    assert_eq!(
+        out,
+        "1500\nDemo.sum: `xs[0]` must be a Float, got string at 17:10\n\
+         Wrong number of arguments: expected 1, got 2 at 30:9\n[1024, 2048]\n"
+    );
+    assert!(err.contains("main.sl:17:10"), "{err}");
+
+    // `Mock` is there in a spec only.
+    std::fs::write(dir.path().join(".env.test"), "")?;
+    std::fs::write(
+        dir.path().join("double_spec.sl"),
+        r##"
+demo = Zeus.load("demo")
+
+def answers(library)
+  let all = []
+  for i in 0...4
+    Mock.stub_class(library, "answer", fn() { 7 }) if i == 1
+    Mock.unstub_all() if i == 3
+    all.push(library.answer())
+  end
+  all
+end
+
+describe("a library") do
+  test("a double answers, until it goes") do
+    assert_eq(answers(demo), [42, 7, 7, 42])
+  end
+end
+"##,
+    )?;
+    let spec = Command::new(env!("CARGO_BIN_EXE_soli"))
+        .args(["test", "--no-coverage", "double_spec.sl"])
+        .current_dir(dir.path())
+        .output()?;
+    let said = String::from_utf8_lossy(&spec.stdout);
+    assert!(
+        spec.status.success() && said.contains("1 assertions"),
+        "{said}"
+    );
     Ok(())
 }
 

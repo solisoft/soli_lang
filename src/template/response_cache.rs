@@ -484,6 +484,11 @@ impl Walk {
                 mix(h, numbers.borrow().len() as u64);
                 numbers.borrow().iter().for_each(|x| mix(h, x.to_bits()));
             }
+            // What a `Bytes` holds.
+            Value::Blob(bytes) => {
+                mix(h, b'B' as u64);
+                mix_str(h, bytes);
+            }
             Value::Instance(_) if matches!(self.objects, Objects::Refuse) => return None,
             Value::Instance(object) => {
                 self.enter(object)?;
@@ -709,6 +714,22 @@ mod tests {
         assert_eq!(zeros, data_signature(&(new.func)(&[Value::Int(3)])?));
         floats::of(&value).ok_or("not a Floats")?.borrow_mut()[2] = 1.0;
         assert_ne!(zeros, data_signature(&value));
+        Ok(())
+    }
+
+    /// A component that shows a `Bytes` is cached under what it holds.
+    #[test]
+    fn bytes_are_keyed_by_what_they_hold() -> Result<(), String> {
+        let mut env = crate::interpreter::Environment::new();
+        soli_stdlib::bytes::register_bytes_class(&mut env);
+        let key = |bytes: &[u8]| -> Result<u64, String> {
+            let value = soli_stdlib::bytes::from_slice(bytes)?;
+            assert_eq!(data_signature(&value), None, "a page refuses an object");
+            content_signature(&value).ok_or_else(|| "no key".to_string())
+        };
+        assert_eq!(key(b"\x00\xff")?, key(b"\x00\xff")?);
+        assert_ne!(key(b"\x00\xff")?, key(b"\x00\xfe")?);
+        assert_ne!(key(b"")?, key(b"\x00")?);
         Ok(())
     }
 

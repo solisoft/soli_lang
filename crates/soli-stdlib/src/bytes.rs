@@ -2,8 +2,9 @@
 //!
 //! PDF, images, uploads and HTTP bodies are base64 strings, or an array of
 //! integers when a caller asks for bytes. `Bytes` is that value: length,
-//! slice, and base64, UTF-8 and byte-array in and out. The payload sits in a
-//! hidden base64 field, so this does not add a `Value` variant.
+//! slice, and base64, UTF-8 and byte-array in and out. The bytes sit as they are
+//! in a hidden field and never change, so a request body, a WebSocket message or
+//! a compiled library gets them without converting anything.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -15,7 +16,7 @@ use base64::Engine;
 use soli_core::interpreter::environment::Environment;
 use soli_core::interpreter::value::{Class, Instance, NativeFunction, Value};
 
-const FIELD: &str = "__b64";
+const FIELD: &str = "__bytes";
 
 thread_local! {
     static BYTES_CLASS: RefCell<Option<Rc<Class>>> = const { RefCell::new(None) };
@@ -33,22 +34,21 @@ pub fn register_bytes_class(env: &mut Environment) {
         "from_base64".to_string(),
         Rc::new(NativeFunction::new("Bytes.from_base64", Some(1), |args| {
             let encoded = expect_string(args, "Bytes.from_base64")?;
-            decode_standard(&encoded)?;
-            instance(&encoded)
+            instance(decode_standard(&encoded)?)
         })),
     );
     methods.insert(
         "from_string".to_string(),
         Rc::new(NativeFunction::new("Bytes.from_string", Some(1), |args| {
             let text = expect_string(args, "Bytes.from_string")?;
-            instance(&STANDARD.encode(text.as_bytes()))
+            instance(text.into_bytes())
         })),
     );
     methods.insert(
         "from_array".to_string(),
         Rc::new(NativeFunction::new("Bytes.from_array", Some(1), |args| {
             let bytes = expect_byte_array(args.first(), "Bytes.from_array")?;
-            instance(&STANDARD.encode(bytes))
+            instance(bytes)
         })),
     );
 
@@ -62,15 +62,15 @@ pub fn register_bytes_class(env: &mut Environment) {
     instance_methods.insert(
         "to_base64".to_string(),
         Rc::new(NativeFunction::new("Bytes.to_base64", Some(0), |args| {
-            let _ = payload(args, "Bytes.to_base64")?;
-            Ok(Value::String(stored(args, "Bytes.to_base64")?.into()))
+            let bytes = payload(args, "Bytes.to_base64")?;
+            Ok(Value::String(STANDARD.encode(&*bytes).into()))
         })),
     );
     instance_methods.insert(
         "to_string".to_string(),
         Rc::new(NativeFunction::new("Bytes.to_string", Some(0), |args| {
             let bytes = payload(args, "Bytes.to_string")?;
-            match String::from_utf8(bytes) {
+            match std::str::from_utf8(&bytes) {
                 Ok(text) => Ok(Value::String(text.into())),
                 Err(_) => Err("Bytes.to_string() requires UTF-8 bytes".to_string()),
             }
@@ -82,8 +82,8 @@ pub fn register_bytes_class(env: &mut Environment) {
             let bytes = payload(args, "Bytes.to_array")?;
             Ok(Value::Array(Rc::new(RefCell::new(
                 bytes
-                    .into_iter()
-                    .map(|byte| Value::Int(byte as i64))
+                    .iter()
+                    .map(|byte| Value::Int(i64::from(*byte)))
                     .collect(),
             ))))
         })),
@@ -103,7 +103,7 @@ pub fn register_bytes_class(env: &mut Environment) {
                     bytes.len()
                 ));
             }
-            instance(&STANDARD.encode(&bytes[start..end]))
+            instance(bytes[start..end].to_vec())
         })),
     );
 
@@ -119,11 +119,11 @@ pub fn register_bytes_class(env: &mut Environment) {
 
 /// A `Bytes` holding `bytes`, for a builtin that returns binary data.
 pub fn from_slice(bytes: &[u8]) -> Result<Value, String> {
-    instance(&STANDARD.encode(bytes))
+    instance(bytes.to_vec())
 }
 
-/// What a `Bytes` holds, or `None` for any other value.
-pub fn contents(value: &Value) -> Option<Vec<u8>> {
+/// What a `Bytes` holds, or `None` for any other value. Nothing is copied.
+pub fn of(value: &Value) -> Option<Rc<Vec<u8>>> {
     let Value::Instance(inst) = value else {
         return None;
     };
@@ -132,34 +132,27 @@ pub fn contents(value: &Value) -> Option<Vec<u8>> {
         return None;
     }
     match inst.get(FIELD) {
-        // ignored: only this module writes the field, from its own encoder.
-        Some(Value::String(encoded)) => decode_standard(&encoded).ok(),
+        Some(Value::Blob(bytes)) => Some(bytes),
         _ => None,
     }
 }
 
-fn instance(encoded: &str) -> Result<Value, String> {
+/// A copy of [`of`], for what has to own the bytes.
+pub fn contents(value: &Value) -> Option<Vec<u8>> {
+    of(value).map(|bytes| bytes.to_vec())
+}
+
+fn instance(bytes: Vec<u8>) -> Result<Value, String> {
     let class = bytes_class()?;
     let mut inst = Instance::new(class);
-    inst.set(FIELD, Value::String(encoded.into()));
+    inst.set(FIELD, Value::Blob(Rc::new(bytes)));
     Ok(Value::Instance(Rc::new(RefCell::new(inst))))
 }
 
-fn stored(args: &[Value], method: &str) -> Result<String, String> {
-    let Value::Instance(inst) = args
-        .first()
-        .ok_or_else(|| format!("{method}() expects a Bytes"))?
-    else {
-        return Err(format!("{method}() expects a Bytes"));
-    };
-    match inst.borrow().get(FIELD) {
-        Some(Value::String(text)) => Ok(text.to_string()),
-        _ => Err(format!("{method}() expects a Bytes")),
-    }
-}
-
-fn payload(args: &[Value], method: &str) -> Result<Vec<u8>, String> {
-    decode_standard(&stored(args, method)?)
+fn payload(args: &[Value], method: &str) -> Result<Rc<Vec<u8>>, String> {
+    args.first()
+        .and_then(of)
+        .ok_or_else(|| format!("{method}() expects a Bytes"))
 }
 
 fn decode_standard(encoded: &str) -> Result<Vec<u8>, String> {

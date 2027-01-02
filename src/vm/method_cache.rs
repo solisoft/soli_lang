@@ -25,7 +25,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::interpreter::value::Class;
+use crate::interpreter::value::{Class, NativeFunction};
 use crate::vm::chunk::FunctionProto;
 use crate::vm::opcode::Op;
 use crate::vm::upvalue::VmClosure;
@@ -122,10 +122,146 @@ impl MethodCache {
     }
 }
 
+/// What each call site found on a class that holds functions compiled by Zeus,
+/// for the fast tier's calls of them (`Vm::fast_leaf`). Without it each call
+/// hashes the name, and goes through all that a class can answer with.
+///
+/// The natives of a class never change once it is behind an `Rc`, so an entry
+/// needs no epoch: [`only_natives`] refuses a class where something else could
+/// answer.
+#[derive(Default)]
+pub(crate) struct LeafCache {
+    entries: Option<Box<[Option<LeafEntry>; LEAVES]>>,
+}
+
+/// Entries of a [`LeafCache`], one for each slot.
+const LEAVES: usize = 64;
+
+struct LeafEntry {
+    site: *const Op,
+    class: Rc<Class>,
+    /// `None` for a native that is not a leaf: the general arm calls it.
+    found: Option<NativeFunction>,
+    /// The code `site` points into, kept alive (see the module docs).
+    _code: Arc<FunctionProto>,
+}
+
+/// Whether the natives of `class` are all that a call on it can reach: no
+/// parent, and nothing added to it since.
+#[inline]
+pub(crate) fn only_natives(class: &Class) -> bool {
+    class.superclass.is_none()
+        && class.static_fields.borrow().is_empty()
+        && class.vm_static_methods.borrow().is_empty()
+}
+
+impl LeafCache {
+    /// The function of `class` that the call at `site` names, when it is a leaf.
+    /// The caller has checked [`only_natives`].
+    #[inline]
+    pub(crate) fn lookup(
+        &mut self,
+        site: *const Op,
+        class: &Rc<Class>,
+        name: &str,
+        code: impl FnOnce() -> Arc<FunctionProto>,
+    ) -> Option<NativeFunction> {
+        let slot = set_of(site, class) % LEAVES;
+        if let Some(Some(entry)) = self.entries.as_ref().map(|entries| &entries[slot]) {
+            if entry.site == site && Rc::ptr_eq(&entry.class, class) {
+                return entry.found.clone();
+            }
+        }
+        self.fill(slot, site, class, name, code())
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn fill(
+        &mut self,
+        slot: usize,
+        site: *const Op,
+        class: &Rc<Class>,
+        name: &str,
+        code: Arc<FunctionProto>,
+    ) -> Option<NativeFunction> {
+        // `new` and the members of a model mean something else to the general arm.
+        let found = class
+            .native_static_methods
+            .get(name)
+            .filter(|native| native.leaf && name != "new" && !class.is_model_subclass())
+            .map(|native| (**native).clone());
+        let entries = self
+            .entries
+            .get_or_insert_with(|| Box::new(std::array::from_fn(|_| None)));
+        entries[slot] = Some(LeafEntry {
+            site,
+            class: class.clone(),
+            found: found.clone(),
+            _code: code,
+        });
+        found
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::interpreter::value::vm_methods_epoch;
+    use crate::interpreter::value::{vm_methods_epoch, Value};
+
+    /// One site seeing two classes calls the function of each, a native that is
+    /// not a leaf is left to the general arm, and so is a class that got a
+    /// static field or a static method of its own.
+    #[test]
+    fn a_leaf_is_found_by_class_and_only_where_natives_decide() {
+        let library = |answer: i64| {
+            let leaf = NativeFunction::new_leaf("L.one", 0, true, move |_| Ok(Value::Int(answer)));
+            let plain = NativeFunction::new("L.two", Some(0), |_| Ok(Value::Null));
+            let other = NativeFunction::new_leaf("L.new", 0, true, |_| Ok(Value::Null));
+            let natives = [("one", leaf), ("two", plain), ("new", other)];
+            Rc::new(Class {
+                name: "L".to_string(),
+                native_static_methods: natives
+                    .into_iter()
+                    .map(|(name, native)| (name.to_string(), Rc::new(native)))
+                    .collect(),
+                ..Default::default()
+            })
+        };
+        let (first, second) = (library(1), library(2));
+        let code = proto_with_ops(200);
+        let site = site_of(&code);
+        let mut cache = LeafCache::default();
+        let mut answer = |site, class: &Rc<Class>, name: &str| {
+            let found = cache.lookup(site, class, name, || code.clone())?;
+            (found.func)(&[]).ok()
+        };
+        for _ in 0..3 {
+            assert_eq!(answer(site, &first, "one"), Some(Value::Int(1)));
+            assert_eq!(answer(site, &second, "one"), Some(Value::Int(2)));
+            assert_eq!(answer(code.chunk.code[1..].as_ptr(), &first, "two"), None);
+            assert_eq!(answer(code.chunk.code[2..].as_ptr(), &first, "new"), None);
+            assert_eq!(answer(code.chunk.code[3..].as_ptr(), &first, "none"), None);
+            // More sites than entries.
+            for i in 4..200 {
+                let site = code.chunk.code[i..].as_ptr();
+                assert_eq!(answer(site, &first, "one"), Some(Value::Int(1)));
+            }
+        }
+
+        assert!(only_natives(&first));
+        first
+            .static_fields
+            .borrow_mut()
+            .insert("one".to_string(), Value::Null);
+        assert!(!only_natives(&first));
+        second
+            .vm_static_methods
+            .borrow_mut()
+            .insert("one".to_string(), method());
+        assert!(!only_natives(&second));
+        assert!(!only_natives(&class("Child", Some(library(3)))));
+    }
 
     fn proto() -> Arc<FunctionProto> {
         Arc::new(FunctionProto::new("site".to_string()))

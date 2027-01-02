@@ -140,7 +140,8 @@ print(TextTools.count_lines(page))</code></pre>
     <section>
         <h2 id="arrays-are-copied" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Arrays are copied</h2>
         <p class="text-gray-400 mb-4 leading-relaxed">A Soli array holds values of any type and a Zeus array is a flat block of memory, so each call copies its arrays in. The ones that the function may change are copied back when it returns; the library says which.</p>
-        <p class="text-gray-400 mb-4 leading-relaxed">One call over an array is faster than one call for each of its elements. A string is not copied, even for a <code class="text-amber-400">Byte[]</code> that the function only reads. <code class="text-amber-400">Bytes</code> are decoded at each call, which is still faster than an array of integers.</p>
+        <p class="text-gray-400 mb-4 leading-relaxed">One call over an array is faster than one call for each of its elements. A string is not copied, and neither are <code class="text-amber-400">Bytes</code>, whatever their size, for a <code class="text-amber-400">Byte[]</code> that the function only reads.</p>
+        <p class="text-gray-400 mb-4 leading-relaxed">A call by itself takes about 50 ns, as much as a call of an empty Soli function. An array adds 0.6 ns for each element, or 1.1 ns when the function changes it.</p>
     </section>
     <section>
         <h2 id="floats" class="text-2xl font-bold text-white mb-6 scroll-mt-24">Floats</h2>

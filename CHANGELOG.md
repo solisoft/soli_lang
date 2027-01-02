@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Performance
+
+- **A call to a Zeus function takes half the time.** It costs 47 ns instead of 84, less than a call of an empty Soli function. A call in a loop remembers the function it found, and no longer looks for it by name each time. [Arrays are copied](https://soli.solisoft.net/docs/language/zeus#arrays-are-copied)
+- **`Bytes` cross to Zeus without a copy, and hold bytes.** They were kept as base64 inside, so each method and each call to Zeus decoded all of them. For 128 KiB, `length` and `slice` of a few bytes take 0.2 µs instead of 51, `to_string` 4 instead of 54, and a Zeus function that reads them 0.1 instead of 46. `print` of a `Bytes` now says how many bytes it holds, where it showed the base64. [Bytes](https://soli.solisoft.net/docs/builtins/bytes)
+
 ## [3.13.0] - 2027-01-01
 
 Soli finds the functions of an application that are worth writing in Zeus, and brings the Zeus compiler with it.

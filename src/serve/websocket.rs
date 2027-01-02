@@ -25,7 +25,7 @@ use super::worker_io::HomeId;
 fn action_payload_to_string(value: &Value) -> Option<String> {
     match value {
         Value::String(s) => Some(s.clone().to_string()),
-        other if soli_stdlib::bytes::contents(other).is_some() => {
+        other if soli_stdlib::bytes::of(other).is_some() => {
             eprintln!("[WS] a broadcast is text: a Bytes goes to one client, with \"send\"");
             None
         }
