@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.13.1] - 2027-01-02
+
 A call to a compiled Zeus function takes half the time, binary data crosses without a copy, and an open WebSocket takes less memory.
 
 ### Performance
