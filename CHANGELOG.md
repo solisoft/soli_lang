@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+The `/__soli/*` pages of a dev server can be opened from another machine again, one you list.
+
+### Developer tools
+
+- **The dev pages open to the machines you list.** Since 3.8.0, a browser on another machine gets a `404` from `/__soli/*`, even through a proxy on the server. `SOLI_DEV_TRUSTED_CLIENTS=192.168.1.50,100.64.0.0/10` opens these pages and the dev bar to those addresses, under `--dev` only. The REPL and the debugger stay closed to them. [From another machine](https://soli.solisoft.net/docs/development-tools/debugging#dev-pages-from-another-machine)
+
 ## [3.13.1] - 2027-01-02
 
 A call to a compiled Zeus function takes half the time, binary data crosses without a copy, and an open WebSocket takes less memory.

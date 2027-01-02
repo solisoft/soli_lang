@@ -12,7 +12,8 @@
 //! the catalogues are readable by anyone on the same network; it stays ahead
 //! of every arm below. `/__dev/repl` and `/__dev/source` are not under it
 //! because they carry a stricter one of their own — a shared token, checked
-//! in constant time, on top of the same loopback rule.
+//! in constant time, on top of the loopback rule. `SOLI_DEV_TRUSTED_CLIENTS`
+//! widens the gate of the pages to the machines it lists, never that one.
 //!
 //! `dispatch` returns the request itself on a miss rather than an `Option`,
 //! because two of its arms consume `req` and splitting those two routes out
@@ -83,7 +84,7 @@ pub(super) async fn dispatch(
         || path == "/__soli/inbox"
         || path.starts_with("/__soli/inbox/")
         || dev_tests::is_tests_path(path);
-    if dev_diagnostics_path && !is_local_dev_peer(peer_addr.ip(), req.headers()) {
+    if dev_diagnostics_path && !may_open_dev_pages(peer_addr.ip(), req.headers()) {
         return Ok(not_found());
     }
 
@@ -838,13 +839,27 @@ pub(super) fn is_trusted_dev_peer(ip: std::net::IpAddr) -> bool {
 /// machine, everyone on the internet is a loopback peer, and a proxy that
 /// rewrites `Host` to its upstream (`127.0.0.1:5011`) passes the host check
 /// too. That visitor was handed the REPL token on the first error page, and
-/// with it the server. Every dev endpoint, the error page and the operator
-/// pages ask here.
+/// with it the server. The REPL, the debugger and the error page, which run
+/// code or hand out the token to, ask here; the pages, which do not, ask
+/// [`may_open_dev_pages`].
 ///
 /// A proxy that adds no forwarding header leaves nothing to tell its visitors
 /// by: the docs say to have it add one.
 pub(super) fn is_local_dev_peer(ip: std::net::IpAddr, headers: &hyper::HeaderMap) -> bool {
-    is_trusted_dev_peer(ip) && !relays_another_machine(headers)
+    comes_only_from(ip, headers, is_trusted_dev_peer)
+}
+
+/// Does this request come from this machine, or from one that
+/// `SOLI_DEV_TRUSTED_CLIENTS` lists: a laptop whose `*.test` names point here?
+///
+/// For the `/__soli/*` pages and what the dev bar reads, under `--dev` only.
+/// They show the mail the app sent and replay requests, so an address is
+/// listed by hand. They do not evaluate what a visitor types: what does keeps
+/// to [`is_local_dev_peer`].
+pub(super) fn may_open_dev_pages(ip: std::net::IpAddr, headers: &hyper::HeaderMap) -> bool {
+    comes_only_from(ip, headers, |ip| {
+        is_trusted_dev_peer(ip) || crate::interpreter::builtins::trust_proxy::is_dev_client(ip)
+    })
 }
 
 /// The headers in which a proxy names the client it speaks for.
@@ -855,12 +870,17 @@ const FORWARDED_FOR: [&str; 4] = [
     "forwarded",
 ];
 
-/// Does a forwarding header name anything but this machine? A local proxy
-/// serving the developer's own browser (`app.test` on port 443) names a
-/// loopback address, and stays local. Every hop must: a client can write the
-/// first ones itself. What cannot be read is another machine.
-fn relays_another_machine(headers: &hyper::HeaderMap) -> bool {
-    FORWARDED_FOR.iter().any(|name| {
+/// Are the peer and everyone its forwarding headers name `allowed`? A local
+/// proxy serving the developer's own browser (`app.test` on port 443) names a
+/// loopback address, and stays local. Every hop must be allowed: a client can
+/// write the first ones itself. What cannot be read is not.
+fn comes_only_from(
+    peer: std::net::IpAddr,
+    headers: &hyper::HeaderMap,
+    allowed: impl Fn(std::net::IpAddr) -> bool,
+) -> bool {
+    let allowed_hop = |hop: &str| hop_address(hop).is_some_and(&allowed);
+    let names_another = FORWARDED_FOR.iter().any(|name| {
         headers.get_all(*name).iter().any(|value| {
             let Ok(value) = value.to_str() else {
                 return true;
@@ -868,21 +888,22 @@ fn relays_another_machine(headers: &hyper::HeaderMap) -> bool {
             value.split(',').any(|hop| {
                 let hop = hop.trim();
                 if *name != "forwarded" {
-                    return !is_loopback_hop(hop);
+                    return !allowed_hop(hop);
                 }
                 // `for=127.0.0.1;proto=https` (RFC 7239).
                 !hop.split(';')
                     .filter_map(|pair| pair.split_once('='))
                     .find(|(key, _)| key.trim().eq_ignore_ascii_case("for"))
-                    .is_some_and(|(_, node)| is_loopback_hop(node.trim().trim_matches('"')))
+                    .is_some_and(|(_, node)| allowed_hop(node.trim().trim_matches('"')))
             })
         })
-    })
+    });
+    allowed(peer) && !names_another
 }
 
-/// An address of this machine, with or without a port: `::1`, `[::1]:80`,
+/// The address of a hop, with or without a port: `::1`, `[::1]:80`,
 /// `127.0.0.1:80`.
-fn is_loopback_hop(hop: &str) -> bool {
+fn hop_address(hop: &str) -> Option<std::net::IpAddr> {
     hop.parse::<std::net::IpAddr>()
         .or_else(|_| hop.parse::<SocketAddr>().map(|a| a.ip()))
         .or_else(|_| {
@@ -890,7 +911,7 @@ fn is_loopback_hop(hop: &str) -> bool {
                 .trim_end_matches(']')
                 .parse::<std::net::IpAddr>()
         })
-        .is_ok_and(is_trusted_dev_peer)
+        .ok()
 }
 
 /// Variant for callers that hold a `RequestData::peer`. One that is not an
@@ -1069,6 +1090,45 @@ mod tests {
         let mut twice = sent("x-forwarded-for", "127.0.0.1")?;
         twice.append("x-forwarded-for", "203.0.113.9".parse()?);
         assert!(!is_local_dev_peer(loopback, &twice));
+        Ok(())
+    }
+
+    /// Every address on the way must be allowed, the peer included: the first
+    /// hops are what the client chose to write.
+    #[test]
+    fn one_address_that_is_not_allowed_is_enough_to_refuse(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let laptop: std::net::IpAddr = "192.168.1.50".parse()?;
+        let allowed = |ip: std::net::IpAddr| is_trusted_dev_peer(ip) || ip == laptop;
+        for (peer, name, value, expected) in [
+            ("127.0.0.1", "x-forwarded-for", "192.168.1.50", true),
+            ("127.0.0.1", "x-forwarded-for", "192.168.1.50:52114", true),
+            (
+                "127.0.0.1",
+                "forwarded",
+                "for=192.168.1.50;proto=https",
+                true,
+            ),
+            ("192.168.1.50", "x-real-ip", "192.168.1.50", true),
+            ("127.0.0.1", "x-forwarded-for", "192.168.1.51", false),
+            (
+                "127.0.0.1",
+                "x-forwarded-for",
+                "192.168.1.50, 192.168.1.51",
+                false,
+            ),
+            ("127.0.0.1", "x-forwarded-for", "unknown", false),
+            // Straight to the app's port, claiming to be the laptop.
+            ("192.168.1.51", "x-forwarded-for", "192.168.1.50", false),
+        ] {
+            let mut headers = hyper::HeaderMap::new();
+            headers.insert(name, value.parse()?);
+            assert_eq!(
+                comes_only_from(peer.parse()?, &headers, allowed),
+                expected,
+                "{peer}, {name}: {value}"
+            );
+        }
         Ok(())
     }
 

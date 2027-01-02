@@ -153,8 +153,9 @@ fn read_trusted_proxies() -> Vec<TrustedProxyEntry> {
         .unwrap_or_default()
 }
 
-/// The entries of a `SOLI_TRUSTED_PROXIES` value.
-fn parse_trusted_proxies(raw: &str) -> Vec<TrustedProxyEntry> {
+/// The addresses and CIDR blocks of a comma-separated list, and what in it is
+/// neither.
+fn parse_entries(raw: &str) -> (Vec<TrustedProxyEntry>, Vec<String>) {
     let mut entries = Vec::new();
     let mut invalid = Vec::new();
     for part in raw.split(',').map(str::trim).filter(|p| !p.is_empty()) {
@@ -163,6 +164,12 @@ fn parse_trusted_proxies(raw: &str) -> Vec<TrustedProxyEntry> {
             None => invalid.push(part.to_string()),
         }
     }
+    (entries, invalid)
+}
+
+/// The entries of a `SOLI_TRUSTED_PROXIES` value.
+fn parse_trusted_proxies(raw: &str) -> Vec<TrustedProxyEntry> {
+    let (entries, invalid) = parse_entries(raw);
     // An empty list means "trust every peer". A list that was set
     // but did not parse must not end up there: an entry that is a
     // hostname or a typo would silently let any direct client write
@@ -176,6 +183,53 @@ fn parse_trusted_proxies(raw: &str) -> Vec<TrustedProxyEntry> {
         return vec![TrustedProxyEntry::nobody()];
     }
     entries
+}
+
+/// The machines, besides its own, that a `--dev` server opens its `/__soli/*`
+/// pages to. Per application, like the proxies above.
+static DEV_CLIENTS: TenantValue<Vec<TrustedProxyEntry>> =
+    TenantValue::read_mostly(read_dev_clients);
+
+fn read_dev_clients() -> Vec<TrustedProxyEntry> {
+    let raw = soli_platform::env::var("SOLI_DEV_TRUSTED_CLIENTS").unwrap_or_default();
+    parse_dev_clients(&raw).unwrap_or_else(|refused| {
+        eprintln!(
+            "[soli] SOLI_DEV_TRUSTED_CLIENTS: not the address or the CIDR block of a \
+             machine you trust: {} — the dev pages stay closed to other machines until \
+             this is fixed",
+            refused.join(", ")
+        );
+        Vec::new()
+    })
+}
+
+/// The entries of a `SOLI_DEV_TRUSTED_CLIENTS` value, or those that refuse the
+/// whole list: a typo must not widen it, and a `/0` block is everyone.
+fn parse_dev_clients(raw: &str) -> Result<Vec<TrustedProxyEntry>, Vec<String>> {
+    let (entries, mut refused) = parse_entries(raw);
+    refused.extend(
+        entries
+            .iter()
+            .filter(|entry| entry.prefix_len == 0)
+            .map(|entry| format!("{}/0", entry.network)),
+    );
+    if refused.is_empty() {
+        Ok(entries)
+    } else {
+        Err(refused)
+    }
+}
+
+/// Is this address in `SOLI_DEV_TRUSTED_CLIENTS`? Nobody is while it is unset.
+/// The caller checks that the server runs under `--dev`.
+pub fn is_dev_client(addr: std::net::IpAddr) -> bool {
+    DEV_CLIENTS.read(|clients| clients.iter().any(|entry| entry.contains(addr)))
+}
+
+/// Whether `SOLI_DEV_TRUSTED_CLIENTS` opens the dev pages to anyone. Asked at
+/// boot, so that a list with a mistake is reported there.
+pub fn has_dev_clients() -> bool {
+    DEV_CLIENTS.read(|clients| !clients.is_empty())
 }
 
 /// Whether the server should honor `X-Forwarded-Proto` / `X-Forwarded-Host`
@@ -376,6 +430,44 @@ mod trusted_proxy_tests {
         assert!(entries.iter().any(|e| e.contains(peers[1])));
         assert!(entries.iter().any(|e| e.contains(peers[2])));
         assert!(!entries.iter().any(|e| e.contains(peers[0])));
+    }
+
+    #[test]
+    fn a_dev_client_list_never_opens_wider_than_it_reads() {
+        let listed = |raw: &str, ip: &str| {
+            parse_dev_clients(raw)
+                .unwrap_or_default()
+                .iter()
+                .any(|entry| entry.contains(ip.parse().unwrap()))
+        };
+        let raw = "192.168.1.50, 100.64.0.0/10, fd00::/8";
+        for ip in [
+            "192.168.1.50",
+            "100.101.102.103",
+            "fd12::1",
+            "::ffff:192.168.1.50",
+        ] {
+            assert!(listed(raw, ip), "{ip}");
+        }
+        for ip in ["192.168.1.51", "100.128.0.1", "203.0.113.9", "2001:db8::1"] {
+            assert!(!listed(raw, ip), "{ip}");
+        }
+        // Unlike an empty list of proxies, an empty one trusts nobody.
+        for raw in ["", " , "] {
+            assert_eq!(parse_dev_clients(raw), Ok(Vec::new()), "{raw:?}");
+        }
+        for (raw, refused) in [
+            ("192.168.1.50, my-laptop", "my-laptop"),
+            ("192.168.1.50, 10.0.0.0/33", "10.0.0.0/33"),
+            ("192.168.1.50, 0.0.0.0/0", "0.0.0.0/0"),
+            ("::/0", "::/0"),
+        ] {
+            assert_eq!(
+                parse_dev_clients(raw),
+                Err(vec![refused.to_string()]),
+                "{raw}"
+            );
+        }
     }
 
     #[test]

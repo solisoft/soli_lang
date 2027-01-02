@@ -271,6 +271,25 @@ address but a loopback one is a remote visitor: no REPL token on its error pages
 404 on the dev endpoints, credentials on the operator pages. Your own browser
 through a local proxy (`X-Forwarded-For: 127.0.0.1`) stays local.
 
+**From another machine.** When your `*.test` names point at a dev server on another
+machine, list your own address, or its network, in `SOLI_DEV_TRUSTED_CLIENTS`:
+
+```bash
+SOLI_DEV_TRUSTED_CLIENTS=192.168.1.50,100.64.0.0/10
+```
+
+Under `--dev`, the `/__soli/*` pages (the inbox, errors and jobs included) and the dev
+bar then answer to those machines as they do to yours. The REPL and the step debugger,
+which run code, do not open, and error pages still carry no REPL token. Every address
+between the browser and the app must be listed or loopback, so a proxy in front has to
+send `X-Forwarded-For`, and the `Host` and same-origin rules above still apply. An entry
+that is not an address or a CIDR block, or a `/0` block, closes the whole list and says
+so in the server log. Restart the server after changing it.
+
+Whoever uses a listed address reads the mail your app sent, password-reset links
+included, and can replay requests, run the project's checks or retry jobs: list your
+machines, not an office.
+
 > **Warning.** nginx's bare `proxy_pass` adds none of these headers, so its
 > visitors cannot be told from you, and the REPL runs code on your machine. Before
 > you publish a `--dev` server, make the proxy send

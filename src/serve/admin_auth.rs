@@ -133,13 +133,13 @@ pub(super) fn decide(
     prefix: &str,
 ) -> DashAuth {
     // `--dev` opens the page without credentials only to the machine it runs
-    // on, under a name that cannot be DNS-rebound — the same rule as the rest
-    // of the dev bank. `--dev` binds 0.0.0.0, so "open in dev" used to mean
-    // anyone on the LAN could read job payloads and retry or cancel them.
-    // Anyone else falls through to the credential check below, exactly as in
-    // production.
+    // on and to those `SOLI_DEV_TRUSTED_CLIENTS` lists, under a name that
+    // cannot be DNS-rebound — the same rule as the rest of the dev bank.
+    // `--dev` binds 0.0.0.0, so "open in dev" used to mean anyone on the LAN
+    // could read job payloads and retry or cancel them. Anyone else falls
+    // through to the credential check below, exactly as in production.
     let dev_local = dev_mode
-        && super::dev_routes::is_local_dev_peer(peer_ip, headers)
+        && super::dev_routes::may_open_dev_pages(peer_ip, headers)
         && super::dev_routes::is_local_dev_host_header(headers);
     let creds = configured(prefix, dev_mode);
     // Guessing is bounded per address: past the limit, that address is
@@ -404,7 +404,7 @@ mod tests {
         rebound.insert(hyper::header::HOST, "rebind.attacker.test".parse().unwrap());
 
         let dev_local = |headers: &HeaderMap, ip| {
-            super::super::dev_routes::is_local_dev_peer(ip, headers)
+            super::super::dev_routes::may_open_dev_pages(ip, headers)
                 && super::super::dev_routes::is_local_dev_host_header(headers)
         };
         assert!(dev_local(&local, loopback));
